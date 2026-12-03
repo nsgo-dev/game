@@ -107,6 +107,10 @@ const (
 	FieldCutsceneAnimation = "cutscene animation"
 	FieldCutsceneNested    = "cutscene nested"
 	FieldCutsceneParticles = "cutscene particles"
+	// FieldMusicSource is a single-track audio path referenced by a music resource clip.
+	FieldMusicSource = "music source"
+	// FieldMusicStem is a synchronized stem audio path referenced by a music resource clip.
+	FieldMusicStem = "music stem"
 	// FieldSkeletalRig is a .skel.yaml rig path referenced by an object's "skeletal" component.
 	FieldSkeletalRig = "skeletal rig"
 	// FieldSound is a sound resource or audio path referenced by an object's sound emitter or "sound" component.
@@ -640,6 +644,13 @@ func (p *Project) readYAML(name string, asScene bool) bool {
 			p.ref(f, field(doc, "roughnessMap"), FieldTexture)
 			if em := field(doc, "emissiveMap"); em != nil {
 				p.ref(f, field(em, "texture"), FieldTexture)
+			}
+		case resource.KindMusic:
+			for _, clip := range items(field(doc, "clips")) {
+				p.ref(f, field(clip, "source"), FieldMusicSource)
+				for _, stem := range items(field(clip, "stems")) {
+					p.ref(f, stem, FieldMusicStem)
+				}
 			}
 		case resource.KindAnimation:
 			for _, sk := range items(field(doc, "sounds")) {

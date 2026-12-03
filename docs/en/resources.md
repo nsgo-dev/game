@@ -207,6 +207,42 @@ buses:
 
 `BusLayout.Apply(mixer)` sets each bus's chain with `SetGroupEffects`; a bus with no effects clears its chain. `BusLayout.ApplySoftware(softwareMixer)` installs the stateful chains (including sidechain compressors and lookahead limiters) on a `sound.SoftwareMixer`. Volumes stay the player's own settings.
 
+### music
+
+An adaptive music piece (`*.music.yaml`) with tempo (`bpm`), meter (`beatsPerBar`), named `clips` (single `source` or synchronized `stems`, optional `loop` and `next`), `transitions` (`from` clip name or `"*"`, `to`, `at: immediate | beat | bar | clipEnd`, `fadeOut`, `fadeIn`, optional `via` stinger), and an optional `playlist` (`order: linear | sequential | shuffle`, `crossfade`, `seed`).
+
+```yaml
+type: music
+version: 1
+name: Dungeon
+bpm: 120
+beatsPerBar: 4
+clips:
+  - name: explore
+    source: music/explore.wav
+    loop: true
+  - name: combat
+    stems:
+      - music/drums.wav
+      - music/lead.wav
+    loop: true
+  - name: sting
+    source: music/sting.wav
+    next: combat
+transitions:
+  - from: explore
+    to: combat
+    at: bar
+    fadeOut: 0.5
+    via: sting
+  - from: '*'
+    to: explore
+    at: clipEnd
+    fadeIn: 1
+```
+
+`Library.Music(path)` loads and shares one `*Music` per path. `*Music` implements `sound.MusicPieceSource` via `Music.MusicPiece()`, so it can be passed directly to `sound.Mixer.Interactive`. Every `source` and `stems` entry is checked by `game check` and rewritten automatically by `game mv` and `game index`.
+
 ### physicsMaterial
 
 Surface properties of 2D and 3D rigid bodies: `friction`, `restitution` (from `0` to `1`), `linearDamping` and `angularDamping`. `PhysicsMaterial.ApplyTo(body)` sets the fields the file holds on a `physics.RigidBody` and `PhysicsMaterial.ApplyTo3D(body)` sets them on a `physics3d.Body`, leaving unset fields unchanged. `Library.PhysicsMaterial(path)` loads and shares one `*PhysicsMaterial` per path and implements `sceneformat.PhysicsMaterialResolver` for scene physics components.

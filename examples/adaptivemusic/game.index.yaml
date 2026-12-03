@@ -1,0 +1,13 @@
+# The stable IDs of this project's files, kept by game index, game mv and the editor. Keep it in version control.
+version: 1
+files:
+  - path: music/combat_drums.wav
+    sha256: a178726366348034c23608c5384ec7721888735e179aa59560569f6249c86735
+  - path: music/combat_lead.wav
+    sha256: 62f2f6f4a5a19a9b58867b3229179fdd360b3e1fcbb4b55e8d17b8411390693a
+  - path: music/explore.wav
+    sha256: 3e5057b415f93494fa5158927802d7e30da8c145545f6432e620740e0b7e7e38
+  - path: music/level1.music.yaml
+    uid: 3cyew99p3ye9k
+  - path: music/sting.wav
+    sha256: a3b93ba65ed06de5f8360502a4bc75c4db4481c85708e5c388dcc88bde1bb1ab

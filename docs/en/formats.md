@@ -1620,6 +1620,40 @@ modifiers:
       smooth: 8
 ```
 
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
+type: music
+version: 1
+name: Dungeon
+bpm: 120
+beatsPerBar: 4
+clips:
+  - name: explore
+    source: music/explore.wav
+    loop: true
+  - name: combat
+    stems:
+      - music/drums.wav
+      - music/lead.wav
+    loop: true
+  - name: sting
+    source: music/sting.wav
+    next: combat
+transitions:
+  - from: explore
+    to: combat
+    at: bar
+    fadeOut: 0.5
+    via: sting
+  - from: '*'
+    to: explore
+    at: clipEnd
+    fadeIn: 1
+playlist:
+  order: shuffle
+  crossfade: 2
+  seed: 9
+```
 <!-- format: animclip -->
 ### Sprite state machine
 

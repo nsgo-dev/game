@@ -3,6 +3,7 @@ package sound
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -27,9 +28,10 @@ type Mixer struct {
 	pauseExempt map[string]bool
 	// suspends counts the Suspend calls not resumed yet; nothing plays while it is above 0.
 	suspends int
-	// sounds are the effects whose playbacks may still play; music what Music made.
-	sounds map[*Effect]struct{}
-	music  []*Music
+	// sounds are the effects whose playbacks may still play; music what Music made; interactive what Interactive made.
+	sounds      map[*Effect]struct{}
+	music       []*Music
+	interactive []interactiveEntry
 	// effects are the bus DSP chains set per group.
 	effects map[string]EffectChain
 	// dryLogged are the groups whose chain was already reported skipped for a source it cannot process; SetGroupEffects resets a group's entry.
@@ -308,6 +310,14 @@ func (m *Mixer) Unblock() {
 			mu.apply()
 		}
 	}
+	if len(m.interactive) > 0 {
+		for _, im := range slices.Clone(m.interactive) {
+			if im.unblock() {
+				im.syncBlocked()
+				im.apply()
+			}
+		}
+	}
 }
 
 // baseGain is group's un-ducked gain: its volume times the master volume, 0 in the background, while suspended, or while paused unless group is exempt from game pause.
@@ -360,7 +370,22 @@ func (m *Mixer) apply() {
 	for _, mu := range m.music {
 		mu.apply()
 	}
+	if len(m.interactive) > 0 {
+		for _, im := range slices.Clone(m.interactive) {
+			im.apply()
+		}
+	}
 	m.syncBusDucking()
+}
+
+// interactiveEntry decouples Mixer from *InteractiveMusic so binaries that never call Mixer.Interactive or Mixer.InteractiveWith dead-code-eliminate the adaptive music runtime.
+type interactiveEntry struct {
+	owner            any
+	group            func() string
+	apply            func()
+	unblock          func() bool
+	syncBlocked      func()
+	activeForDucking func() bool
 }
 
 // Effect is a short sound played through a mixer, in a group, optionally belonging to a shared concurrency group, with a priority and per-sound voice limit.

@@ -100,6 +100,8 @@ type Report struct {
 	AnimGraphs int
 	// Sounds counts the sound YAML files (*.sound.yaml / *.sound.yml) that were checked.
 	Sounds int
+	// Music counts the adaptive music YAML files (*.music.yaml / *.music.yml) that were checked.
+	Music int
 	// Vars counts the flow variable declaration files (vars.yaml / *.vars.yaml) that were checked.
 	Vars int
 	// MapEvents counts the standalone map-event YAML files (*.event.yaml / *.event.yml) that were checked.
@@ -172,7 +174,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		tagsByRoot:      make(map[string]*projectTags),
 		schedulesByRoot: make(map[string]*projectSchedules),
 	}
-	var scenes, cutscenes, screens, goFiles, nonTestGoFiles, statesFiles, animGraphFiles, animFiles, soundFiles, varsFiles, eventFiles, tagsFiles, cuesFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, lightmapFiles, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
+	var scenes, cutscenes, screens, goFiles, nonTestGoFiles, statesFiles, animGraphFiles, animFiles, soundFiles, musicFiles, varsFiles, eventFiles, tagsFiles, cuesFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, lightmapFiles, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == "." {
@@ -205,6 +207,8 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 			animFiles = append(animFiles, p)
 		case strings.HasSuffix(name, ".sound.yaml"), strings.HasSuffix(name, ".sound.yml"):
 			soundFiles = append(soundFiles, p)
+		case strings.HasSuffix(name, ".music.yaml"), strings.HasSuffix(name, ".music.yml"):
+			musicFiles = append(musicFiles, p)
 		case name == "vars.yaml", name == "vars.yml", strings.HasSuffix(name, ".vars.yaml"), strings.HasSuffix(name, ".vars.yml"):
 			varsFiles = append(varsFiles, p)
 		case strings.HasSuffix(name, ".event.yaml"), strings.HasSuffix(name, ".event.yml"):
@@ -290,6 +294,9 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	}
 	for _, p := range soundFiles {
 		c.checkSoundFile(p)
+	}
+	for _, p := range musicFiles {
+		c.checkMusicFile(p)
 	}
 	for _, p := range varsFiles {
 		c.checkVars(p)
@@ -743,6 +750,9 @@ func (r *Report) Summary() string {
 	}
 	if r.Dialogues > 0 {
 		counts += ", " + plural(r.Dialogues, "dialogue", "dialogues")
+	}
+	if r.Music > 0 {
+		counts += ", " + plural(r.Music, "music file", "music files")
 	}
 	if r.AssetManifests > 0 {
 		counts += ", " + plural(r.AssetManifests, "asset manifest", "asset manifests")

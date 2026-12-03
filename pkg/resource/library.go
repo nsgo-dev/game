@@ -290,6 +290,11 @@ func (l *Library) AnimGraph(path string) (*AnimGraph, error) {
 	return LoadAs[*AnimGraph](l, path)
 }
 
+// Music loads the adaptive music piece at path.
+func (l *Library) Music(path string) (*Music, error) {
+	return LoadAs[*Music](l, path)
+}
+
 // Source returns a copy of the raw YAML bytes last loaded or reloaded for path, or (nil, false) when path has not been loaded. Downstream loaders such as anim3d.LoadGraph use it to locate cross-resource errors at their exact file and line.
 func (l *Library) Source(path string) ([]byte, bool) {
 	if l == nil {

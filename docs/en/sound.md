@@ -430,7 +430,32 @@ Scene objects can reference a `sound` resource with autoplay, looping, distance 
 
 ### Adaptive music resources
 
-`resource.Music` files define BPM, clips, synchronized stems, bar-synced transitions and deterministic playlists. Sources are project-relative paths validated during resource parsing.
+`resource.Music` files (`*.music.yaml`) define an adaptive piece's `bpm`, `beatsPerBar`, named `clips` (each with either a single `source` or synchronized `stems`, optional `loop`, and optional `next`), a `transitions` table (`from`, `to`, `at: immediate | beat | bar | clipEnd`, `fadeOut`, `fadeIn`, and optional filler stinger `via`), and an optional `playlist` (`order: linear | sequential | shuffle`, `crossfade`, `seed`). Sources and stems are project-relative paths validated by `resource.Parse`, checked for existence by `game check`, and rewritten in place by `game mv` and `game index`.
+
+Pass a loaded `*resource.Music` (or a `sound.MusicPiece`) directly to `Mixer.Interactive` or `Mixer.InteractiveWith`:
+
+```go
+func startAdaptiveMusic(mixer *sound.Mixer, lib *resource.Library) (*sound.InteractiveMusic, error) {
+	piece, err := lib.Music("music/level1.music.yaml")
+	if err != nil {
+		return nil, err
+	}
+	im := mixer.Interactive("music", piece)
+	if err := im.Play("explore"); err != nil {
+		return nil, err
+	}
+	im.SetStemVolume("combat", 1, 0) // mute lead stem until intensity rises
+	im.OnBeat(func(beat int) {
+		_ = beat
+	})
+	_ = im.SwitchTo("combat") // waits for the next bar (playing any configured via stinger once)
+	return im, nil
+}
+```
+
+Where `audio.CanSchedule` is true and clip sources fit within the engine's `audio.SoundLimits`, `InteractiveMusic` schedules switches, `via` stingers, and lockstep stems on `audio.Now` with `audio.Voice.StartAt` so transitions land on the exact beat/bar and every stem starts on the same sample time. Where `audio.CanSchedule` is false (or a long track exceeds `SoundLimits`), playback falls back seamlessly to `audio.Player` on the nearest engine frame and participates in `Blocked()` / `Mixer.Unblock()`. Use `FadeStemVolume` to crossfade individual stems smoothly, `PlayPlaylist` / `SetPlaylistSeed` for deterministic sequential or seeded-shuffle playlists with crossfade (no immediate repeats across cycles), and `SetTiming` (or `InteractiveOptions.Timing`) to supply a variable-tempo/variable-meter `*rhythm.Timing`. See [`examples/adaptivemusic`](https://github.com/nsgo-dev/game/tree/main/examples/adaptivemusic) for a runnable scene switching exploration and combat music.
+
+Pausing (`SetPaused`, backgrounding, `Suspend`, or a group volume of 0) treats the two playback paths differently. A clip played through `audio.Player` pauses at its position, and its beat clock, queued transitions, `next` handoffs and playlist advance freeze with it and pick up where they stopped on resume. A scheduled clip cannot pause, because `audio.Playback` has no pause or seek, so it plays on in silence the way effects do: its beat clock, queued transitions, stinger handoffs and playlist advance keep running in step with the silent audio, and on resume the music is heard from where the audio has reached, not from where it was paused. `OnBeat` and `OnBar` callbacks are not delivered while the group is silenced; beats that pass in silence are skipped rather than replayed on resume.
 
 ### Dynamics effects
 

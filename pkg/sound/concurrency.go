@@ -477,6 +477,11 @@ func (m *Mixer) DebugSnapshot() MixerDebugSnapshot {
 			busNames[mu.Group] = struct{}{}
 		}
 	}
+	for _, im := range m.interactive {
+		if im.activeForDucking() {
+			busNames[im.group()] = struct{}{}
+		}
+	}
 
 	if len(m.concurrency) > 0 || len(groupCounts) > 0 {
 		names := make([]string, 0, len(m.concurrency)+len(groupCounts))
@@ -1051,6 +1056,11 @@ func (m *Mixer) isDuckSourceActive(by string) bool {
 			return true
 		}
 	}
+	for _, im := range m.interactive {
+		if im.group() == by && im.activeForDucking() {
+			return true
+		}
+	}
 	return false
 }
 
@@ -1135,6 +1145,13 @@ func (m *Mixer) applyBus(bus string) {
 	for _, mu := range m.music {
 		if mu.Group == bus {
 			mu.apply()
+		}
+	}
+	if len(m.interactive) > 0 {
+		for _, im := range slices.Clone(m.interactive) {
+			if im.group() == bus {
+				im.apply()
+			}
 		}
 	}
 }

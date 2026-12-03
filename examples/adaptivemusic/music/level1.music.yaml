@@ -1,0 +1,29 @@
+type: music
+version: 1
+uid: 3cyew99p3ye9k
+name: Dungeon Level 1
+bpm: 120
+beatsPerBar: 4
+clips:
+  - name: explore
+    source: music/explore.wav
+    loop: true
+  - name: combat
+    stems:
+      - music/combat_drums.wav
+      - music/combat_lead.wav
+    loop: true
+  - name: sting
+    source: music/sting.wav
+    next: combat
+transitions:
+  - from: explore
+    to: combat
+    at: bar
+    fadeOut: 0.5
+    via: sting
+  - from: '*'
+    to: explore
+    at: bar
+    fadeOut: 0.5
+    fadeIn: 0.5

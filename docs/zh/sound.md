@@ -430,7 +430,32 @@ door.SetCaption("门吱呀作响", func(label string, pan float32) {
 
 ### 自适应音乐资源
 
-`resource.Music` 文件定义 BPM、片段、同步 stem、小节切换和确定性播放列表。资源解析时会校验项目相对的音频路径。
+`resource.Music` 文件（`*.music.yaml`）定义自适应曲目的 `bpm`、`beatsPerBar`、命名 `clips`（每个片段指定单个 `source` 或多条同步 `stems`，以及可选的 `loop` 与 `next`）、切换表 `transitions`（`from`、`to`、`at: immediate | beat | bar | clipEnd`、`fadeOut`、`fadeIn` 与可选过渡过门片段 `via`），以及可选的播放列表 `playlist`（`order: linear | sequential | shuffle`、`crossfade`、`seed`）。音频路径均为项目相对路径，由 `resource.Parse` 校验、由 `game check` 检查文件是否存在，并由 `game mv` 与 `game index` 原地跟踪改写。
+
+将加载得到的 `*resource.Music`（或 `sound.MusicPiece`）直接传给 `Mixer.Interactive` 或 `Mixer.InteractiveWith`：
+
+```go
+func startAdaptiveMusic(mixer *sound.Mixer, lib *resource.Library) (*sound.InteractiveMusic, error) {
+	piece, err := lib.Music("music/level1.music.yaml")
+	if err != nil {
+		return nil, err
+	}
+	im := mixer.Interactive("music", piece)
+	if err := im.Play("explore"); err != nil {
+		return nil, err
+	}
+	im.SetStemVolume("combat", 1, 0) // 先静音主奏 stem，战斗升温后再淡入
+	im.OnBeat(func(beat int) {
+		_ = beat
+	})
+	_ = im.SwitchTo("combat") // 等待下一小节切入（如配置了 via 过门则播放一次后接入）
+	return im, nil
+}
+```
+
+当 `audio.CanSchedule` 为真且音频片段在引擎的 `audio.SoundLimits` 范围内时，`InteractiveMusic` 通过 `audio.Now` 与 `audio.Voice.StartAt` 调度切换、`via` 过门及同步 stem，使切换精准落在下一拍/下一小节，且各 stem 在同一采样时刻起播；当 `audio.CanSchedule` 为假（或长曲目超出 `SoundLimits`）时，自动回退到基于最近引擎帧的 `audio.Player`，同样支持 `Blocked()` / `Mixer.Unblock()`、暂停与总线闪避。可使用 `FadeStemVolume` 平滑淡入淡出单条 stem，使用 `PlayPlaylist` / `SetPlaylistSeed` 运行顺序或按种子确定性乱序的交叉淡化播放列表（跨循环无相邻重复），并通过 `SetTiming`（或 `InteractiveOptions.Timing`）接入变速/变拍的 `*rhythm.Timing`。完整示例见 [`examples/adaptivemusic`](https://github.com/nsgo-dev/game/tree/main/examples/adaptivemusic)。
+
+暂停（`SetPaused`、切到后台、`Suspend` 或分组音量为 0）在两条播放路径上表现不同。通过 `audio.Player` 播放的片段会停在当前位置，其节拍时钟、排队中的切换、`next` 衔接与播放列表推进一同冻结，恢复后从停下处继续。经调度播放的片段无法暂停（`audio.Playback` 不支持暂停或定位），因此会像音效一样静音继续播放：节拍时钟、排队中的切换、过门衔接与播放列表推进都与静音中的音频保持同步，恢复后从音频实际播放到的位置继续发声，而不是从暂停处继续。分组静音期间不会触发 `OnBeat` 和 `OnBar` 回调；静音期间经过的节拍会被跳过，恢复后不会补发。
 
 ### 动态效果
 

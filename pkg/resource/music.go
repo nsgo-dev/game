@@ -3,8 +3,10 @@ package resource
 import (
 	"fmt"
 	"io/fs"
+	"slices"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/sound"
 )
 
 // Music is a deterministic adaptive music piece with clips and bar-synced transitions.
@@ -47,6 +49,51 @@ type MusicPlaylist struct {
 // Kind returns KindMusic.
 func (m *Music) Kind() Kind { return KindMusic }
 
+// MusicPiece converts m into a runtime sound.MusicPiece so *resource.Music satisfies sound.MusicPieceSource and can be passed directly to sound.Mixer.Interactive.
+func (m *Music) MusicPiece() sound.MusicPiece {
+	if m == nil {
+		return sound.MusicPiece{}
+	}
+	piece := sound.MusicPiece{
+		Name:        m.Name,
+		BPM:         m.BPM,
+		BeatsPerBar: m.BeatsPerBar,
+	}
+	if len(m.Clips) > 0 {
+		piece.Clips = make([]sound.MusicClip, len(m.Clips))
+		for i, c := range m.Clips {
+			piece.Clips[i] = sound.MusicClip{
+				Name:   c.Name,
+				Source: c.Source,
+				Stems:  slices.Clone(c.Stems),
+				Loop:   c.Loop,
+				Next:   c.Next,
+			}
+		}
+	}
+	if len(m.Transitions) > 0 {
+		piece.Transitions = make([]sound.MusicTransition, len(m.Transitions))
+		for i, t := range m.Transitions {
+			piece.Transitions[i] = sound.MusicTransition{
+				From:    t.From,
+				To:      t.To,
+				At:      sound.TransitionAt(t.At),
+				FadeOut: t.FadeOut,
+				FadeIn:  t.FadeIn,
+				Via:     t.Via,
+			}
+		}
+	}
+	if m.Playlist != nil {
+		piece.Playlist = &sound.MusicPlaylist{
+			Order:     sound.PlaylistOrder(m.Playlist.Order),
+			Crossfade: m.Playlist.Crossfade,
+			Seed:      m.Playlist.Seed,
+		}
+	}
+	return piece
+}
+
 // Validate checks the header, that the tempo and bar length are positive, that clips have unique names and either a source or stems with valid paths, that every clip a clip or transition names exists, and that transition points, fades and the playlist are valid, returning a *loaderr.Error naming the field at fault.
 func (m *Music) Validate() error {
 	if m == nil {
@@ -67,8 +114,8 @@ func (m *Music) Validate() error {
 	seen := make(map[string]bool, len(m.Clips))
 	for i, c := range m.Clips {
 		path := fmt.Sprintf("clips[%d]", i)
-		if c.Name == "" || seen[c.Name] {
-			return loaderr.Errorf(path+".name", "give every clip a unique non-empty name", "resource: music clip %d has an empty or duplicate name %q", i, c.Name)
+		if c.Name == "" || c.Name == "*" || seen[c.Name] {
+			return loaderr.Errorf(path+".name", "give every clip a unique non-empty name other than *", "resource: music clip %d has an empty, reserved or duplicate name %q", i, c.Name)
 		}
 		seen[c.Name] = true
 		if (c.Source == "") == (len(c.Stems) == 0) {
@@ -100,9 +147,9 @@ func (m *Music) Validate() error {
 			return loaderr.Errorf(path+".via", "set via to the name of a clip in this file, or omit it", "resource: music transition %d via %q is not a clip", i, t.Via)
 		}
 		switch t.At {
-		case "beat", "bar", "clipEnd":
+		case "immediate", "beat", "bar", "clipEnd":
 		default:
-			return loaderr.Errorf(path+".at", "set at to beat, bar or clipEnd", "resource: music transition %d at %q is invalid", i, t.At)
+			return loaderr.Errorf(path+".at", "set at to immediate, beat, bar or clipEnd", "resource: music transition %d at %q is invalid", i, t.At)
 		}
 		if err := checkNonNegative(path+".fadeOut", "music transition fadeOut", t.FadeOut); err != nil {
 			return err
@@ -112,8 +159,8 @@ func (m *Music) Validate() error {
 		}
 	}
 	if p := m.Playlist; p != nil {
-		if p.Order != "" && p.Order != "linear" && p.Order != "shuffle" {
-			return loaderr.Errorf("playlist.order", "set order to linear or shuffle", "resource: music playlist order %q is invalid", p.Order)
+		if p.Order != "" && p.Order != "linear" && p.Order != "sequential" && p.Order != "shuffle" {
+			return loaderr.Errorf("playlist.order", "set order to linear, sequential or shuffle", "resource: music playlist order %q is invalid", p.Order)
 		}
 		if err := checkNonNegative("playlist.crossfade", "music playlist crossfade", p.Crossfade); err != nil {
 			return err
