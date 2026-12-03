@@ -330,15 +330,18 @@ go tool game migrate [flags] [dir | game.yaml]
 
 ## game plugin
 
-Add, remove, list or sync Go plugins declared in game.yaml.
+Scaffold a plugin module, or add, remove, list or sync Go plugins declared in game.yaml.
 
 ```sh
-go tool game plugin [flags] add <module>[@version] | remove <name> | list | sync [-check]
+go tool game plugin [flags] new <name> | add <module>[@version] | remove <name> | list | sync [-check]
 ```
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `-check` |  | for sync, exit 1 when generated plugin files are stale without writing them |
+| `-dir string` |  | for new, the directory to write the plugin into, which must be new or empty (default ./\<name>) |
+| `-kind string` | `both` | for new, what to scaffold: both, runtime, editor, mod (runtime and editor write one half of a Go plugin, mod a script mod) |
+| `-module string` |  | for new, the plugin's Go module path (default example.com/\<name>) |
 | `-project string` | `.` | project directory holding game.yaml and go.mod |
 
 ## game dev

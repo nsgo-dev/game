@@ -34,17 +34,19 @@ const (
 	editorPkgPath        = "github.com/nsgo-dev/game/pkg/editor"
 )
 
-var pluginVerbs = []string{"add", "remove", "list", "sync"}
+var pluginVerbs = []string{"new", "add", "remove", "list", "sync"}
 
-// pluginCommand manages Go plugins declared under plugins: in game.yaml and regenerates plugins_gen.go and editor_plugins_gen.go.
+// pluginCommand scaffolds Go plugin modules, manages Go plugins declared under plugins: in game.yaml and regenerates plugins_gen.go and editor_plugins_gen.go.
 var pluginCommand = &command{
 	name:        "plugin",
-	args:        "add <module>[@version] | remove <name> | list | sync [-check]",
-	summary:     "Add, remove, list or sync Go plugins declared in game.yaml",
+	args:        "new <name> | add <module>[@version] | remove <name> | list | sync [-check]",
+	summary:     "Scaffold a plugin module, or add, remove, list or sync Go plugins declared in game.yaml",
 	define:      definePlugin,
-	prepareArgs: hoistFlags(map[string]bool{"project": true, "check": false}),
+	prepareArgs: hoistFlags(map[string]bool{"project": true, "check": false, "module": true, "kind": true, "dir": true}),
 	complete: map[string]completion{
 		"project": filePaths,
+		"dir":     filePaths,
+		"kind":    oneOf(pluginKinds...),
 		"":        oneOf(pluginVerbs...),
 	},
 }
@@ -52,6 +54,9 @@ var pluginCommand = &command{
 func definePlugin(a *app, fs *flag.FlagSet) func() error {
 	dir := fs.String("project", ".", "project directory holding game.yaml and go.mod")
 	check := fs.Bool("check", false, "for sync, exit 1 when generated plugin files are stale without writing them")
+	module := fs.String("module", "", "for new, the plugin's Go module path (default example.com/<name>)")
+	kind := fs.String("kind", pluginKindBoth, "for new, what to scaffold: "+strings.Join(pluginKinds, ", ")+" (runtime and editor write one half of a Go plugin, mod a script mod)")
+	newDir := fs.String("dir", "", "for new, the directory to write the plugin into, which must be new or empty (default ./<name>)")
 
 	return func() error {
 		if fs.NArg() == 0 {
@@ -61,7 +66,29 @@ func definePlugin(a *app, fs *flag.FlagSet) func() error {
 		if *check && verb != "sync" {
 			return usagef("-check is for sync")
 		}
+		if verb == "new" {
+			projectSet := false
+			fs.Visit(func(f *flag.Flag) { projectSet = projectSet || f.Name == "project" })
+			if projectSet {
+				return usagef("-project is not for new; give the plugin's directory with -dir")
+			}
+		} else {
+			var newOnly []string
+			fs.Visit(func(f *flag.Flag) {
+				if f.Name == "module" || f.Name == "kind" || f.Name == "dir" {
+					newOnly = append(newOnly, "-"+f.Name)
+				}
+			})
+			if len(newOnly) > 0 {
+				return usagef("%s is for new", strings.Join(newOnly, " and "))
+			}
+		}
 		switch verb {
+		case "new":
+			if len(args) != 1 {
+				return usagef("new takes one plugin name")
+			}
+			return pluginNew(a, pluginNewOptions{name: args[0], module: *module, kind: *kind, dir: *newDir})
 		case "add":
 			if len(args) != 1 {
 				return usagef("add takes <module>[@version]")

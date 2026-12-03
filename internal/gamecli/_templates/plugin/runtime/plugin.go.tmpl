@@ -1,0 +1,69 @@
+// Package {%.Package%} is the runtime half of the {%.Name%} plugin: the {%.Name%} component that a scene's objects carry, and the plugin a game installs with gameplugin.Install, which game plugin sync wires into the game's plugins_gen.go. It never imports the editor, so a game that links it ships no editor code.
+package {%.Package%}
+
+import (
+	"fmt"
+
+	"github.com/nsgo-dev/game/pkg/entities"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+)
+
+// Name is the plugin's name in plugin.yaml and game.yaml, and its component's key under an object's components in a scene file.
+const Name = "{%.Name%}"
+
+// Module is the plugin's Go module path, as go.mod and plugin.yaml declare it.
+const Module = "{%.Module%}"
+
+// FieldValue is the name of the component's one field.
+const FieldValue = "value"
+
+// DefaultValue is the value of an object whose component leaves value unset.
+const DefaultValue = 1
+
+// State is the component as a game reads it: Spawn attaches one to every entity spawned from an object that carries the component.
+type State struct {
+	// Value is the component's value, never negative.
+	Value int
+}
+
+// Type returns the {%.Name%} component type: one int field, value, from 0 up, with a Spawn factory that attaches State to the spawned entity.
+func Type() sceneformat.ComponentType {
+	return sceneformat.ComponentType{
+		Name: Name,
+		Doc:  "A value an object carries, from 0 up.",
+		Fields: []sceneformat.Field{
+			{Name: FieldValue, Kind: sceneformat.FieldInt, Default: DefaultValue, Min: sceneformat.Float64(0), Doc: "The object's value."},
+		},
+		Spawn: spawn,
+	}
+}
+
+func spawn(w *entities.World, e entities.Entity, fields map[string]any) error {
+	v, ok := fields[FieldValue].(int)
+	if !ok {
+		return fmt.Errorf("%s: field %q must be int, got %T", Name, FieldValue, fields[FieldValue])
+	}
+	entities.Set(w, e, State{Value: v})
+	return nil
+}
+
+// Components returns a registry holding the {%.Name%} component, for sceneformat.ParseWith and SpawnEntitiesWith, and the editor's SetComponentRegistry.
+func Components() *sceneformat.ComponentRegistry {
+	reg := sceneformat.NewComponentRegistry()
+	reg.MustRegister(Type())
+	return reg
+}
+
+// Plugin returns the runtime plugin: the component and the world snapshot codec of State, for gameplugin.Install.
+func Plugin() gameplugin.Plugin {
+	return gameplugin.Plugin{
+		Name:       Name,
+		Module:     Module,
+		API:        gameplugin.APIVersion,
+		Components: []sceneformat.ComponentType{Type()},
+		Codecs: func(w *entities.World) error {
+			return entities.RegisterCodec[State](w, Name)
+		},
+	}
+}

@@ -213,3 +213,43 @@ go tool game plugin remove healthkit
 ```
 
 `game plugin add` runs `go get`, reads the module's `plugin.yaml` (checking `api`, `engine`, `requires`, and `conflicts`), updates `game.yaml`, registers any `entries.cli` tools via `go get -tool`, and runs `game plugin sync`. `game plugin sync` generates `plugins_gen.go` (`runtimePlugins []gameplugin.Plugin`) and `editor_plugins_gen.go` (`//go:build gameeditor`, `editorPlugins []editor.Plugin`) directly from `game.yaml` and the installed `plugin.yaml` manifests; `game check` reports when either generated file is missing or stale.
+
+## Writing a plugin
+
+`game plugin new` writes a Go plugin module that builds, vets and passes its tests with no edits, and that `game plugin add` accepts:
+
+```sh
+go tool game plugin new -module example.com/healthkit healthkit
+cd healthkit
+go tool nsgo test ./...
+```
+
+The name follows the plugin name rule above and must start with a letter, since the packages are named after it without its dashes. `-module` defaults to `example.com/<name>`, `-dir` to `./<name>`, which must be new or empty, and `-kind` picks what to write:
+
+| `-kind` | Writes |
+| --- | --- |
+| `both` (default) | The runtime and editor entries below, in one module |
+| `runtime` | Only the runtime entry |
+| `editor` | Only the editor entry, whose panel counts each layer's objects and whose Snap command moves the selected object to a whole position |
+| `mod` | A script mod instead of a Go module, as [`game mod new`](modding.md) writes one |
+
+A `both` module for `healthkit` holds:
+
+| Path | What it holds |
+| --- | --- |
+| `go.mod` | The module, requiring `github.com/nsgo-dev/game` at the version of the `game` command that wrote it, with the `game` and `nsgo` tools |
+| `plugin.yaml` | `manifestVersion: 1`, the name and module, `engine` for the current minor release series (such as `>=0.4.0 <0.5.0`), `api`, both `entries`, and `contributes` |
+| `healthkit/` | The runtime entry: the `healthkit` component (one `value` field) and `func Plugin() gameplugin.Plugin` with its snapshot codec. It never imports the editor |
+| `healthkiteditor/` | The editor entry: `func Plugin() editor.Plugin` with an Overview panel and a Reset command, which agents reach as `plugin.healthkit.reset` |
+| `testdata/project/` | A version 2 `game.yaml` listing the plugin under `plugins:` and a main scene, which the editor entry's test opens before running the command through the editor |
+| `.github/workflows/ci.yml` | `go mod tidy -diff`, `go tool nsgo check` and `go tool nsgo test ./...` on Linux, macOS and Windows |
+
+Each entry's test compares `plugin.yaml`'s `contributes` with what its `Plugin()` registers (components, panels, tools, commands and agent tools), so change both together. Only a game's editor imports the editor entry, through the `editor_plugins_gen.go` that `game plugin sync` writes behind the `gameeditor` build tag, so a shipped game links none of the editor.
+
+To try the plugin in a game before publishing it, point the game at its directory and add it:
+
+```sh
+go mod edit -replace=example.com/healthkit=../healthkit
+go tool game plugin add example.com/healthkit
+go tool game editor
+```

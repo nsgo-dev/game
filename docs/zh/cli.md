@@ -293,6 +293,7 @@ go tool game migrate -check path/to/game
 ### plugin
 
 ```sh
+go tool game plugin new -module example.com/healthkit healthkit
 go tool game plugin add example.com/healthkit@v0.2.0
 go tool game plugin list
 go tool game plugin sync
@@ -300,8 +301,9 @@ go tool game plugin sync -check
 go tool game plugin remove healthkit
 ```
 
-管理 `game.yaml` 中 `plugins:` 下声明的 Go 插件（项目目录由 `-project` 指定，默认为 `.`），并保持提交到仓库的接入文件 `plugins_gen.go`（`var Plugins = []gameplugin.Plugin{...}`）与 `editor_plugins_gen.go`（`//go:build gameeditor`，`var editorPlugins = []editor.Plugin{...}`）最新：
+生成 Go 插件模块，并管理 `game.yaml` 中 `plugins:` 下声明的 Go 插件（项目目录由 `-project` 指定，默认为 `.`），并保持提交到仓库的接入文件 `plugins_gen.go`（`var Plugins = []gameplugin.Plugin{...}`）与 `editor_plugins_gen.go`（`//go:build gameeditor`，`var editorPlugins = []editor.Plugin{...}`）最新：
 
+- `new <name>` 在 `-dir`（默认 `./<name>`，必须是新目录或空目录）中生成一个新的插件模块，模块路径为 `-module`（默认 `example.com/<name>`），随后在其中为本命令版本的 game 模块运行 `go get -tool` 和 `go mod tidy`。`-kind both`（默认）生成带一个组件的运行时入口和带一个面板与一个命令的编辑器入口，`runtime` 或 `editor` 只生成其中之一，`mod` 则像 [`game mod new`](#mod) 一样生成脚本模组。生成的模块无需修改即可构建并通过测试，其测试会让 `plugin.yaml` 的 `contributes` 与代码保持一致（[编写插件](plugins.md#编写插件)）。
 - `add <module>[@version]` 运行 `go get`，读取并校验模块的 `plugin.yaml`，检查 `api` 版本、`engine` 约束、`requires` 依赖与 `conflicts` 冲突，向 `game.yaml` 的 `plugins:` 添加 `{name, module}`，随后执行 `sync`。任意一步失败都会回滚 `game.yaml`、`go.mod` 与 `go.sum`。
 - `remove <name>` 从 `plugins:` 中移除 `<name>`（若有已安装库包仍在 `packs[].plugins` 中引用该插件则拒绝），并重新同步生成文件。
 - `list` 列出每个已启用插件的 `NAME`、`MODULE`、`go.mod` 中的 `VERSION`（项目自身模块显示 `(local)`，无版本本地 replace 显示 `(devel)`，其余显示解析版本）以及任何 `PROBLEMS`（不在 `go.mod`、`plugin.yaml` 无效、API 不匹配、引擎或依赖约束不满足、插件冲突）。

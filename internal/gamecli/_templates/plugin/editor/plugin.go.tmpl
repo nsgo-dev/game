@@ -1,0 +1,180 @@
+{%- if .Runtime -%}
+// Package {%.EditorPackage%} is the editor half of the {%.Name%} plugin: an Overview panel listing the objects that carry the {%.Name%} component, and a Reset command, also served to agents as the plugin.{%.Name%}.reset tool, that sets the selected object's value back to its default. Only a game's editor imports it, through the editor_plugins_gen.go that game plugin sync writes behind the gameeditor build tag, so the shipped game links none of it.
+{%- else -%}
+// Package {%.EditorPackage%} is the {%.Name%} editor plugin: an Overview panel counting the objects in each layer of the open scene, and a Snap command, also served to agents as the plugin.{%.Name%}.snap tool, that moves the selected object to the nearest whole position. Only a game's editor imports it, through the editor_plugins_gen.go that game plugin sync writes behind the gameeditor build tag, so the shipped game links none of it.
+{%- end%}
+package {%.EditorPackage%}
+
+import (
+	"errors"
+	"fmt"
+	{%if not .Runtime%}"math"
+	{%end%}"strings"
+
+	{%if .Runtime%}"{%.RuntimePath%}"
+	{%end%}"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
+	"github.com/nsgo-dev/nsgo/core"
+)
+{%- if not .Runtime%}
+
+// Name is the plugin's name in plugin.yaml and game.yaml.
+const Name = "{%.Name%}"
+
+// Module is the plugin's Go module path, as go.mod and plugin.yaml declare it.
+const Module = "{%.Module%}"
+{%- end%}
+
+// PanelOverview is the ID of the plugin's panel, which plugin.yaml lists under contributes.editor.panels.
+const PanelOverview = "overview"
+
+{%- if .Runtime%}
+
+// CommandReset is the ID of the plugin's command, which plugin.yaml lists under contributes.editor.commands; the editor registers it as plugin.{%.Name%}.reset.
+const CommandReset = "reset"
+
+// Plugin returns the editor plugin, which a game's editor registers with Editor.RegisterPlugin and turns on when game.yaml lists {%.Name%} under plugins:.
+func Plugin() editor.Plugin {
+	return editor.Plugin{
+		Name:   {%.Package%}.Name,
+		Module: {%.Package%}.Module,
+		API:    gameplugin.APIVersion,
+		Panels: []editor.Panel{{
+			ID:    PanelOverview,
+			Title: "{%.Title%}",
+			Dock:  editor.DockRight,
+			View:  overview,
+		}},
+		Commands: []editor.PluginCommand{{
+			ID:          CommandReset,
+			Label:       "Reset {%.Title%}",
+			Description: "Set the selected object's {%.Name%} value back to its default.",
+			Action:      editor.AgentEdit,
+			Enabled: func(ed *editor.Editor) bool {
+				_, err := selected(ed)
+				return err == nil
+			},
+			Run: Reset,
+		}},
+	}
+}
+
+// Summary returns the Overview panel's text: each top-level object of the open scene that carries the component, with its value, one per line in scene order.
+func Summary(ed *editor.Editor) string {
+	var rows []string
+	if ed.Doc != nil {
+		for _, layer := range ed.Doc.Layers {
+			for _, o := range layer.Objects {
+				if _, ok := o.Components[{%.Package%}.Name]; !ok {
+					continue
+				}
+				v, _ := ed.ComponentField(o.ID, {%.Package%}.Name, {%.Package%}.FieldValue)
+				rows = append(rows, fmt.Sprintf("%s %v", o.ID, v))
+			}
+		}
+	}
+	if len(rows) == 0 {
+		return "No objects carry {%.Name%}"
+	}
+	return strings.Join(rows, "\n")
+}
+
+// Reset sets the value of the selected object's component back to its default as one undoable step.
+func Reset(ed *editor.Editor) error {
+	id, err := selected(ed)
+	if err != nil {
+		return err
+	}
+	return ed.SetComponentField(id, {%.Package%}.Name, {%.Package%}.FieldValue, {%.Package%}.DefaultValue)
+}
+
+// selected returns the ID of the one selected object, which must carry the component, while the scene is not playing.
+func selected(ed *editor.Editor) (string, error) {
+	if ed.Playing() {
+		return "", editor.ErrPlaying
+	}
+	objs := ed.SelectedObjects()
+	if len(objs) != 1 {
+		return "", errors.New("{%.Name%}: select one object")
+	}
+	if _, ok := objs[0].Components[{%.Package%}.Name]; !ok {
+		return "", fmt.Errorf("{%.Name%}: %s has no {%.Name%} component", objs[0].ID)
+	}
+	return objs[0].ID, nil
+}
+{%- else%}
+
+// CommandSnap is the ID of the plugin's command, which plugin.yaml lists under contributes.editor.commands; the editor registers it as plugin.{%.Name%}.snap.
+const CommandSnap = "snap"
+
+// Plugin returns the editor plugin, which a game's editor registers with Editor.RegisterPlugin and turns on when game.yaml lists {%.Name%} under plugins:.
+func Plugin() editor.Plugin {
+	return editor.Plugin{
+		Name:   Name,
+		Module: Module,
+		API:    gameplugin.APIVersion,
+		Panels: []editor.Panel{{
+			ID:    PanelOverview,
+			Title: "{%.Title%}",
+			Dock:  editor.DockRight,
+			View:  overview,
+		}},
+		Commands: []editor.PluginCommand{{
+			ID:          CommandSnap,
+			Label:       "Snap to Whole Position",
+			Description: "Move the selected object to the nearest whole position.",
+			Action:      editor.AgentEdit,
+			Enabled: func(ed *editor.Editor) bool {
+				_, err := selected(ed)
+				return err == nil
+			},
+			Run: Snap,
+		}},
+	}
+}
+
+// Summary returns the Overview panel's text: each layer of the open scene with the number of top-level objects it holds, one per line in scene order.
+func Summary(ed *editor.Editor) string {
+	if ed.Doc == nil || len(ed.Doc.Layers) == 0 {
+		return "No layers"
+	}
+	rows := make([]string, len(ed.Doc.Layers))
+	for i, layer := range ed.Doc.Layers {
+		rows[i] = fmt.Sprintf("%s %d", layer.Name, len(layer.Objects))
+	}
+	return strings.Join(rows, "\n")
+}
+
+// Snap moves the selected object to the nearest whole position as one undoable step.
+func Snap(ed *editor.Editor) error {
+	id, err := selected(ed)
+	if err != nil {
+		return err
+	}
+	o, _, _ := ed.FindObject(id)
+	if o == nil {
+		return fmt.Errorf("{%.Name%}: %s is not in the open scene", id)
+	}
+	return ed.MoveObject(id, float32(math.Round(float64(o.X))), float32(math.Round(float64(o.Y))))
+}
+
+// selected returns the ID of the one selected object while the scene is not playing.
+func selected(ed *editor.Editor) (string, error) {
+	if ed.Playing() {
+		return "", editor.ErrPlaying
+	}
+	objs := ed.SelectedObjects()
+	if len(objs) != 1 {
+		return "", errors.New("{%.Name%}: select one object")
+	}
+	return objs[0].ID, nil
+}
+{%- end%}
+
+func overview(cx *core.Scope, ed *editor.Editor, rev *core.Signal[uint64]) core.Node {
+	return core.Text{
+		TestID:      "{%.Name%}-overview",
+		Style:       core.Style{FontFamily: core.FontMonospace, FontSize: 12},
+		ContentFunc: func() string { _ = rev.Get(); return Summary(ed) },
+	}
+}

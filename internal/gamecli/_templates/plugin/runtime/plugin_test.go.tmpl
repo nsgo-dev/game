@@ -1,0 +1,106 @@
+package {%.Package%}_test
+
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"{%.RuntimePath%}"
+	"github.com/nsgo-dev/game/pkg/entities"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
+	"github.com/nsgo-dev/game/pkg/gameplugin/manifest"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+)
+
+const scene = `version: 1
+layers:
+  - name: main
+    objects:
+      - id: set
+        components:
+          {%.Name%}:
+            value: 7
+      - id: unset
+        components:
+          {%.Name%}: {}
+      - id: rock
+`
+
+func TestPluginInstallsTheComponentAndItsCodec(t *testing.T) {
+	host := &gameplugin.Host{Components: sceneformat.NewComponentRegistry()}
+	if err := gameplugin.Install(host, {%.Package%}.Plugin()); err != nil {
+		t.Fatalf("gameplugin.Install: %v", err)
+	}
+	if !host.Has({%.Package%}.Name) {
+		t.Fatalf("the host has no %s plugin", {%.Package%}.Name)
+	}
+	doc, err := sceneformat.ParseWith([]byte(scene), sceneformat.ParseOptions{Components: host.Components})
+	if err != nil {
+		t.Fatalf("ParseWith: %v", err)
+	}
+	w1 := entities.NewWorld()
+	if err := host.OnWorld(w1); err != nil {
+		t.Fatalf("OnWorld: %v", err)
+	}
+	spawned, err := sceneformat.SpawnEntitiesWith(doc, w1, sceneformat.SpawnOptions{Components: host.Components})
+	if err != nil {
+		t.Fatalf("SpawnEntitiesWith: %v", err)
+	}
+	if s, ok := entities.Get[{%.Package%}.State](w1, spawned["unset"]); !ok || s.Value != {%.Package%}.DefaultValue {
+		t.Fatalf("unset state = %+v, %v; want the default", s, ok)
+	}
+	if entities.Has[{%.Package%}.State](w1, spawned["rock"]) {
+		t.Fatal("an object without the component got a State")
+	}
+
+	// A save restored into a fresh world keeps the state, through the codec the plugin registers.
+	snap, err := w1.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	w2 := entities.NewWorld()
+	if err := host.OnWorld(w2); err != nil {
+		t.Fatalf("OnWorld: %v", err)
+	}
+	if err := w2.Restore(snap); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if s, ok := entities.Get[{%.Package%}.State](w2, spawned["set"]); !ok || s.Value != 7 {
+		t.Fatalf("restored state = %+v, %v; want 7", s, ok)
+	}
+}
+
+func TestComponentsRefuseABadFieldOnLoad(t *testing.T) {
+	bad := strings.Replace(scene, "value: 7", "value: -1", 1)
+	if _, err := sceneformat.ParseWith([]byte(bad), sceneformat.ParseOptions{File: "main.scene.yaml", Components: {%.Package%}.Components()}); err == nil {
+		t.Fatal("a negative value loaded")
+	}
+}
+
+// TestManifestMatchesThePlugin keeps plugin.yaml, which game plugin add reads before it builds anything, in step with what the code registers.
+func TestManifestMatchesThePlugin(t *testing.T) {
+	m, err := manifest.ParseFS(os.DirFS(".."), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := {%.Package%}.Plugin()
+	if m.Name != p.Name || m.Module != p.Module || m.API != p.API {
+		t.Fatalf("plugin.yaml names %s %s api %d, the plugin %s %s api %d", m.Name, m.Module, m.API, p.Name, p.Module, p.API)
+	}
+	if want := p.Module + "/{%.Package%}"; m.Entries.Runtime != want {
+		t.Fatalf("plugin.yaml entries.runtime = %q, want %q", m.Entries.Runtime, want)
+	}
+	var names []string
+	for _, c := range p.Components {
+		names = append(names, c.Name)
+	}
+	var listed []string
+	if m.Contributes != nil {
+		listed = m.Contributes.Components
+	}
+	slices.Sort(names)
+	if !slices.Equal(listed, names) {
+		t.Fatalf("plugin.yaml contributes.components = %v, the plugin registers %v", listed, names)
+	}
+}

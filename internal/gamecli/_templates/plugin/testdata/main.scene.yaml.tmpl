@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v1.json
+version: 1
+name: Main
+layers:
+  - name: main
+    objects:
+      - id: crate
+        x: 10.4
+        "y": 20.6
+{%- if .Runtime%}
+        components:
+          {%.Name%}:
+            value: 5
+{%- end%}

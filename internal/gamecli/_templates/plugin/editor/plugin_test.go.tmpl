@@ -1,0 +1,164 @@
+package {%.EditorPackage%}_test
+
+import (
+	"errors"
+	"os"
+	"slices"
+	"testing"
+
+	{%if .Runtime%}"{%.RuntimePath%}"
+	{%end%}"{%.EditorPath%}"
+	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/gameplugin"
+	"github.com/nsgo-dev/game/pkg/gameplugin/manifest"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+)
+
+// openFixture returns an editor with the plugin registered on a copy of testdata/project, whose game.yaml lists the plugin under plugins: and whose main scene holds one object, crate.
+func openFixture(t *testing.T) *editor.Editor {
+	t.Helper()
+	ed, err := editor.New(nil, sceneformat.AtlasMap{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	{%- if .Runtime%}
+	if err := ed.SetComponentRegistry({%.Package%}.Components()); err != nil {
+		t.Fatal(err)
+	}
+	{%- end%}
+	if err := ed.RegisterPlugin({%.EditorPackage%}.Plugin()); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("../testdata/project")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatal(err)
+	}
+	return ed
+}
+
+func TestPluginTurnsOnInAProjectThatListsIt(t *testing.T) {
+	ed := openFixture(t)
+	if got := ed.ActivePlugins(); !slices.Equal(got, []string{"{%.Name%}"}) {
+		t.Fatalf("ActivePlugins = %v, want [{%.Name%}]", got)
+	}
+	if problems := ed.PluginProblems(); len(problems) > 0 {
+		t.Fatalf("PluginProblems = %v", problems)
+	}
+	if ed.ScenePath != "scenes/main.scene.yaml" {
+		t.Fatalf("opened %q, want the main scene", ed.ScenePath)
+	}
+}
+{%- if .Runtime%}
+
+func TestResetCommandRunsThroughTheEditor(t *testing.T) {
+	ed := openFixture(t)
+	command := "plugin.{%.Name%}." + {%.EditorPackage%}.CommandReset
+	if err := ed.ExecuteCommand(command); !errors.Is(err, editor.ErrCommandDisabled) {
+		t.Fatalf("reset with nothing selected: %v, want it disabled", err)
+	}
+	if !ed.SelectObject("crate") {
+		t.Fatal("no crate in the main scene")
+	}
+	if got := {%.EditorPackage%}.Summary(ed); got != "crate 5" {
+		t.Fatalf("Summary = %q, want %q", got, "crate 5")
+	}
+	if err := ed.ExecuteCommand(command); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := ed.ComponentField("crate", {%.Package%}.Name, {%.Package%}.FieldValue); v != {%.Package%}.DefaultValue {
+		t.Fatalf("value after reset = %v, want %d", v, {%.Package%}.DefaultValue)
+	}
+	if !ed.History.Undo() {
+		t.Fatal("reset left nothing to undo")
+	}
+	if v, _ := ed.ComponentField("crate", {%.Package%}.Name, {%.Package%}.FieldValue); v != 5 {
+		t.Fatalf("value after undo = %v, want 5", v)
+	}
+}
+{%- else%}
+
+func TestSnapCommandRunsThroughTheEditor(t *testing.T) {
+	ed := openFixture(t)
+	command := "plugin.{%.Name%}." + {%.EditorPackage%}.CommandSnap
+	if err := ed.ExecuteCommand(command); !errors.Is(err, editor.ErrCommandDisabled) {
+		t.Fatalf("snap with nothing selected: %v, want it disabled", err)
+	}
+	if got := {%.EditorPackage%}.Summary(ed); got != "main 1" {
+		t.Fatalf("Summary = %q, want %q", got, "main 1")
+	}
+	if !ed.SelectObject("crate") {
+		t.Fatal("no crate in the main scene")
+	}
+	if err := ed.ExecuteCommand(command); err != nil {
+		t.Fatal(err)
+	}
+	if o, _, _ := ed.FindObject("crate"); o == nil || o.X != 10 || o.Y != 21 {
+		t.Fatalf("crate after snap = %+v, want at 10, 21", o)
+	}
+	if !ed.History.Undo() {
+		t.Fatal("snap left nothing to undo")
+	}
+	if o, _, _ := ed.FindObject("crate"); o == nil || o.X != 10.4 || o.Y != 20.6 {
+		t.Fatalf("crate after undo = %+v, want at 10.4, 20.6", o)
+	}
+}
+{%- end%}
+
+// TestManifestMatchesThePlugin keeps plugin.yaml, which game plugin add reads before it builds anything, in step with what the code registers.
+func TestManifestMatchesThePlugin(t *testing.T) {
+	m, err := manifest.ParseFS(os.DirFS(".."), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := {%.EditorPackage%}.Plugin()
+	if m.Name != p.Name || m.Module != p.Module || m.API != gameplugin.APIVersion || p.API != gameplugin.APIVersion {
+		t.Fatalf("plugin.yaml names %s %s api %d, the plugin %s %s api %d", m.Name, m.Module, m.API, p.Name, p.Module, p.API)
+	}
+	if want := p.Module + "/{%.EditorPackage%}"; m.Entries.Editor != want {
+		t.Fatalf("plugin.yaml entries.editor = %q, want %q", m.Entries.Editor, want)
+	}
+	var panels, tools, commands, agentTools []string
+	for _, panel := range p.Panels {
+		panels = append(panels, panel.ID)
+	}
+	for _, tool := range p.Tools {
+		tools = append(tools, tool.ID)
+	}
+	for _, c := range p.Commands {
+		commands = append(commands, c.ID)
+		if c.Action != "" {
+			agentTools = append(agentTools, "plugin."+p.Name+"."+c.ID)
+		}
+	}
+	for _, c := range p.ContextActions {
+		agentTools = append(agentTools, "plugin."+p.Name+"."+c.ID)
+	}
+	for _, a := range p.AgentTools {
+		agentTools = append(agentTools, "plugin."+p.Name+"."+a.Name)
+	}
+	var listed manifest.EditorContributes
+	var listedAgentTools []string
+	if c := m.Contributes; c != nil {
+		listedAgentTools = c.AgentTools
+		if c.Editor != nil {
+			listed = *c.Editor
+		}
+	}
+	for _, check := range []struct {
+		field        string
+		listed, code []string
+	}{
+		{"contributes.editor.panels", listed.Panels, panels},
+		{"contributes.editor.tools", listed.Tools, tools},
+		{"contributes.editor.commands", listed.Commands, commands},
+		{"contributes.agentTools", listedAgentTools, agentTools},
+	} {
+		slices.Sort(check.code)
+		if !slices.Equal(check.listed, check.code) {
+			t.Errorf("plugin.yaml %s = %v, the plugin registers %v", check.field, check.listed, check.code)
+		}
+	}
+}

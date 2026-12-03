@@ -293,6 +293,7 @@ Upgrades a version 1 `game.yaml` to version 2 ([Migrating from version 1 to vers
 ### plugin
 
 ```sh
+go tool game plugin new -module example.com/healthkit healthkit
 go tool game plugin add example.com/healthkit@v0.2.0
 go tool game plugin list
 go tool game plugin sync
@@ -300,8 +301,9 @@ go tool game plugin sync -check
 go tool game plugin remove healthkit
 ```
 
-Manages the Go plugins listed under `plugins:` in `game.yaml` (in `-project`, `.` by default) and keeps the committed wiring files `plugins_gen.go` (`var Plugins = []gameplugin.Plugin{...}`) and `editor_plugins_gen.go` (`//go:build gameeditor`, `var editorPlugins = []editor.Plugin{...}`) up to date:
+Scaffolds Go plugin modules, and manages the Go plugins listed under `plugins:` in `game.yaml` (in `-project`, `.` by default) and keeps the committed wiring files `plugins_gen.go` (`var Plugins = []gameplugin.Plugin{...}`) and `editor_plugins_gen.go` (`//go:build gameeditor`, `var editorPlugins = []editor.Plugin{...}`) up to date:
 
+- `new <name>` writes a new plugin module into `-dir` (`./<name>` by default, which must be new or empty) with the module path `-module` (`example.com/<name>` by default), then runs `go get -tool` for this command's version of the game module and `go mod tidy` there. `-kind both` (the default) writes a runtime entry with a component and an editor entry with a panel and a command, `runtime` or `editor` only one of them, and `mod` a script mod as [`game mod new`](#mod) does. The module builds and passes its tests with no edits, and its tests keep `plugin.yaml`'s `contributes` in step with the code ([Writing a plugin](plugins.md#writing-a-plugin)).
 - `add <module>[@version]` runs `go get`, reads and validates the module's `plugin.yaml`, checks its `api` version, `engine` constraint, `requires` constraints and `conflicts`, adds `{name, module}` to `plugins:` in `game.yaml`, and runs `sync`. If any check fails, `game.yaml`, `go.mod` and `go.sum` are rolled back.
 - `remove <name>` removes `<name>` from `plugins:` (refusing when an installed library pack still references it in `packs[].plugins`) and re-syncs the generated files.
 - `list` prints each enabled plugin's `NAME`, `MODULE`, `go.mod` `VERSION` (`(local)` for the project's own module, `(devel)` for an unversioned replace, or the required version), and any `PROBLEMS` (missing from `go.mod`, invalid `plugin.yaml`, API mismatch, unsatisfied engine or dependency constraint, or conflict).

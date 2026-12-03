@@ -213,3 +213,43 @@ go tool game plugin remove healthkit
 ```
 
 `game plugin add` 会运行 `go get`、读取该模块的 `plugin.yaml`（校验 `api`、`engine`、`requires` 与 `conflicts`）、更新 `game.yaml`、通过 `go get -tool` 注册 `entries.cli` 工具并执行 `game plugin sync`。`game plugin sync` 根据 `game.yaml` 与已安装模块的 `plugin.yaml` 生成 `plugins_gen.go`（`runtimePlugins []gameplugin.Plugin`）与 `editor_plugins_gen.go`（`//go:build gameeditor`，`editorPlugins []editor.Plugin`）；当生成文件缺失或过期时，`game check` 会直接报错提示重新同步。
+
+## 编写插件
+
+`game plugin new` 生成一个 Go 插件模块：无需修改即可构建、通过 vet 与自身测试，并能被 `game plugin add` 接受：
+
+```sh
+go tool game plugin new -module example.com/healthkit healthkit
+cd healthkit
+go tool nsgo test ./...
+```
+
+名称遵循上文的插件名称规则，且必须以字母开头，因为包名取自去掉 `-` 的名称。`-module` 默认为 `example.com/<name>`，`-dir` 默认为 `./<name>`（必须是新目录或空目录），`-kind` 选择生成的内容：
+
+| `-kind` | 生成 |
+| --- | --- |
+| `both`（默认） | 下述运行时入口与编辑器入口，放在同一个模块中 |
+| `runtime` | 只生成运行时入口 |
+| `editor` | 只生成编辑器入口：其面板统计各图层的对象数，Snap 命令把选中对象移到整数坐标 |
+| `mod` | 生成脚本模组而非 Go 模块，与 [`game mod new`](modding.md) 生成的相同 |
+
+为 `healthkit` 生成的 `both` 模块包含：
+
+| 路径 | 内容 |
+| --- | --- |
+| `go.mod` | 模块本身，按生成它的 `game` 命令的版本 require `github.com/nsgo-dev/game`，并带有 `game` 与 `nsgo` 工具 |
+| `plugin.yaml` | `manifestVersion: 1`、名称与模块、限定当前次版本系列的 `engine`（如 `>=0.4.0 <0.5.0`）、`api`、两个 `entries` 以及 `contributes` |
+| `healthkit/` | 运行时入口：`healthkit` 组件（一个 `value` 字段）和带快照编解码器的 `func Plugin() gameplugin.Plugin`，从不导入编辑器 |
+| `healthkiteditor/` | 编辑器入口：`func Plugin() editor.Plugin`，含 Overview 面板和 Reset 命令，代理可通过 `plugin.healthkit.reset` 调用 |
+| `testdata/project/` | 在 `plugins:` 中列出该插件的版本 2 `game.yaml` 与一个主场景，编辑器入口的测试会打开它并通过编辑器运行命令 |
+| `.github/workflows/ci.yml` | 在 Linux、macOS 与 Windows 上运行 `go mod tidy -diff`、`go tool nsgo check` 与 `go tool nsgo test ./...` |
+
+每个入口的测试都会比较 `plugin.yaml` 的 `contributes` 与其 `Plugin()` 实际注册的内容（组件、面板、工具、命令与代理工具），因此两者要一起修改。只有游戏的编辑器会通过 `game plugin sync` 在 `gameeditor` 构建标签下生成的 `editor_plugins_gen.go` 导入编辑器入口，所以发布的游戏不会链接任何编辑器代码。
+
+发布前想在游戏中试用插件，可让游戏指向插件目录后再添加：
+
+```sh
+go mod edit -replace=example.com/healthkit=../healthkit
+go tool game plugin add example.com/healthkit
+go tool game editor
+```

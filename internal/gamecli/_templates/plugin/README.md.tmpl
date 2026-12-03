@@ -1,0 +1,31 @@
+# {%.Title%}
+
+`{%.Module%}` is a Go plugin for games made with [NSGo Game](https://nsgo.games), created by `game plugin new`.
+
+| Path | What it holds |
+| --- | --- |
+| `plugin.yaml` | The manifest `game plugin add` reads before it builds anything: the plugin's name, module, engine and API versions, entry packages, and what it contributes |
+{%- if .Runtime%}
+| `{%.Package%}` | The runtime entry: the `{%.Name%}` component and `func Plugin() gameplugin.Plugin`, which a game installs. It never imports the editor |
+{%- end%}
+{%- if .Editor%}
+| `{%.EditorPackage%}` | The editor entry: `func Plugin() editor.Plugin` with an Overview panel and a {%if .Runtime%}Reset{%else%}Snap{%end%} command, which a game's editor builds in behind the `gameeditor` tag |
+| `testdata/project` | A project that lists the plugin under `plugins:`, which the editor entry's test opens |
+{%- end%}
+
+## Develop
+
+```sh
+go tool nsgo test ./...
+go tool nsgo check
+```
+
+Each entry's test compares `plugin.yaml`'s `contributes` with what the code registers, so update both together when you add a component, panel, tool or command.
+
+## Use it in a game
+
+```sh
+go tool game plugin add {%.Module%}@latest
+```
+
+`game plugin add` adds the module to the game's `go.mod`, checks `plugin.yaml`, lists the plugin under `plugins:` in `game.yaml`, and regenerates `plugins_gen.go` and `editor_plugins_gen.go`. While developing the plugin beside a game, point the game at this directory with `go mod edit -replace={%.Module%}=<path to this directory>` and run `go tool game plugin add {%.Module%}`.
