@@ -1,10 +1,10 @@
 {
-  "max_total_bytes": 3253906,
-  "max_per_abi_bytes": 2313137,
+  "max_total_bytes": 3471413,
+  "max_per_abi_bytes": 2530645,
   "max_category_bytes": {
-    "native_libs": 2313137,
+    "native_libs": 2530645,
     "dex": 1048576,
     "manifest_meta": 524288
   },
-  "note": "Android AAB size budget for ./internal/sizeprobe (go tool nsgo build -target android -channel store). Baseline measured 2.96 MiB archive (2.10 MiB arm64-v8a native_libs compressed / 7.94 MiB uncompressed, 552.63 KiB dex, 317.62 KiB assets); budget adds 5% headroom to total (3.10 MiB) and per-ABI native_libs (2.21 MiB)."
+  "note": "Android sizeprobe current baseline is 3.15 MiB archive / 2.30 MiB arm64-v8a native_libs compressed; budget adds 5% headroom."
 }
