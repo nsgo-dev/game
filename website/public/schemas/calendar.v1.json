@@ -1,0 +1,84 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/calendar.v1.json",
+  "title": "NSGo game calendar (version 1)",
+  "description": "Calendar defines the rules of an in-game calendar in versioned YAML.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal CalendarFormatVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "minutesPerHour": {
+      "description": "MinutesPerHour is how many in-game minutes make one hour; 0 defaults to 60.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9223372036854776000
+    },
+    "hoursPerDay": {
+      "description": "HoursPerDay is how many in-game hours make one full clock day; 0 defaults to 24.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9223372036854776000
+    },
+    "dayStartHour": {
+      "description": "DayStartHour is the hour at which a new day begins, in [0, HoursPerDay). Zero starts at 00:00.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854776000
+    },
+    "dayEndHour": {
+      "description": "DayEndHour is the hour at which a day ends (for example 26 or 2 for 02:00 next morning when DayStartHour is 6). Zero defaults to DayStartHour + HoursPerDay (a full clock day).",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9223372036854776000
+    },
+    "realPerGameMinute": {
+      "description": "RealPerGameMinute is the real-time duration of one in-game minute (for example \"10s\" or \"1s\"). Must be positive.",
+      "type": "string"
+    },
+    "seasons": {
+      "description": "Seasons lists the named seasons in order; each has a unique name and positive day count.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SeasonDef"
+      }
+    },
+    "weekdays": {
+      "description": "Weekdays lists the weekday names in order (for example [\"mon\", \"tue\", \"wed\", \"thu\", \"fri\", \"sat\", \"sun\"]).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "realPerGameMinute"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "SeasonDef": {
+      "description": "SeasonDef defines one named season and its length in days within a [Calendar].",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the season (for example \"spring\", \"summer\", \"autumn\", \"winter\").",
+          "type": "string"
+        },
+        "days": {
+          "description": "Days is the number of days in the season; must be at least 1.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "name",
+        "days"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

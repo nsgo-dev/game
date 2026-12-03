@@ -112,7 +112,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/bullets` | Experimental | Pooled shooter bullet patterns (rings, spirals, aimed bursts) from YAML |
 | `game/pkg/cards/deck` | Experimental | Cards deck and pile helpers |
 | `game/pkg/farming` | Experimental | Deterministic farming calendar and crop rules |
-| `game/pkg/gametime` | Experimental | Deterministic game-time calendar clock |
+| `game/pkg/gametime` | Experimental | Deterministic game-time calendar clock, YAML schedules, timed events, day-night lighting, and flow variables |
 | `game/pkg/hostbridge` | Experimental | Web host embedding bridge |
 | `game/pkg/match3` | Experimental | Deterministic match-3 boards from YAML levels: 3/4/5/L/T shapes, extensible specials and combos, jelly/ice/chain/crate blockers, cascades, hints, reshuffles, snapshots, and headless solver/simulator |
 | `game/pkg/mergegame` | Experimental | Versioned merge-game chain format |

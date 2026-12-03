@@ -58,6 +58,9 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | 节拍图，版本 1 | `https://nsgo.games/schemas/beatmap.v1.json` | 曲目旁的节拍图，由 `rhythm.ParseBeatMap` 读取（见 [rhythm](rhythm.md)） |
 | 刷怪计划表，版本 1 | `https://nsgo.games/schemas/spawn.v1.json` | `*.spawn.yaml`，由 `spawn.Parse` 和 `spawn.LoadFS` 读取，并由 `game check` 检查（见 [spawn](spawn.md)） |
 | 三消关卡，版本 1 | `https://nsgo.games/schemas/match3.v1.json` | `*.yaml` 关卡文件，由 `match3.ParseLevel` 和 `match3.LoadLevelFS` 读取（见 [match3](match3-levels.md)） |
+| 游戏日历，版本 1 | `https://nsgo.games/schemas/calendar.v1.json` | `calendar.yaml`，由 `gametime.ParseCalendar` 和 `gametime.LoadCalendarFS` 读取（见 [gametime](gametime.md)） |
+| 每日日程，版本 1 | `https://nsgo.games/schemas/schedules.v1.json` | `schedules.yaml`，由 `gametime.ParseSchedules` 和 `gametime.LoadSchedulesFS` 读取（见 [gametime](gametime.md)） |
+| 昼夜光照，版本 1 | `https://nsgo.games/schemas/daynight.v1.json` | `daynight.yaml`，由 `gametime.ParseDayNight` 和 `gametime.LoadDayNightFS` 读取（见 [gametime](gametime.md)） |
 | 数据表外壳 | `https://nsgo.games/schemas/datatable.v1.json` | 所有 `*.yaml` 数据表，由 `datatable.LoadYAML` 读取；外壳校验 `version` 和 `rows`，`datatable.Schema[T]` 另可生成校验某行类型各列的 Schema |
 
 Schema 的 URL 带有格式版本号。`scene.v4.json` 已在 `scene.v1.json`、`scene.v2.json` 与 `scene.v3.json` 旁发布，写着 `version: 1` 的文件仍按 `scene.v1.json` 校验（拒绝版本 2、3 和 4 新增的键），写着 `version: 2` 的文件仍按 `scene.v2.json` 校验（拒绝版本 3 和 4 新增的键），写着 `version: 3` 的文件仍按 `scene.v3.json` 校验（拒绝版本 4 新增的键）；`Encode` 写入的是文档自身版本的 Schema。

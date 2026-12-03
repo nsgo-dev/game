@@ -1,0 +1,3 @@
+### Added
+
+- `game/pkg/gametime`: versioned YAML calendars (`calendar.v1.json`) with custom hours/minutes, day start/end hours, named seasons, weekdays, and real-per-game-minute duration; `Clock` integration with `game.Loop` and `entities.Scheduler` honoring pause and process modes with exact 30/60 Hz parity; once-per-crossing timed events (`At`, `Every`, `OnSeason`, `OnDayEnd`); versioned YAML daily actor schedules (`schedules.v1.json`) with resolver; cyclic 2D/3D day-night lighting gradients (`daynight.v1.json`) applying to `lights2d.Scene.Ambient` and `render3d.DirectionalLight`; JSON/YAML `Snapshot`/`Restore`; and `flow.Vars` bindings for Yarn dialogue and quest conditions (#1519).

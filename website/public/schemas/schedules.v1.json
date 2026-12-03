@@ -1,0 +1,83 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/schedules.v1.json",
+  "title": "NSGo game daily schedules (version 1)",
+  "description": "ScheduleBook is the root of a versioned YAML daily schedules file.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal ScheduleFormatVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "actors": {
+      "description": "Actors lists each actor's daily schedule in declaration order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ActorSchedule"
+      }
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "ActorSchedule": {
+      "description": "ActorSchedule is one actor's ordered list of daily schedule entries.",
+      "type": "object",
+      "properties": {
+        "actor": {
+          "description": "Actor uniquely identifies the NPC, shop, or building within the [ScheduleBook].",
+          "type": "string"
+        },
+        "entries": {
+          "description": "Entries lists the actor's schedule entries in evaluation order. At least one entry is required.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ScheduleEntry"
+          }
+        }
+      },
+      "required": [
+        "actor",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "ScheduleEntry": {
+      "description": "ScheduleEntry is one scheduled time slot for an actor (NPC routine or shop hours).",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "At is the start time in zero-padded \"HH:MM\" 24-hour form (for example \"08:00\" or \"17:30\").",
+          "type": "string"
+        },
+        "days": {
+          "description": "Days optionally restricts this entry to matching weekday names (for example [\"mon\", \"tue\", \"wed\", \"thu\", \"fri\"]) or one-based day-of-season numbers written as decimal strings (for example \"1\", \"15\"). Empty matches every day.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "season": {
+          "description": "Season optionally restricts this entry to a named season (for example \"summer\"). Empty matches every season.",
+          "type": "string"
+        },
+        "place": {
+          "description": "Place is the location identifier where the actor is during this entry (for example \"bakery\" or \"home\").",
+          "type": "string"
+        },
+        "activity": {
+          "description": "Activity describes what the actor is doing during this entry (for example \"open\", \"work\", \"sleep\").",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "place"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

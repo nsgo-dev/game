@@ -142,6 +142,7 @@ const SIDEBAR_GROUPS: readonly { key: Exclude<GroupKey, 'other'>; slugs: readonl
       'rts',
       'rhythm',
       'idle',
+      'gametime',
       'vn',
     ],
   },

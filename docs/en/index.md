@@ -150,7 +150,7 @@ For a single-page summary of the core APIs, see [Packages](packages.md). [Workin
 
 | `farming` | `github.com/nsgo-dev/game/pkg/farming` | [farming](farming.md) | Deterministic farming calendar and crop rules |
 
-| `gametime` | `github.com/nsgo-dev/game/pkg/gametime` | [gametime](gametime.md) | Deterministic game-time calendar clock |
+| `gametime` | `github.com/nsgo-dev/game/pkg/gametime` | [gametime](gametime.md) | Deterministic game-time calendar clock, YAML schedules, timed events, day-night lighting, and flow variables |
 
 | `hostbridge` | `github.com/nsgo-dev/game/pkg/hostbridge` | [shipping](shipping.md) | Web host embedding bridge |
 

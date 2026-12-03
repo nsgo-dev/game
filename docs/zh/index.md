@@ -150,7 +150,7 @@ game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏
 
 | `farming` | `github.com/nsgo-dev/game/pkg/farming` | [farming](farming.md) | Deterministic farming calendar and crop rules |
 
-| `gametime` | `github.com/nsgo-dev/game/pkg/gametime` | [gametime](gametime.md) | Deterministic game-time calendar clock |
+| `gametime` | `github.com/nsgo-dev/game/pkg/gametime` | [gametime](gametime.md) | 确定性游戏日历时钟、YAML 日程、定时事件、昼夜光照与 flow 变量 |
 
 | `hostbridge` | `github.com/nsgo-dev/game/pkg/hostbridge` | [shipping](shipping.md) | Web host embedding bridge |
 

@@ -47,6 +47,7 @@ var docsNonReaders = map[string]string{
 	"pkg/editor/export_panel_test.go":              "a docs folder in a temporary project",
 	"pkg/editor/visual_log_test.go":                "writes visual log screenshots under docs/screenshots/visual-log when UPDATE_VISUAL_LOG_SCREENSHOTS=1, never reads repository documentation",
 	"pkg/editor/you_only_test.go":                  "a docs/ path as a permission target",
+	"pkg/gametime/daynight_test.go":                "writes noon, sunset, and midnight screenshots under docs/screenshots/day-night when UPDATE_DAYNIGHT_SCREENSHOTS=1, never reads repository documentation",
 	"pkg/gameui/multiline_label_test.go":           "writes German and Japanese dialogue box screenshots under docs/screenshots/text-wrapping when NSGO_WRITE_SCREENSHOTS=1, never reads repository documentation",
 	"pkg/render3d/lightbake/scene_test.go":         "writes before/after lightmap screenshots under docs/screenshots/render3d-lightmaps when UPDATE_SCREENSHOTS=1, never reads repository documentation",
 	"pkg/tooling/assetbuild/sidecar_test.go":       "a docs folder in a temporary project",

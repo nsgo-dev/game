@@ -58,6 +58,9 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | Beat map, version 1 | `https://nsgo.games/schemas/beatmap.v1.json` | a beat map beside its track, read by `rhythm.ParseBeatMap` ([rhythm](rhythm.md)) |
 | Spawn schedule, version 1 | `https://nsgo.games/schemas/spawn.v1.json` | `*.spawn.yaml`, read by `spawn.Parse` and `spawn.LoadFS`, checked by `game check` ([spawn](spawn.md)) |
 | Match-3 level, version 1 | `https://nsgo.games/schemas/match3.v1.json` | `*.yaml` level files, read by `match3.ParseLevel` and `match3.LoadLevelFS` ([match3](match3-levels.md)) |
+| Game calendar, version 1 | `https://nsgo.games/schemas/calendar.v1.json` | `calendar.yaml`, read by `gametime.ParseCalendar` and `gametime.LoadCalendarFS` ([gametime](gametime.md)) |
+| Daily schedules, version 1 | `https://nsgo.games/schemas/schedules.v1.json` | `schedules.yaml`, read by `gametime.ParseSchedules` and `gametime.LoadSchedulesFS` ([gametime](gametime.md)) |
+| Day-night lighting, version 1 | `https://nsgo.games/schemas/daynight.v1.json` | `daynight.yaml`, read by `gametime.ParseDayNight` and `gametime.LoadDayNightFS` ([gametime](gametime.md)) |
 | Data table envelope | `https://nsgo.games/schemas/datatable.v1.json` | every `*.yaml` data table, read by `datatable.LoadYAML`; the envelope checks `version` and `rows`, and `datatable.Schema[T]` builds a schema that also checks a row type's columns |
 
 A schema's URL names its format's version. A file that says `version: 1` keeps validating against `scene.v1.json` (which refuses keys versions 2, 3 and 4 added), a `version: 2` file validates against `scene.v2.json` (which refuses keys versions 3 and 4 added), and a `version: 3` file validates against `scene.v3.json` (which refuses keys version 4 added), now that `scene.v4.json` is published beside them; `Encode` names the schema of the document's own version.

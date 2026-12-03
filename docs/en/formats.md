@@ -2463,6 +2463,80 @@ options:
     copies: 14
 ```
 
+<!-- format: gametime -->
+### Game calendar
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Any `.yaml` file the game loads, such as `calendar.yaml` | `version: 1` | `gametime.ParseCalendar`, `gametime.LoadCalendarFS`, `gametime.EncodeCalendar` | [gametime](gametime.md); schema `https://nsgo.games/schemas/calendar.v1.json` |
+
+```yaml
+version: 1
+minutesPerHour: 60
+hoursPerDay: 24
+dayStartHour: 6
+dayEndHour: 26
+realPerGameMinute: 10s
+seasons:
+  - name: spring
+    days: 28
+  - name: summer
+    days: 28
+  - name: autumn
+    days: 28
+  - name: winter
+    days: 28
+weekdays: [mon, tue, wed, thu, fri, sat, sun]
+```
+
+<!-- format: gametime#schedules -->
+### Daily schedules
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Any `.yaml` file the game loads, such as `schedules.yaml` | `version: 1` | `gametime.ParseSchedules`, `gametime.LoadSchedulesFS`, `gametime.EncodeSchedules` | [gametime](gametime.md); schema `https://nsgo.games/schemas/schedules.v1.json` |
+
+```yaml
+version: 1
+actors:
+  - actor: baker
+    entries:
+      - at: "06:00"
+        place: home
+        activity: wake
+      - at: "08:00"
+        days: [mon, tue, wed, thu, fri]
+        place: bakery
+        activity: open
+      - at: "21:00"
+        place: home
+        activity: sleep
+```
+
+<!-- format: gametime#daynight -->
+### Day-night lighting
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Any `.yaml` file the game loads, such as `daynight.yaml` | `version: 1` | `gametime.ParseDayNight`, `gametime.LoadDayNightFS`, `gametime.EncodeDayNight` | [gametime](gametime.md); schema `https://nsgo.games/schemas/daynight.v1.json` |
+
+```yaml
+version: 1
+hoursPerDay: 24
+stops:
+  - hour: 0
+    ambient: '#0d1633b8'
+    sunColor: '#6b88cc'
+    sunDirection: [0.25, -0.94, 0.22]
+    intensity: 0.15
+    ambientIntensity: 0.12
+  - hour: 12
+    ambient: '#ffffff00'
+    sunColor: '#fff8eb'
+    sunDirection: [0.08, -0.98, 0.18]
+    intensity: 1.35
+    ambientIntensity: 0.45
+```
 <!-- format: rpgdata -->
 ### RPG database
 

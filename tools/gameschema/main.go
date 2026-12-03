@@ -25,6 +25,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/flow"
 	pluginmanifest "github.com/nsgo-dev/game/pkg/gameplugin/manifest"
+	"github.com/nsgo-dev/game/pkg/gametime"
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/input"
@@ -757,6 +758,29 @@ var formats = []format{
 		typ:     reflect.TypeFor[social.Config](),
 		pkg:     "online/social",
 		version: social.ConfigVersion,
+	},
+	{
+		url:     gametime.CalendarSchemaURL,
+		title:   "NSGo game calendar (version 1)",
+		typ:     reflect.TypeFor[gametime.Calendar](),
+		pkg:     "gametime",
+		version: gametime.CalendarFormatVersion,
+		// ParseCalendar decodes realPerGameMinute straight into time.Duration, which go.yaml.in/yaml/v3 reads only from a string.
+		types: durationStringTypes,
+	},
+	{
+		url:     gametime.ScheduleSchemaURL,
+		title:   "NSGo game daily schedules (version 1)",
+		typ:     reflect.TypeFor[gametime.ScheduleBook](),
+		pkg:     "gametime",
+		version: gametime.ScheduleFormatVersion,
+	},
+	{
+		url:     gametime.DayNightSchemaURL,
+		title:   "NSGo game day-night lighting (version 1)",
+		typ:     reflect.TypeFor[gametime.DayNight](),
+		pkg:     "gametime",
+		version: gametime.DayNightFormatVersion,
 	},
 }
 

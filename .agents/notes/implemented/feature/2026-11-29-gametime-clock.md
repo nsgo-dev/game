@@ -16,4 +16,4 @@ Using wall-clock timestamps would make simulation and replay depend on device ti
 
 ## Consequences
 
-Schedules and lighting systems can consume one shared deterministic date. YAML event schedules, snapshots, and day-night gradients remain follow-up work.
+Schedules and lighting systems can consume one shared deterministic date. Versioned YAML calendars, timed events, daily schedules, snapshots, day-night gradients, and `flow.Vars` bindings are documented in [Game time calendars, schedules, timed events, and day-night lighting](./2026-12-02-gametime-calendar-schedules-daynight.md).

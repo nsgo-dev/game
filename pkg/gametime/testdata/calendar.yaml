@@ -1,0 +1,16 @@
+version: 1
+minutesPerHour: 60
+hoursPerDay: 24
+dayStartHour: 6
+dayEndHour: 26
+realPerGameMinute: 10s
+seasons:
+  - name: spring
+    days: 28
+  - name: summer
+    days: 28
+  - name: autumn
+    days: 28
+  - name: winter
+    days: 28
+weekdays: [mon, tue, wed, thu, fri, sat, sun]

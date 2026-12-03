@@ -1,0 +1,33 @@
+version: 1
+actors:
+  - actor: baker
+    entries:
+      - at: "06:00"
+        place: home
+        activity: wake
+      - at: "08:00"
+        days: [mon, tue, wed, thu, fri]
+        place: bakery
+        activity: open
+      - at: "10:00"
+        days: [sat, sun]
+        season: summer
+        place: beach
+        activity: relax
+      - at: "17:00"
+        days: [mon, tue, wed, thu, fri]
+        place: tavern
+        activity: rest
+      - at: "21:00"
+        place: home
+        activity: sleep
+  - actor: general_store
+    entries:
+      - at: "09:00"
+        days: [mon, tue, wed, thu, fri, sat]
+        place: store
+        activity: open
+      - at: "17:00"
+        days: [mon, tue, wed, thu, fri, sat]
+        place: store
+        activity: closed
