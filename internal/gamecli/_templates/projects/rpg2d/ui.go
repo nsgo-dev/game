@@ -206,6 +206,7 @@ func newApp(cx *core.Scope, g *Game) *app {
 		gameui.QuitConfirmation{
 			Open: pending.Get, OnAnswer: func(proceed bool) { answer(proceed) },
 			Save: g.saveCheckpoint, CanSave: g.canCheckpoint,
+			Report: report,
 		},
 	}
 	loop.Run(cx)

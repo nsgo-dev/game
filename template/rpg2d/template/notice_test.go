@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/nsgo/core"
@@ -186,6 +187,26 @@ func TestStartupErrorScreenExplainsAndRetries(t *testing.T) {
 		t.Fatalf("Retry did not start the game: %d attempts", attempts)
 	}
 	app.Find("id:stage")
+}
+
+func TestSaveAndQuitThatFailsShowsTheNotice(t *testing.T) {
+	p := startApp(t, func(app *nsgotest.App, _ *app) controls { return &keyboard{app: app} },
+		nsgotest.Storage(nil), nsgotest.Size(960, 540),
+		nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop, Locale: "en"}))
+	p.do(p.g.startNewGame)
+	fillStorage(t, p.app.Storage())
+	p.app.RequestQuit(false)
+	p.app.Press("id:quit-confirmation-save")
+	p.app.Settle()
+	p.app.Find("id:quit-confirmation-save-error")
+	if p.app.Quits != 0 || p.g.notice.kind != noticeFull || p.g.notice.slot != autosaveSlot {
+		t.Fatalf("after a failed Save and quit: quits=%d notice=%+v", p.app.Quits, p.g.notice)
+	}
+	p.app.Key("Escape")
+	p.app.WaitForGone("id:quit-confirmation", time.Second)
+	if got := p.app.Find("id:notice-title").Text; got != "Storage is full" {
+		t.Fatalf("title = %q after closing the quit question", got)
+	}
 }
 
 func TestFailureNoticeClassifiesTheSavePackagesErrors(t *testing.T) {
