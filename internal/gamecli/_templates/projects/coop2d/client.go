@@ -66,7 +66,7 @@ func (c *SessionClient) Step() error {
 	return nil
 }
 
-// Reseat asks for the seat again on the next Step, as after the transport reconnected: the server takes a reconnected peer out of its room until it asks.
+// Reseat asks for the seat again on the next Step, as after the transport reconnected: the server gives a resumed session its seat back on its own, and the request seats a client that reconnected as a new player or confirms the seat it has.
 func (c *SessionClient) Reseat() {
 	c.mu.Lock()
 	defer c.mu.Unlock()

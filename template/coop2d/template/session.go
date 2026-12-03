@@ -214,6 +214,10 @@ func (s *SessionServer) seat(peer netplay.PeerID, h hello) (string, Refusal) {
 
 // onEvent keeps the rules in step with the transport's sessions. The host has already taken a dropped or departed peer out of its rooms.
 func (s *SessionServer) onEvent(ev netplay.PeerEvent) {
+	if ev.Kind == netplay.PeerResumed {
+		s.resume(ev.Peer)
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	code, ok := s.seats[ev.Peer]
@@ -234,6 +238,16 @@ func (s *SessionServer) onEvent(ev netplay.PeerEvent) {
 			}
 		}
 		s.removeLocked(ev.Peer, code, kind)
+	}
+}
+
+// resume gives a peer whose session the transport resumed its held seat back at once, rather than waiting for the client to ask. The host drains a drop, the resume and the client's request in whatever passes they arrive in, so the request can come before the drop: it then finds the player still connected and changes nothing, and only this keeps the drop from holding a reconnected player out of the room until their grace period runs out.
+func (s *SessionServer) resume(peer netplay.PeerID) {
+	s.mu.Lock()
+	code, ok := s.seats[peer]
+	s.mu.Unlock()
+	if ok {
+		_, _ = s.seat(peer, hello{code: code})
 	}
 }
 

@@ -331,3 +331,54 @@ func TestRoomScreenJoinsTheInviteLinksRoomOnStart(t *testing.T) {
 	app.WaitFor("text:Room "+code, 5*time.Second)
 	until(t, "the host sees the guest", func() bool { v, ok := host.Client().View(); return ok && len(v.Players) == 2 }, host)
 }
+
+func TestResumedPeerGetsItsSeatBackWhateverTheOrderOfEvents(t *testing.T) {
+	var events []Membership
+	srv, err := NewSessionServer(nil, netConfig, func(m Membership) { events = append(events, m) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	const peer netplay.PeerID = 2
+	code, refusal := srv.seat(peer, hello{create: true})
+	if refusal != 0 {
+		t.Fatalf("create: %v", refusal)
+	}
+	room := srv.rooms[code]
+
+	// The resumed client's request is drained before the drop that preceded it: it finds the player connected and changes nothing.
+	if _, refusal := srv.seat(peer, hello{code: code}); refusal != 0 {
+		t.Fatalf("repeated request: %v", refusal)
+	}
+	// The host then takes the dropped peer out of its room, and the rules hold the seat, before the resume arrives.
+	srv.Host.Rooms.Leave(room.ID(), peer)
+	srv.onEvent(netplay.PeerEvent{Kind: netplay.PeerDropped, Peer: peer})
+	srv.onEvent(netplay.PeerEvent{Kind: netplay.PeerResumed, Peer: peer})
+
+	if !slices.Contains(room.Members(), peer) {
+		t.Errorf("room members %v, want the resumed peer %d", room.Members(), peer)
+	}
+	st, _ := srv.Rules().Room(code)
+	if p, ok := st.Player(PlayerID(peer)); !ok || !p.Connected {
+		t.Errorf("rules hold the resumed player as %+v, %v; want connected", p, ok)
+	}
+	want := []Membership{{MemberJoined, code, peer}, {MemberDropped, code, peer}, {MemberRejoined, code, peer}}
+	if !slices.Equal(events, want) {
+		t.Errorf("memberships %v, want %v", events, want)
+	}
+}
+
+func TestRoomScreenResumesTheSavedSessionOnStart(t *testing.T) {
+	srv := startServer(t, netConfig)
+	px, viaProxy := startProxy(t, srv.url)
+	store := memStore{}
+	a := open(t, viaProxy, "", store)
+	until(t, "a is seated", seated(a), a)
+	code, id := a.Client().Code(), you(a)
+
+	// The game closes without leaving, and starts again with no room in its launch.
+	px.cut()
+	until(t, "the server notices the drop", func() bool { return srv.saw(Membership{MemberDropped, code, id}) })
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return roomScreen(cx, Launch{Server: viaProxy}) }, nsgotest.Storage(store))
+	app.WaitFor("text:Room "+code, 5*time.Second)
+	until(t, "the server gives the seat back", func() bool { return srv.saw(Membership{MemberRejoined, code, id}) })
+}

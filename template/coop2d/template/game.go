@@ -22,7 +22,7 @@ const (
 	colorAlert = 0xf87171
 )
 
-// Root is the game's root NSGo component: the lobby, then the room the player is in. It joins the room an invite link names on start, as the page's address on the web, and otherwise the room -room names. Replace the room screen with the game's play screen, which draws each player from the View the server sends.
+// Root is the game's root NSGo component: the lobby, then the room the player is in. It joins the room an invite link names on start, as the page's address on the web, otherwise the room -room names, and otherwise the room of the session it saved for the same server, as after a reload or a restart. Replace the room screen with the game's play screen, which draws each player from the View the server sends.
 func Root(cx *core.Scope) core.Node {
 	return roomScreen(cx, launch.withLink(cx.AppURL()))
 }
@@ -55,8 +55,12 @@ func roomScreen(cx *core.Scope, l Launch) core.Node {
 		status: core.NewSignal(cx, ""),
 		code:   core.NewSignal(cx, ""),
 	}
-	if l.Room != "" {
-		c.open(l.Room)
+	room := l.Room
+	if saved, ok := LoadResume(cx.Storage()); room == "" && ok && saved.Server == l.Server {
+		room = saved.Room
+	}
+	if room != "" {
+		c.open(room)
 	}
 	(&game.Loop{Rate: Coop.TickRate, Update: func(time.Duration) { c.step() }}).Run(cx)
 	cx.Cleanup(c.dispose)

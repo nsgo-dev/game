@@ -25,13 +25,13 @@ go tool nsgo dev -- -room <code>
 - **规则。** `coop.go` 里的 `Server` 按房间码管理房间，每次推进一个固定 tick。`Join` 拒绝未知的房间码、已满的房间和已在房间里的玩家。`Leave` 在 `rejoinGrace` 期间为断线的玩家保留座位和状态，倒地的玩家仍然倒地，`Rejoin` 在宽限期内把它们还回去；`Remove` 立即空出座位。宽限期结束后，`Tick` 移除该玩家并返回其 ID，房间里没人时关闭房间。游戏规则用 `Down` 标记为倒地的玩家，在有队友在线且站着时，连续 `reviveTicks` 个 tick 后被救起；没有人站着时，`respawnTicks` 个 tick 后自己站起来；谁站着在每个 tick 开始时确定，所以结果与玩家的遍历顺序无关。
 - **服务器。** `session.go` 里的 `SessionServer` 在任意服务器传输上通过 [gameserver](gameserver.md) 的 `Host` 运行这些规则；专用服务器使用 `netplay.ListenWebSocket`，并把 `Auth.GracePeriod` 设为 `rejoinGrace`，这样传输层保留断线对端 ID 的时间正好等于房间保留座位的时间。客户端的请求会开一个私有房间（六个字符的房间码由 `gameserver.Rooms` 生成），或按房间码入座；房间的对局随第一个玩家开始，以 `tickRate` 运行，推进规则，并给每个在线玩家发送一个 `View`，其中带有该玩家自己的 ID 和所有玩家的状态。玩家以对端 ID 标识，`PlayerID` 把它转换成规则里的 ID，游戏规则通过 `SessionServer.Rules()` 作用于玩家。
 - **成员变化。** 服务器通过传给 `NewSessionServer` 的函数报告房间玩家的每次变化：`joined`（加入）、`rejoined`（宽限期内重新加入）、`dropped`（连接断开）、`left`（玩家主动离开）和 `expired`（断线玩家的宽限期结束）。专用服务器会把它们写进日志。
-- **客户端。** `client.go` 里的 `SessionClient` 在任意 `netplay.Transport` 上申请座位并保存最新的视图。`OpenSession` 通过 WebSocket 连接服务器；`Session` 在每次收到欢迎消息后把服务器、房间和传输层的恢复令牌存进 `core.Storage`，页面刷新或重启后用 `netplay.DialWebSocketResume` 恢复它们，保留玩家 ID，从而保留座位和状态。连接断开时，它在游戏 goroutine 之外用 `netplay.ReconnectSupervisor` 重试，连回后客户端重新申请座位。离开按钮会关闭会话，立即空出座位并忘掉已保存的会话，加入被拒绝时也一样；关闭游戏或刷新页面只会分离会话，服务器在宽限期内保留座位。
+- **客户端。** `client.go` 里的 `SessionClient` 在任意 `netplay.Transport` 上申请座位并保存最新的视图。`OpenSession` 通过 WebSocket 连接服务器；`Session` 在每次收到欢迎消息后把服务器、房间和传输层的恢复令牌存进 `core.Storage`，页面刷新或重启后用 `netplay.DialWebSocketResume` 恢复它们，保留玩家 ID，从而保留座位和状态。连接断开时，它在游戏 goroutine 之外用 `netplay.ReconnectSupervisor` 重试，连回后客户端重新申请座位。游戏启动时如果启动参数没有指定房间，界面会打开已保存的会话所在的房间。离开按钮会关闭会话，立即空出座位并忘掉已保存的会话，加入被拒绝时也一样；关闭游戏或刷新页面只会分离会话，服务器在宽限期内保留座位。
 - **界面。** `game.go` 有一个大厅，可以开房或按房间码加入；还有一个房间界面，显示房间码、Web 上的邀请链接、按玩家自己的视图显示的每个座位，以及一个离开按钮。
 - **YAML 调优。** `coop.yaml` 包含版本、tick 频率、房间人数、宽限期和两个计时。`ParseCoopConfig` 拒绝未知字段、第二个文档和超出范围的值，`EncodeCoopConfig` 写回的文件与原文件逐字节相同。
 
 ## 校验
 
-模板的无头测试在进程内覆盖规则：开房和加入、邀请链接、宽限期内离开和重新加入、过期移除、队友救援、单人重生、YAML 校验，以及权威 tick 运行期间的并发状态快照。它们还在真实的 WebSocket 监听上运行一个 `SessionServer`，接入两个或更多客户端：按房间码加入同一个房间且每个玩家有自己的视图；拒绝已满的房间和未知的房间码；页面刷新后的客户端用保存的令牌恢复座位和状态，随后被队友救起；通过客户端视图看到单人重生；连接被切断后客户端自己重连；以及过期和离开的玩家空出座位。另有两个测试用 `nsgotest` 驱动界面：开房后离开，以及启动时加入邀请链接指定的房间。CI 会运行这些测试，并为 Linux 桌面和 WebAssembly 构建生成的项目。
+模板的无头测试在进程内覆盖规则：开房和加入、邀请链接、宽限期内离开和重新加入、过期移除、队友救援、单人重生、YAML 校验，以及权威 tick 运行期间的并发状态快照。它们还在真实的 WebSocket 监听上运行一个 `SessionServer`，接入两个或更多客户端：按房间码加入同一个房间且每个玩家有自己的视图；拒绝已满的房间和未知的房间码；页面刷新后的客户端用保存的令牌恢复座位和状态，随后被队友救起；通过客户端视图看到单人重生；连接被切断后客户端自己重连；过期和离开的玩家空出座位；以及恢复的会话即使在掉线事件之前就发来请求，也能拿回座位。另有三个测试用 `nsgotest` 驱动界面：开房后离开，启动时加入邀请链接指定的房间，以及重新启动时回到保存的会话所在的房间。CI 会运行这些测试，并为 Linux 桌面和 WebAssembly 构建生成的项目。
 
 ## 尚未包含的内容
 
