@@ -44,6 +44,34 @@ Chainable builders on `*Group`:
 
 For one-off loads outside a group, `Manager` also exposes `LoadAtlas`, `LoadSound`, `LoadBytes`, and `LoadCustom`.
 
+### Sharing one asset through handles
+
+`LoadAtlas`, `LoadSound`, `LoadBytes` and `LoadCustom` hand the caller its own copy. When several systems use the same file, such as the player atlas or the HUD font, acquire it instead: every acquire of the same asset shares one load and one value, and the value is closed when the last handle is released.
+
+```go
+hero := mgr.AcquireAtlas("asset:sprites/hero.json", core.Src("asset:sprites/hero.png"), nil)
+font := assets.AcquireCustom(mgr, "asset:fonts/pixel.fnt", parseFont, (*Font).Close, func(f *Font, err error) {
+	// Runs on the engine goroutine once the font is ready, unless font.Release ran first.
+})
+defer hero.Release()
+defer font.Release()
+
+if hero.Done() {
+	drawHero(hero.Value())
+}
+```
+
+| Method | Shared by |
+|---|---|
+| `AcquireAtlas(jsonURI, img, done)` | The resolved JSON and image URIs and the atlas scale in effect. An image with inline `Data`, `Pixels` or `Offscreen` content is not shared. |
+| `AcquireSound(src, done)` | The resolved URI; a source with inline `Data` is not shared. Release the handle instead of calling `Close` on the sound. |
+| `AcquireBytes(uri, done)` | The resolved URI. Every holder shares one slice, which must not be modified. |
+| `AcquireCustom[T](m, uri, load, release, done)` | The resolved URI and `T`: acquiring the same file into the same type returns the value the first acquire parsed. A nil `load` reads `[]byte`. |
+
+A `*Handle[T]` reports `Value`, `Done` and `Err`, which subscribe reactive computations like a group's progress does, and `Release`. Releasing the last handle while the asset is still loading cancels the read, and a result that arrives afterwards is closed instead of delivered. A failed load is not kept: the next acquire of the same asset loads it again. Disposing the Manager's scope closes every value still held, and acquiring from a disposed Manager returns a handle whose `Err` is `ErrManagerDisposed`.
+
+Groups do not use handles yet: an asset listed in two groups is still loaded once per group.
+
 ## Loading, reactive progress, and reading assets
 
 Start a group with `mgr.LoadGroup("level1", onDone)` or `level1.Load(onDone)`. Loading is idempotent: calling `Load` on an already-loaded group runs `onDone(nil)` immediately, and calling it while loading queues `onDone` onto the active load. Transient network errors retry per item with exponential backoff before failing the group (2 retries starting at 200 ms by default; configure or disable with `assets.WithRetry`). When a load fails for a non-budget reason, items that already loaded stay in memory so a subsequent `Load` (such as pressing **Retry**) loads only the missing items; call `Release` or `Reset` to discard them instead.

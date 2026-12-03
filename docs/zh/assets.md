@@ -44,6 +44,34 @@ level1 := mgr.Group("level1").
 
 对于不需要分组的单次加载，`Manager` 也提供 `LoadAtlas`、`LoadSound`、`LoadBytes` 和 `LoadCustom`。
 
+### 通过句柄共享同一资源
+
+`LoadAtlas`、`LoadSound`、`LoadBytes` 和 `LoadCustom` 交给调用方各自的一份副本。当多个系统使用同一文件（例如玩家图集或 HUD 字体）时，改用 Acquire：对同一资源的每次 Acquire 共享一次加载和一个值，最后一个句柄释放时才关闭该值。
+
+```go
+hero := mgr.AcquireAtlas("asset:sprites/hero.json", core.Src("asset:sprites/hero.png"), nil)
+font := assets.AcquireCustom(mgr, "asset:fonts/pixel.fnt", parseFont, (*Font).Close, func(f *Font, err error) {
+	// Runs on the engine goroutine once the font is ready, unless font.Release ran first.
+})
+defer hero.Release()
+defer font.Release()
+
+if hero.Done() {
+	drawHero(hero.Value())
+}
+```
+
+| 方法 | 共享依据 |
+|---|---|
+| `AcquireAtlas(jsonURI, img, done)` | 解析后的 JSON 与图片 URI，以及当前生效的图集缩放。带内联 `Data`、`Pixels` 或 `Offscreen` 内容的图片不共享。 |
+| `AcquireSound(src, done)` | 解析后的 URI；带内联 `Data` 的音源不共享。请释放句柄，不要对声音调用 `Close`。 |
+| `AcquireBytes(uri, done)` | 解析后的 URI。所有持有者共享同一个切片，不得修改。 |
+| `AcquireCustom[T](m, uri, load, release, done)` | 解析后的 URI 与 `T`：将同一文件 Acquire 为同一类型时，返回第一次 Acquire 解析出的值。`load` 为 nil 时读取 `[]byte`。 |
+
+`*Handle[T]` 提供 `Value`、`Done`、`Err`（与资源组进度一样会让响应式计算订阅更新）以及 `Release`。资源仍在加载时释放最后一个句柄会取消读取，之后才到达的结果会被关闭而不会交付。加载失败的结果不会保留：下次 Acquire 同一资源时会重新加载。`Manager` 的作用域销毁时会关闭所有仍被持有的值；从已销毁的 `Manager` Acquire 会得到 `Err` 为 `ErrManagerDisposed` 的句柄。
+
+资源组目前还不使用句柄：同一资源列在两个资源组中时，仍会按组各加载一次。
+
 ## 加载、响应式进度与读取资源
 
 调用 `mgr.LoadGroup("level1", onDone)` 或 `level1.Load(onDone)` 开始异步加载。`Load` 是幂等的：已加载完成的组会立刻触发 `onDone(nil)`，正在加载中的组会把回调排入当前加载队列。网络相关的瞬态错误会在资源组失败前按单项以指数退避自动重试（默认重试 2 次，初始退避 200 ms；可通过 `assets.WithRetry` 调整或关闭）。资源组因非预算原因失败时，已经加载完成的资源会保留在内存中，再次调用 `Load`（例如点击**重试**）时只会加载缺失的资源；如需丢弃已加载的部分资源，请调用 `Release` 或 `Reset`。

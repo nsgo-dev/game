@@ -172,6 +172,7 @@ type Manager struct {
 
 	groups     map[string]*Group
 	groupOrder []string
+	cache      assetCache
 	memory     memoryState
 
 	// revision counts the Reload calls that replaced an asset; Revision reads it.
@@ -443,12 +444,15 @@ func (m *Manager) Get(name string) (any, bool) {
 // goroutine with its bytes or error. Nothing runs if the manager's scope is
 // disposed before completion.
 func (m *Manager) LoadBytes(uri string, done func([]byte, error)) {
+	m.loadBytes(m.ctx, uri, done)
+}
+
+func (m *Manager) loadBytes(ctx context.Context, uri string, done func([]byte, error)) {
 	if m.isDisposed() {
 		return
 	}
 	uri = m.resolveURI(uri)
 	readFn := m.readAssetFunc()
-	ctx := m.ctx
 	go func() {
 		data, err := readFn(ctx, uri)
 		if err != nil {
@@ -467,13 +471,16 @@ func (m *Manager) LoadBytes(uri string, done func([]byte, error)) {
 // a URI without inline Data or Pixels (in nsgotest, register the URI in
 // App.ImageSizes). It calls done on the engine goroutine once ready.
 func (m *Manager) LoadAtlas(jsonURI string, img core.ImageSource, done func(*sprite.Atlas, error)) {
+	m.loadAtlas(m.ctx, jsonURI, img, done)
+}
+
+func (m *Manager) loadAtlas(ctx context.Context, jsonURI string, img core.ImageSource, done func(*sprite.Atlas, error)) {
 	if m.isDisposed() {
 		return
 	}
 	jsonURI = m.resolveURI(jsonURI)
 	img = m.resolveImageSource(img)
 	readFn := m.readAssetFunc()
-	ctx := m.ctx
 	ratio := core.Untracked(m.cx, func() float32 { return m.cx.Env().PixelRatio() })
 	atlasScale := m.effectiveAtlasScale()
 	if variantJSON, variantImg, ok := resolveScaledAtlas(jsonURI, img, atlasScale); ok {
@@ -684,12 +691,15 @@ func (m *Manager) loadSoundLocal(src audio.Source, done func(*audio.Sound, error
 // done runs (or done is nil), closeFn is called on the loaded value so nothing
 // leaks.
 func (m *Manager) LoadCustom(uri string, load CustomLoader, closeFn func(any), done func(any, error)) {
+	m.loadCustom(m.ctx, uri, load, closeFn, done)
+}
+
+func (m *Manager) loadCustom(ctx context.Context, uri string, load CustomLoader, closeFn func(any), done func(any, error)) {
 	if m.isDisposed() {
 		return
 	}
 	uri = m.resolveURI(uri)
 	readFn := m.readAssetFunc()
-	ctx := m.ctx
 	go func() {
 		data, err := readFn(ctx, uri)
 		if err != nil {
@@ -751,6 +761,7 @@ func (m *Manager) dispose() {
 			g.releaseOwnedFS()
 		}
 	}
+	m.cache.dispose()
 	for p := range pending {
 		if p.close != nil {
 			p.close()
