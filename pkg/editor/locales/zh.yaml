@@ -3846,6 +3846,10 @@ strings:
   projectSettings.physics.solverIter2DHelp: 每个 2D 物理步长的约束求解器迭代次数
   projectSettings.physics.solverIter3D: 3D 求解器迭代次数
   projectSettings.physics.solverIter3DHelp: 每个 3D 物理步长的约束求解器迭代次数
+  projectSettings.pluginSettings.missingNote: 此编辑器未编译该插件，其设置按原样保留。
+  projectSettings.pluginSettings.noSettingsNote: 该插件未声明任何设置，请从 game.yaml 中它的条目里移除这些设置。
+  projectSettings.pluginSettings.reset: 重置
+  projectSettings.pluginSettings.resetLabel: 将 {name} 重置为默认值
   projectSettings.plugins.empty: 此编辑器二进制文件中未注册任何插件。
   projectSettings.plugins.enableLabel: 启用插件 {name}
   projectSettings.plugins.listSep: 、

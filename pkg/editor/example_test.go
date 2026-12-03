@@ -230,7 +230,7 @@ func ExampleEditor_RegisterPlugin() {
 	fmt.Println("on:", ed.ActivePlugins())
 	// Output:
 	// on: [health] missing: [terrain]
-	// on: [] project lists: [{terrain example.com/terrain}]
+	// on: [] project lists: [{terrain example.com/terrain map[]}]
 	// on: [health]
 }
 

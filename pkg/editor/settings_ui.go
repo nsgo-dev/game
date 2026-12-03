@@ -180,7 +180,7 @@ func settingsPageMatchesQuery(ed *Editor, page SettingsPage, query string, targe
 		return settingsTextMatches(q,
 			ed.T("settings.page.project"), ed.T("settings.page.projectSubtitle"),
 			"project game.yaml name id window size display physics autoload main scene plugins version 项目 窗口 场景 物理 插件",
-		)
+		) || ed.pluginSettingsMatch(q) != ""
 	case SettingsPageInput:
 		return settingsTextMatches(q,
 			ed.T("settings.page.input"), ed.T("settings.page.inputSubtitle"),
@@ -897,6 +897,11 @@ func settingsShellView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 						OnSubmit: func(q string) {
 							if matches := visibleNavPages(true); len(matches) > 0 {
 								ed.OpenSettingsPage(matches[0])
+								if matches[0] == SettingsPageProject {
+									if name := ed.pluginSettingsMatch(q); name != "" {
+										ed.SetProjectSettingsSection(ProjectPluginSettingsSection(name))
+									}
+								}
 								return
 							}
 							if target, ok := matchSettingsPageQuery(q, ed.Project != nil); ok {

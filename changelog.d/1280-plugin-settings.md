@@ -1,0 +1,4 @@
+### Added
+
+- `game/project`: `plugins:` entries in `game.yaml` take an optional `settings:` mapping of the plugin's own options, written with sorted keys and round-tripped unchanged, and `File.PluginSettings(name)` returns a copy of them so a game reads its plugins' settings without the editor (#1280).
+- `game/editor`: `Plugin.Settings` (`PluginSettings` with typed `sceneformat.Field`s, `Title`/`TitleKey`, an optional custom `View` and search `Keywords`) gives a plugin a Project Settings tab of its own, generated from its fields with a reset button per set key; `PluginSetting`, `SetPluginSetting` and `ResetPluginSetting` read and change values as undoable steps that store only the keys someone set, `PluginSettingsError` names the line and column of an undeclared or invalid stored setting, which keeps the plugin off for the session, a plugin the editor lacks keeps its settings unchanged and shows them read-only, and Settings search finds plugin pages (#1280).

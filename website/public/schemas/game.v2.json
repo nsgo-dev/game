@@ -102,7 +102,7 @@
       ]
     },
     "plugins": {
-      "description": "Plugins lists the Go plugins enabled for this project, in activation order. Each entry records the plugin's name and Go module path; its version is whatever go.mod requires.",
+      "description": "Plugins lists the Go plugins enabled for this project, in activation order. Each entry records the plugin's name, Go module path and its own settings; its version is whatever go.mod requires.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/Plugin"
@@ -2506,6 +2506,11 @@
           "description": "Module is the Go module path providing the plugin, or the project's own module path for a plugin wired by hand.",
           "type": "string",
           "minLength": 1
+        },
+        "settings": {
+          "description": "Settings holds the plugin's per-project settings, keyed by the field names the plugin declares (editor.PluginSettings): only the keys someone set, as the plugin supplies its own defaults. This package keeps it as an opaque mapping of YAML values and writes its keys sorted; the editor checks it against the plugin's fields when the plugin is built in and keeps it unchanged when it is not. Read it with File.PluginSettings.",
+          "type": "object",
+          "additionalProperties": {}
         }
       },
       "required": [

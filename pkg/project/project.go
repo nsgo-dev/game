@@ -68,7 +68,7 @@ type File struct {
 	Autoload *Autoload `yaml:"autoload,omitempty"`
 	// Export holds the build output directory and the export presets per platform, which nsgo.yaml's build section follows; nil leaves nsgo.yaml without them.
 	Export *Export `yaml:"export,omitempty"`
-	// Plugins lists the Go plugins enabled for this project, in activation order. Each entry records the plugin's name and Go module path; its version is whatever go.mod requires.
+	// Plugins lists the Go plugins enabled for this project, in activation order. Each entry records the plugin's name, Go module path and its own settings; its version is whatever go.mod requires.
 	Plugins []Plugin `yaml:"plugins,omitempty"`
 	// Assets declares the atlases, textures, audio, fonts, models and asset manifest game assets builds; nil declares none.
 	Assets *Assets `yaml:"assets,omitempty"`
@@ -1095,6 +1095,37 @@ type Plugin struct {
 	Name string `yaml:"name" schema:"required,minLength=1"`
 	// Module is the Go module path providing the plugin, or the project's own module path for a plugin wired by hand.
 	Module string `yaml:"module" schema:"required,minLength=1"`
+	// Settings holds the plugin's per-project settings, keyed by the field names the plugin declares (editor.PluginSettings): only the keys someone set, as the plugin supplies its own defaults. This package keeps it as an opaque mapping of YAML values and writes its keys sorted; the editor checks it against the plugin's fields when the plugin is built in and keeps it unchanged when it is not. Read it with File.PluginSettings.
+	Settings map[string]any `yaml:"settings,omitempty"`
+}
+
+// MarshalYAML writes name, module and, when non-empty, settings with its keys, and those of every mapping inside it, sorted in strict byte order, so the output is deterministic.
+func (p Plugin) MarshalYAML() (any, error) {
+	node := &yaml.Node{Kind: yaml.MappingNode}
+	for _, kv := range [][2]string{{"name", p.Name}, {"module", p.Module}} {
+		var val yaml.Node
+		if err := val.Encode(kv[1]); err != nil {
+			return nil, err
+		}
+		node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: kv[0]}, unwrapYAMLDoc(&val))
+	}
+	if len(p.Settings) > 0 {
+		settings, err := encodeSortedYAMLValue(p.Settings)
+		if err != nil {
+			return nil, err
+		}
+		node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "settings"}, settings)
+	}
+	return node, nil
+}
+
+// PluginSettings returns a copy of the settings game.yaml stores for the plugin called name: only the keys the project sets, with each value as YAML decodes it (bool, int, float64, string, nil, or a list or mapping of them). It returns nil when the plugin is not listed under plugins: or sets nothing. A game reads its plugins' settings through it without the editor and applies the plugin's own defaults to the keys it leaves out.
+func (f *File) PluginSettings(name string) map[string]any {
+	p := f.FindPlugin(name)
+	if p == nil || len(p.Settings) == 0 {
+		return nil
+	}
+	return cloneAnyMap(p.Settings)
 }
 
 // DefaultNavAgent names the agent type game navmesh bakes for when game.yaml declares none.
@@ -1492,6 +1523,9 @@ func (f *File) Clone() *File {
 	}
 	if f.Plugins != nil {
 		c.Plugins = slices.Clone(f.Plugins)
+		for i := range c.Plugins {
+			c.Plugins[i].Settings = cloneAnyMap(c.Plugins[i].Settings)
+		}
 	}
 	c.Assets = f.Assets.clone()
 	if f.Navigation != nil {
@@ -3029,8 +3063,42 @@ func validatePlugins(plugins []Plugin) error {
 		if err := manifest.ValidateModulePath(p.Module); err != nil {
 			return loaderr.Errorf(prefix+".module", "set module to a valid Go module path, such as \"example.com/healthkit\"", "project: plugin %q: %v", p.Name, err)
 		}
+		if err := validatePluginSettings(prefix+".settings", p.Name, p.Settings); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// validatePluginSettings checks that settings, the value at field, holds only what YAML decodes and Encode writes back unchanged: non-empty keys and values that are nil, bool, int, float64, string, or lists and string-keyed mappings of them. What each key means is the plugin's to check.
+func validatePluginSettings(field, plugin string, settings map[string]any) error {
+	for _, k := range slices.Sorted(maps.Keys(settings)) {
+		if k == "" {
+			return loaderr.Errorf(field, "give every setting a name", "project: plugin %q: a setting has an empty key", plugin)
+		}
+		if err := validatePluginSettingValue(loaderr.Join(field, k), plugin, settings[k]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validatePluginSettingValue(field, plugin string, v any) error {
+	switch val := v.(type) {
+	case nil, bool, int, int64, uint64, float64, string:
+		return nil
+	case []any:
+		for i, elem := range val {
+			if err := validatePluginSettingValue(loaderr.Join(field, i), plugin, elem); err != nil {
+				return err
+			}
+		}
+		return nil
+	case map[string]any:
+		return validatePluginSettings(field, plugin, val)
+	default:
+		return loaderr.Errorf(field, "use a boolean, number, string, list or mapping with string keys", "project: plugin %q: unsupported setting value of type %T", plugin, v)
+	}
 }
 
 func validatePacks(f *File) error {

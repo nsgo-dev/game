@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -267,7 +268,7 @@ func TestProjectSettingsPanelEditSaveSyncAndUndo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("project.Check after Undo+Save: %v", err)
 	}
-	if restored.Name != "Demo" || restored.Window.Appearance != "" || restored.Display != nil || restored.Autoload.MainScene != "room" || !slices.Equal(restored.Plugins, []project.Plugin{{Name: "absent", Module: "example.com/absent"}}) {
+	if restored.Name != "Demo" || restored.Window.Appearance != "" || restored.Display != nil || restored.Autoload.MainScene != "room" || !reflect.DeepEqual(restored.Plugins, []project.Plugin{{Name: "absent", Module: "example.com/absent"}}) {
 		t.Fatalf("restored game.yaml = %+v", restored)
 	}
 	nsgoAfterUndo, err := os.ReadFile(filepath.Join(dir, project.NSGoFileName))

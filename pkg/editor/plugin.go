@@ -150,6 +150,8 @@ type Plugin struct {
 	ContextActions []ContextAction
 	// AgentTools are added to the editor's MCP server (and automation registry) while the plugin is on, served as "plugin.<plugin>.<name>".
 	AgentTools []AgentTool
+	// Settings, when set, declares the plugin's per-project settings, stored on its plugins: entry in game.yaml and edited on a page of its own in Project Settings.
+	Settings *PluginSettings
 	// Catalog optionally supplies localized strings for this plugin (for example English and Simplified Chinese) resolved in the editor's active language via Editor.PluginT, Editor.PluginPlural, and panel/tool/command TitleKey/LabelKey fields.
 	Catalog *l10n.Catalog
 	// LocaleYAML optionally supplies versioned l10n YAML string table documents (such as embedded locales/*.yaml files) merged into the plugin's localization catalog at RegisterPlugin time.
@@ -161,7 +163,8 @@ type Plugin struct {
 	// Events is called on the editor goroutine after an editor lifecycle event occurs while the plugin is on. It must not block.
 	Events func(ed *Editor, ev Event)
 
-	catalog *l10n.Catalog
+	catalog       *l10n.Catalog
+	settingsTypes *sceneformat.ComponentRegistry
 }
 
 // Dock is where a plugin's Panel sits in the editor window.
@@ -689,6 +692,9 @@ func validatePlugin(p *Plugin) error {
 		return err
 	}
 	where := "editor: plugin " + p.Name
+	if err := validatePluginSettings(p, where); err != nil {
+		return err
+	}
 	panels := make(map[string]struct{}, len(p.Panels))
 	for i, pn := range p.Panels {
 		switch {
@@ -1919,6 +1925,14 @@ func (e *Editor) syncPluginLifecycle() []string {
 		}
 		p := e.plugin(name)
 		if p == nil {
+			continue
+		}
+		if err := e.PluginSettingsError(name); err != nil {
+			if e.sessionDisabledPlugins == nil {
+				e.sessionDisabledPlugins = make(map[string]error)
+			}
+			e.sessionDisabledPlugins[name] = err
+			errs = append(errs, fmt.Sprintf("plugin %s: %v", name, err))
 			continue
 		}
 		if prob, clash := firstPluginExtensionConflict(p, claimedImporters, claimedPreviews); clash {

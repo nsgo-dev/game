@@ -26,6 +26,20 @@ const (
 	ProjectSectionPlugins  ProjectSettingsSection = "plugins"
 )
 
+// projectSectionPluginPrefix starts the section of a plugin's settings page.
+const projectSectionPluginPrefix = "plugin:"
+
+// ProjectPluginSettingsSection returns the section of the settings page of the plugin called name (Editor.PluginSettingsPages).
+func ProjectPluginSettingsSection(name string) ProjectSettingsSection {
+	return ProjectSettingsSection(projectSectionPluginPrefix + name)
+}
+
+// Plugin returns the name of the plugin whose settings page s is, and whether s is one.
+func (s ProjectSettingsSection) Plugin() (string, bool) {
+	name, ok := strings.CutPrefix(string(s), projectSectionPluginPrefix)
+	return name, ok && name != ""
+}
+
 // projectSettingsState holds the active sub-section and optional override preview in the Settings → Project page.
 type projectSettingsState struct {
 	section         ProjectSettingsSection
@@ -90,15 +104,18 @@ func (e *Editor) SetProjectSettingsOpen(open bool) {
 	}
 }
 
-// ProjectSettingsSection returns the active section in the Project Settings panel, defaulting to ProjectSectionGeneral.
+// ProjectSettingsSection returns the active section in the Project Settings panel, defaulting to ProjectSectionGeneral; a plugin's settings page that is gone, as when the plugin was turned off, falls back to ProjectSectionPlugins.
 func (e *Editor) ProjectSettingsSection() ProjectSettingsSection {
 	if e == nil || e.projectSettings.section == "" {
 		return ProjectSectionGeneral
 	}
+	if name, ok := e.projectSettings.section.Plugin(); ok && !slices.Contains(e.PluginSettingsPages(), name) {
+		return ProjectSectionPlugins
+	}
 	return e.projectSettings.section
 }
 
-// SetProjectSettingsSection switches the active section in the Project Settings panel.
+// SetProjectSettingsSection switches the active section in the Project Settings panel: one of the ProjectSection constants, or ProjectPluginSettingsSection of a plugin that has a settings page.
 func (e *Editor) SetProjectSettingsSection(section ProjectSettingsSection) {
 	if e == nil {
 		return
@@ -106,7 +123,9 @@ func (e *Editor) SetProjectSettingsSection(section ProjectSettingsSection) {
 	switch section {
 	case ProjectSectionGeneral, ProjectSectionWindow, ProjectSectionDisplay, ProjectSectionPhysics, ProjectSectionAutoload, ProjectSectionPlugins:
 	default:
-		return
+		if name, ok := section.Plugin(); !ok || !slices.Contains(e.PluginSettingsPages(), name) {
+			return
+		}
 	}
 	if e.ProjectSettingsSection() == section {
 		return
@@ -615,6 +634,11 @@ func projectSettingsPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 		return ed.ProjectSettingsSection()
 	})
 
+	pluginPages := core.NewMemoFunc(cx, func() []string {
+		_ = rev.Get()
+		return ed.PluginSettingsPages()
+	}, slices.Equal[[]string])
+
 	tabBtn := func(sec ProjectSettingsSection, label string) core.Node {
 		return ui.ToggleButton{
 			TestID: "project-settings-tab-" + string(sec),
@@ -651,6 +675,21 @@ func projectSettingsPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 					tabBtn(ProjectSectionPhysics, ed.T("projectSettings.tab.physics")),
 					tabBtn(ProjectSectionAutoload, ed.T("projectSettings.tab.autoload")),
 					tabBtn(ProjectSectionPlugins, ed.T("projectSettings.tab.plugins")),
+					core.Dynamic(func(cx *core.Scope) core.Node {
+						pages := pluginPages.Get()
+						if len(pages) == 0 {
+							return nil
+						}
+						tabs := make([]core.Node, len(pages))
+						for i, name := range pages {
+							tabs[i] = tabBtn(ProjectPluginSettingsSection(name), ed.pluginSettingsTitle(name))
+						}
+						return core.View{
+							TestID:   "project-settings-plugin-tabs",
+							Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, AlignItems: core.AlignCenter, Gap: 4},
+							Children: tabs,
+						}
+					}),
 				},
 			},
 			core.View{Style: core.Style{FlexGrow: 1}},
@@ -737,9 +776,11 @@ func projectSettingsPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 							return psAutoloadSection(cx, ed, rev, disabled)
 						case ProjectSectionPlugins:
 							return psPluginsSection(cx, ed, rev, disabled)
-						default:
-							return psGeneralSection(cx, ed, rev, disabled)
 						}
+						if name, ok := section.Get().Plugin(); ok {
+							return psPluginSettingsSection(cx, ed, rev, disabled, name)
+						}
+						return psGeneralSection(cx, ed, rev, disabled)
 					}),
 				},
 			},

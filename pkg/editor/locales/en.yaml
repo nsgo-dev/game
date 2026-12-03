@@ -3846,6 +3846,10 @@ strings:
   projectSettings.physics.solverIter2DHelp: Constraint solver iterations per 2D step
   projectSettings.physics.solverIter3D: Solver iterations 3D
   projectSettings.physics.solverIter3DHelp: Constraint solver iterations per 3D step
+  projectSettings.pluginSettings.missingNote: Not built into this editor; its settings are kept as written.
+  projectSettings.pluginSettings.noSettingsNote: This plugin declares no settings; remove them from its entry in game.yaml.
+  projectSettings.pluginSettings.reset: Reset
+  projectSettings.pluginSettings.resetLabel: Reset {name} to its default
   projectSettings.plugins.empty: No editor plugins are registered in this binary.
   projectSettings.plugins.enableLabel: Enable plugin {name}
   projectSettings.plugins.listSep: ', '
