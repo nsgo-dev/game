@@ -125,6 +125,34 @@ func (r *Root) themeWithDrawing(d *core.Drawing) Theme {
 	return th
 }
 
+// themeFor returns the theme w draws with: the root's theme scoped by every Panel.Theme on the path from the root to w, so hit testing measures text as drawing does.
+func (r *Root) themeFor(w Widget) Theme {
+	th := r.theme()
+	if scoped := scopedThemeOf(r.Child, w, &th); scoped != nil {
+		return *scoped
+	}
+	return th
+}
+
+// scopedThemeOf returns the theme target draws with when n, drawn with theme, holds it, or nil when it does not.
+func scopedThemeOf(n, target Widget, theme *Theme) *Theme {
+	if n == nil {
+		return nil
+	}
+	if p, ok := n.(*Panel); ok {
+		theme = scopeTheme(p.Theme, theme)
+	}
+	if n == target {
+		return theme
+	}
+	for _, c := range n.childWidgets() {
+		if t := scopedThemeOf(c, target, theme); t != nil {
+			return t
+		}
+	}
+	return nil
+}
+
 // Bounds returns the bounds from the last Layout or Draw call.
 func (r *Root) Bounds() core.Bounds { return r.bounds }
 
@@ -1868,7 +1896,7 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 			w.pressedOne = idx + 1
 		}
 	case textInputWidget:
-		th := r.theme()
+		th := r.themeFor(hit)
 		w.placeCaretAt(localPt, &th)
 		r.focusNativeInput()
 	}
@@ -2152,7 +2180,7 @@ func (r *Root) OnPress(ev core.PressEvent) bool {
 	case *Scroll:
 		return true
 	case textInputWidget:
-		th := r.theme()
+		th := r.themeFor(hit)
 		w.placeCaretAt(localPt, &th)
 		r.focusNativeInput()
 		return true

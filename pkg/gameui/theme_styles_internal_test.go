@@ -175,3 +175,30 @@ func TestPanelThemeStylesSubtree(t *testing.T) {
 		t.Fatalf("a panel without Theme did not keep the inherited theme")
 	}
 }
+
+func TestPanelThemeCaretPlacement(t *testing.T) {
+	outer := DefaultTheme()
+	outer.TextMeasurer = func(s string, f core.Font) (float32, float32) {
+		return float32(len(s)) * float32(f.Size) / 2, float32(f.Size)
+	}
+	inner := DefaultTheme()
+	inner.Font.Size = 40
+	field := &TextField{Text: "abcdef", Width: 400}
+	root := &Root{Theme: &outer, Child: &Panel{Theme: &inner, Child: field}}
+	root.Draw(&core.Drawing{}, core.Bounds{Size: core.Size{Width: 600, Height: 400}})
+
+	th := root.themeFor(field)
+	if th.Font.Size != 40 {
+		t.Fatalf("themeFor font size %v, want the panel's 40", th.Font.Size)
+	}
+	padL, _, padT, _ := resolveTextFieldPadding(field.Padding, &th)
+	b := field.Bounds()
+	// Each rune is 20 points wide at the panel's size, so 45 points in lands after the second rune; the inherited 16-point font would put it after the sixth.
+	p := core.Point{X: b.Origin.X + core.Points(padL+45), Y: b.Origin.Y + core.Points(padT+5)}
+	if !root.OnPointerDown(p) {
+		t.Fatalf("pointer down at %v missed the field %v", p, b)
+	}
+	if start, end := field.Selection(); start != 2 || end != 2 {
+		t.Fatalf("caret at %d-%d, want 2: placed with the inherited theme's font instead of the panel's", start, end)
+	}
+}
