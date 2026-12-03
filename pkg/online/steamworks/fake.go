@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 )
 
@@ -32,6 +33,9 @@ type FakeDriver struct {
 	Persona      string
 	SteamDeck    bool
 	OverlayOK    bool
+
+	// GamepadKeyboardUnavailable makes ShowGamepadTextInput fail, as Steam does outside Big Picture and the Steam Deck.
+	GamepadKeyboardUnavailable bool
 
 	// Optional symbol resolver for tests that exercise ResolveSymbol.
 	Symbols map[string]uintptr
@@ -63,7 +67,7 @@ type FakeDriver struct {
 	canceledTickets []uint32
 	enteredText     string
 	enteredTextOK   bool
-	showKeyboard    int
+	textInputs      []FakeGamepadTextInput
 
 	userStats fakeUserStatsState
 
@@ -257,12 +261,31 @@ func (f *FakeDriver) CancelAuthTicket(handle uint32) {
 	f.canceledTickets = append(f.canceledTickets, handle)
 }
 
-// ShowGamepadTextInput implements [Driver].
+// FakeGamepadTextInput records one ShowGamepadTextInput call on a [FakeDriver].
+type FakeGamepadTextInput struct {
+	Description string
+	Existing    string
+	MaxChars    uint32
+	MultiLine   bool
+	Password    bool
+}
+
+// ShowGamepadTextInput implements [Driver]. It records the request and fails when GamepadKeyboardUnavailable is set.
 func (f *FakeDriver) ShowGamepadTextInput(desc, existing string, maxChars uint32, multiLine, password bool) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.showKeyboard++
+	if f.GamepadKeyboardUnavailable {
+		return false
+	}
+	f.textInputs = append(f.textInputs, FakeGamepadTextInput{Description: desc, Existing: existing, MaxChars: maxChars, MultiLine: multiLine, Password: password})
 	return true
+}
+
+// GamepadTextInputs returns the keyboards ShowGamepadTextInput opened, in call order.
+func (f *FakeDriver) GamepadTextInputs() []FakeGamepadTextInput {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.textInputs)
 }
 
 // GetEnteredGamepadTextInput implements [Driver].

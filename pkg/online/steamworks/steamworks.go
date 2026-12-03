@@ -300,6 +300,7 @@ type Client struct {
 	launchLobbyID      uint64
 	launchLobbyPending bool
 	overlayActive      bool
+	textInputOpen      bool
 
 	scopes      []scopeAttachment
 	pumpScopeID uint64
@@ -717,6 +718,54 @@ func (c *Client) ShowGamepadTextInput(desc, existing string, maxChars uint32, mu
 		return false
 	}
 	return c.drv.ShowGamepadTextInput(desc, existing, maxChars, multiLine, password)
+}
+
+// defaultTextInputMax is the character limit ShowTextInput passes when the caller sets none, since ISteamUtils::ShowGamepadTextInput requires one.
+const defaultTextInputMax = 1024
+
+// ShowTextInput opens Steam's gamepad keyboard like [Client.ShowGamepadTextInput] and calls done once, on the engine goroutine, with the entered text and whether the player submitted it. A maxChars of 0 allows 1024 characters. It returns false, and never calls done, when Steam cannot show the keyboard, such as outside Big Picture and the Steam Deck, or while an earlier ShowTextInput is still open, and done never runs once the client closes. Its signature matches gameui.SystemKeyboard once the request's fields are passed through.
+func (c *Client) ShowTextInput(desc, existing string, maxChars uint32, multiLine, password bool, done func(text string, submitted bool)) bool {
+	if c == nil || done == nil {
+		return false
+	}
+	c.mu.Lock()
+	if c.closed || c.textInputOpen {
+		c.mu.Unlock()
+		return false
+	}
+	c.textInputOpen = true
+	c.mu.Unlock()
+
+	finish := func() {
+		c.mu.Lock()
+		c.textInputOpen = false
+		c.mu.Unlock()
+	}
+	var (
+		once sync.Once
+		stop func()
+	)
+	// subscribed closes once stop is assigned, so a callback can never call a nil stop.
+	subscribed := make(chan struct{})
+	stop = c.OnGamepadTextInput(func(ev GamepadTextInputEvent) {
+		once.Do(func() {
+			<-subscribed
+			stop()
+			finish()
+			done(ev.Text, ev.Submitted)
+		})
+	})
+	close(subscribed)
+	if maxChars == 0 {
+		maxChars = defaultTextInputMax
+	}
+	if !c.ShowGamepadTextInput(desc, existing, maxChars, multiLine, password) {
+		once.Do(func() {})
+		stop()
+		finish()
+		return false
+	}
+	return true
 }
 
 // AuthTicketForWebAPI requests a Steam session ticket for server-side

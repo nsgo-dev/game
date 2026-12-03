@@ -728,6 +728,15 @@ return core.View{
 - **Keyboard avoidance**: `Root.AttachInput(cx)` watches `cx.Env().KeyboardHeight()` and shifts both the canvas drawing and the native input upward (`Root.KeyboardOffset`, `Root.FieldWindowBounds`) whenever the system virtual keyboard on iOS, Android, or web would cover the focused field. Call `Root.DismissKeyboard()` to dismiss the keyboard programmatically.
 - **Clipboard and edit menu**: `Copy`, `Cut`, `Paste`, `PasteText`, and `OpenEditMenu` integrate with NSGo's clipboard (`cx.ReadClipboard` / `cx.SetClipboard`) and platform touch edit menu (`Ref.OpenEditMenu`); `Secret` fields mask drawn glyphs and block copy and cut.
 - **On-screen keyboard for gamepads**: when `Root.DeviceTracker` reports a gamepad and no hardware keyboard is present (`Root.HasHardwareKeyboard` or a Steam Deck / non-desktop host), pressing `NavConfirm` on a focused `TextField` or `TextArea` opens `OnScreenKeyboard` as a modal `gameui.Grid` layer (blocking input to controls underneath and restoring focus to the field when closed). `OSKLayoutForLocale` selects `OSKLayoutQWERTY`, `OSKLayoutAZERTY` (French locales), or `OSKLayoutNumeric` (`KeyboardNumber`). `Root.HandleGamepadButton` maps `ButtonWest` to Backspace, `ButtonNorth` to Space, `ButtonLB`/`ButtonLeftStick` to Shift, `ButtonStart`/`ButtonRB` to Done, and `ButtonEast` to Cancel.
+- **Steam's keyboard on a Steam Deck**: set `Root.SystemKeyboard` to open a platform's own keyboard in place of `OnScreenKeyboard` when gamepad text entry starts. It receives a `SystemKeyboardRequest` (the field's placeholder as `Prompt`, `Text`, `MaxLength`, `Multiline`, `Secret` and `Keyboard`) and returns false to fall back to `OnScreenKeyboard`. Its result goes through the field's filter and length limit as typed text does, fires `OnChange`, and fires `OnSubmit` when `OnScreenKeyboard.SubmitOnDone` is set; a canceled keyboard leaves the text alone. `Root.SystemKeyboardOpen` reports a field waiting for the result, and a confirm while it waits opens nothing more. With `steamworks.Client.ShowTextInput`, a Deck opens Steam's keyboard, and Steam outside Big Picture refuses it, so the in-game keyboard opens there:
+
+```go
+func useSteamKeyboard(root *gameui.Root, client *steamworks.Client) {
+	root.SystemKeyboard = func(req gameui.SystemKeyboardRequest, done func(string, bool)) bool {
+		return client.ShowTextInput(req.Prompt, req.Text, uint32(req.MaxLength), req.Multiline, req.Secret, done)
+	}
+}
+```
 - **Screen files**: declare `type: text_field` with `placeholderKey`, `maxLength`, `keyboard`, `secret`, `focusOrder`, and `onSubmit` (bound via `ScreenBuildOptions.OnSubmit`), then mount `built.AttachInput(cx)`.
 
 MacOS captures of a name entry screen without and with the gamepad on-screen keyboard: [without on-screen keyboard](../screenshots/text-field/without-osk.png), [with on-screen keyboard](../screenshots/text-field/with-osk.png).

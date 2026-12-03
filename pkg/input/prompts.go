@@ -93,6 +93,7 @@ func DetectGamepadKind(name string) DeviceKind {
 // The zero value is ready to use in non-reactive mode starting at DeviceUnknown.
 type DeviceTracker struct {
 	device        DeviceKind
+	padOverride   DeviceKind
 	signal        *core.Signal[DeviceKind]
 	activeTouches map[int]struct{}
 	onChange      []func(DeviceKind)
@@ -223,17 +224,36 @@ func (t *DeviceTracker) OnKey(core.KeyEvent) {
 	t.SetDevice(DeviceKeyboard)
 }
 
-// OnGamepad records gamepad activity for kind. Non-gamepad kinds default to DeviceGamepadGeneric.
+// OnGamepad records gamepad activity for kind. Non-gamepad kinds default to DeviceGamepadGeneric, and the kind set with SetGamepadOverride replaces every gamepad kind.
 func (t *DeviceTracker) OnGamepad(kind DeviceKind) {
 	if !kind.IsGamepad() {
 		kind = DeviceGamepadGeneric
 	}
+	if t.padOverride != DeviceUnknown {
+		kind = t.padOverride
+	}
 	t.SetDevice(kind)
 }
 
-// OnGamepadActivity records gamepad activity using a controller name string to infer its brand.
+// OnGamepadActivity records gamepad activity using a controller name string to infer its brand, unless SetGamepadOverride set the kind.
 func (t *DeviceTracker) OnGamepadActivity(controllerName string) {
-	t.SetDevice(DetectGamepadKind(controllerName))
+	t.OnGamepad(DetectGamepadKind(controllerName))
+}
+
+// SetGamepadOverride makes the tracker record every gamepad as kind, whatever the controller's name says, and switches a current gamepad device to it. Use it with DeviceGamepadSteamDeck when steamworks.Client.RunningOnSteamDeck reports a Deck, whose built-in controls Steam Input presents as a virtual Xbox pad. DeviceUnknown, or any kind that is not a gamepad, clears the override; a current device it set stays until the next gamepad activity.
+func (t *DeviceTracker) SetGamepadOverride(kind DeviceKind) {
+	if !kind.IsGamepad() {
+		kind = DeviceUnknown
+	}
+	t.padOverride = kind
+	if kind != DeviceUnknown && t.LastDeviceUntracked().IsGamepad() {
+		t.SetDevice(kind)
+	}
+}
+
+// GamepadOverride returns the kind set with SetGamepadOverride, or DeviceUnknown when gamepads are identified by name.
+func (t *DeviceTracker) GamepadOverride() DeviceKind {
+	return t.padOverride
 }
 
 // Attach wires t's touch, mouse, press, wheel, and keyboard handlers onto v, chaining any existing callbacks without consuming key events.

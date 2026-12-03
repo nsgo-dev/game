@@ -18,5 +18,5 @@ Treating Deck as Xbox preserves existing glyphs but cannot distinguish a Deck fo
 
 Prompt providers can opt into Deck glyphs without changing generic gamepad behavior. Runtime integrations can use the device kind as a capability hint while still receiving standard gamepad axes and buttons.
 
-Steam keyboard invocation, action-set files, and fullscreen defaults remain platform integration work.
+Under Steam Input the Deck reports a virtual Xbox pad, so the game sets the kind with `DeviceTracker.SetGamepadOverride`, and `gameui.Root.SystemKeyboard` opens Steam's keyboard ([Deck prompts and Steam's keyboard](2026-12-03-steam-deck-prompts-and-steam-keyboard.md)). Action-set files and fullscreen defaults remain platform integration work.
 

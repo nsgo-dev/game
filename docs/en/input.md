@@ -149,7 +149,15 @@ Controllers are polled once per step, so a press and release that both happen be
 
 ### Steam Deck
 
-`DetectGamepadKind` and `DeviceTracker.OnGamepadActivity` report a controller whose name contains `Steam Deck`, `SteamDeck` or `Valve Handheld` as `DeviceGamepadSteamDeck` (`steam_deck`), which `IsGamepad` counts as a gamepad. A `PromptTable` resolves it through `DeviceGamepadSteamDeck`, then `DeviceGamepadXbox`, `DeviceGamepadGeneric` and `DeviceKeyboard`, since the Deck's face buttons follow the Xbox layout; register Deck glyphs with `Set(action, input.DeviceGamepadSteamDeck, prompt)`. Detection uses the controller's name only: when Steam Input presents the Deck as a virtual Xbox pad, it is reported as Xbox.
+`DetectGamepadKind` and `DeviceTracker.OnGamepadActivity` report a controller whose name contains `Steam Deck`, `SteamDeck` or `Valve Handheld` as `DeviceGamepadSteamDeck` (`steam_deck`), which `IsGamepad` counts as a gamepad. A `PromptTable` resolves it through `DeviceGamepadSteamDeck`, then `DeviceGamepadXbox`, `DeviceGamepadGeneric` and `DeviceKeyboard`, since the Deck's face buttons follow the Xbox layout; register Deck glyphs with `Set(action, input.DeviceGamepadSteamDeck, prompt)`. Detection uses the controller's name only: when Steam Input presents the Deck as a virtual Xbox pad, it is reported as Xbox. To show Deck prompts there, call `tracker.SetGamepadOverride(input.DeviceGamepadSteamDeck)` when `steamworks.Client.RunningOnSteamDeck` reports a Deck: every gamepad the tracker records, including through `OnGamepad` and `OnGamepadActivity`, then counts as `DeviceGamepadSteamDeck`, and a current gamepad device switches at once. An external controller plugged into the Deck shows Deck prompts too. `SetGamepadOverride(input.DeviceUnknown)` clears the override, and `GamepadOverride` reads it.
+
+```go
+func useDeckPrompts(client *steamworks.Client, tracker *input.DeviceTracker) {
+	if client.RunningOnSteamDeck() {
+		tracker.SetGamepadOverride(input.DeviceGamepadSteamDeck)
+	}
+}
+```
 
 For a project that should request fullscreen at startup, set `window.fullscreen: true` in `game.yaml` and use `File.Fullscreen()` when configuring the platform window. Leave it unset when the platform or player should choose the window mode.
 

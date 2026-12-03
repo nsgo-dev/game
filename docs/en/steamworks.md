@@ -55,6 +55,7 @@ defer stop()
 ## Identity, overlay and auth tickets
 
 - `SteamID`, `PersonaName`, `AppID`, `RunningOnSteamDeck` and `OverlayEnabled` read the signed-in user and session.
+- `ShowTextInput(desc, existing, maxChars, multiLine, password, done)` opens Steam's gamepad keyboard (`ShowGamepadTextInput`) and calls `done(text, submitted)` once on the engine goroutine when it closes. It returns false, and never calls `done`, when Steam cannot show the keyboard or an earlier one is still open; a `maxChars` of 0 allows 1024 characters. `gameui.Root.SystemKeyboard` and `input.DeviceTracker.SetGamepadOverride` use it and `RunningOnSteamDeck` to give a Deck Steam's keyboard and Deck prompts ([gameui](gameui.md), [input](input.md)).
 - `OpenOverlay(dialog)` and `OpenOverlayURL(url)` open the overlay to a dialog (`"friends"`, `"achievements"`, ...) or a web page.
 - `SetRichPresence` and `ClearRichPresence` write `ISteamFriends` rich presence; `presence.Steam` with `SteamConfig.Client` calls them for you.
 - `AuthTicketForWebAPI(ctx, identity)` requests a session ticket with `GetAuthTicketForWebApi` and waits for `GetTicketForWebApiResponse_t`; send `AuthTicket.Hex()` to your server, which checks it with the `ISteamUserAuth/AuthenticateUserTicket` Web API using the same identity. Canceling `ctx` cancels the ticket.
@@ -68,4 +69,4 @@ defer stop()
 
 ## Testing
 
-`NewFakeDriver` returns an in-process `*FakeDriver` implementing both `Driver` and `UserStatsDriver`. Pass it in `Options.Driver`, queue callbacks with `EmitOverlay`, `EmitJoin`, `EmitLobbyJoin`, `EmitShutdown`, `EmitGamepadTextInput`, `EmitAuthTicket`, `EmitUserStatsStored`, `CompleteAPICall` or `EmitCallback`, seed leaderboards with `SeedLeaderboard` and `SeedLeaderboardScore`, run a display frame, and inspect `InitCount`, `ShutdownCount`, `RichPresence`, `Achievements`, `IntStats`, `FloatStats`, `AvgRateUpdates`, `ProgressToasts`, `StoreStatsCount`, `UploadedScores` and `DownloadRequests`.
+`NewFakeDriver` returns an in-process `*FakeDriver` implementing both `Driver` and `UserStatsDriver`. Pass it in `Options.Driver`, queue callbacks with `EmitOverlay`, `EmitJoin`, `EmitLobbyJoin`, `EmitShutdown`, `EmitGamepadTextInput`, `EmitAuthTicket`, `EmitUserStatsStored`, `CompleteAPICall` or `EmitCallback`, seed leaderboards with `SeedLeaderboard` and `SeedLeaderboardScore`, run a display frame, and inspect `InitCount`, `ShutdownCount`, `RichPresence`, `Achievements`, `IntStats`, `FloatStats`, `AvgRateUpdates`, `ProgressToasts`, `StoreStatsCount`, `UploadedScores`, `DownloadRequests` and `GamepadTextInputs`; set `SteamDeck` to simulate a Deck and `GamepadKeyboardUnavailable` to make the keyboard fail.

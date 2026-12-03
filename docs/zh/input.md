@@ -149,7 +149,15 @@ actions.WatchGamepads(cx)
 
 ### Steam Deck
 
-`DetectGamepadKind` 和 `DeviceTracker.OnGamepadActivity` 会把名称包含 `Steam Deck`、`SteamDeck` 或 `Valve Handheld` 的手柄报告为 `DeviceGamepadSteamDeck`（`steam_deck`），`IsGamepad` 把它算作手柄。`PromptTable` 依次按 `DeviceGamepadSteamDeck`、`DeviceGamepadXbox`、`DeviceGamepadGeneric`、`DeviceKeyboard` 查找它的提示，因为 Deck 的正面按键沿用 Xbox 布局；用 `Set(action, input.DeviceGamepadSteamDeck, prompt)` 注册 Deck 专用图标。识别只看手柄名称：Steam Input 把 Deck 呈现为虚拟 Xbox 手柄时，报告的是 Xbox。
+`DetectGamepadKind` 和 `DeviceTracker.OnGamepadActivity` 会把名称包含 `Steam Deck`、`SteamDeck` 或 `Valve Handheld` 的手柄报告为 `DeviceGamepadSteamDeck`（`steam_deck`），`IsGamepad` 把它算作手柄。`PromptTable` 依次按 `DeviceGamepadSteamDeck`、`DeviceGamepadXbox`、`DeviceGamepadGeneric`、`DeviceKeyboard` 查找它的提示，因为 Deck 的正面按键沿用 Xbox 布局；用 `Set(action, input.DeviceGamepadSteamDeck, prompt)` 注册 Deck 专用图标。识别只看手柄名称：Steam Input 把 Deck 呈现为虚拟 Xbox 手柄时，报告的是 Xbox。要在这种情况下显示 Deck 提示，请在 `steamworks.Client.RunningOnSteamDeck` 报告运行在 Deck 上时调用 `tracker.SetGamepadOverride(input.DeviceGamepadSteamDeck)`：此后追踪器记录的每个手柄（包括经由 `OnGamepad` 和 `OnGamepadActivity` 记录的）都算作 `DeviceGamepadSteamDeck`，当前若是手柄设备也会立即切换。插在 Deck 上的外接手柄同样显示 Deck 提示。`SetGamepadOverride(input.DeviceUnknown)` 清除覆盖，`GamepadOverride` 读取当前覆盖。
+
+```go
+func useDeckPrompts(client *steamworks.Client, tracker *input.DeviceTracker) {
+	if client.RunningOnSteamDeck() {
+		tracker.SetGamepadOverride(input.DeviceGamepadSteamDeck)
+	}
+}
+```
 
 如果项目应在启动时请求全屏，请在 `game.yaml` 中设置 `window.fullscreen: true`，并在配置平台窗口时使用 `File.Fullscreen()`。如果应由平台或玩家选择窗口模式，请省略该字段。
 

@@ -36,6 +36,8 @@ type Root struct {
 	// OnScreenKeyboard optionally configures the modal on-screen keyboard opened for gamepad text entry.
 	// When nil, one is created on demand with OSKLayoutAuto.
 	OnScreenKeyboard *OnScreenKeyboard
+	// SystemKeyboard optionally opens a platform's own keyboard, such as Steam's on a Steam Deck, when gamepad text entry starts on a TextField or TextArea; OnScreenKeyboard opens instead when it is nil or returns false. OnScreenKeyboard.SubmitOnDone applies to its result too.
+	SystemKeyboard SystemKeyboard
 	// LongPressDuration configures how long a stationary touch must be held in OnTouch + Update
 	// before raising OnContextMenu. Zero uses DefaultLongPressDuration (500ms).
 	LongPressDuration time.Duration
@@ -59,6 +61,9 @@ type Root struct {
 	contextMenus    map[Widget]func(core.Point)
 	measureCache    *textMeasureCache
 	lastDrawing     *core.Drawing
+
+	// systemKeyboardTarget is the field waiting for SystemKeyboard's result, or nil.
+	systemKeyboardTarget textInputWidget
 
 	activeTouchID         int
 	hasActiveTouch        bool
@@ -1207,7 +1212,9 @@ func (r *Root) Activate() bool {
 			return false
 		}
 		if !tf.isReadonly() && r.shouldOpenOnScreenKeyboard() {
-			r.openOSKFor(tf)
+			if !r.openSystemKeyboard(tf) {
+				r.openOSKFor(tf)
+			}
 			return true
 		}
 		r.focusNativeInput()
