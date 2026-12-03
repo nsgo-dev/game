@@ -139,7 +139,7 @@ func (s *SimulatedEmitter3D) Reset() {
 	s.cpu.Reset()
 }
 
-// Prepare makes the particles ready to draw facing (camRight, camUp): on the GPU it records the queued simulation into pass, which may then be nil only on the CPU; on the CPU it packs and uploads the live particles, sorted back to front from camPos along camForward unless the blend is additive.
+// Prepare makes the particles ready to draw facing (camRight, camUp): on the GPU it records the queued simulation into pass, which may then be nil only on the CPU; on the CPU it packs and uploads the live particles, sorted back to front from camPos along camForward unless the blend is additive. Call it every frame the emitter steps, also while it is off screen and Draw is skipped, as the GPU simulator's queue grows until it runs.
 func (s *SimulatedEmitter3D) Prepare(pass *gpu.ComputePass, camPos, camForward, camRight, camUp math3d.Vec3) error {
 	if s.gpuEmit != nil {
 		return s.gpuEmit.Simulate(pass, camRight, camUp)

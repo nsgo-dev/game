@@ -282,11 +282,47 @@ func TestGPUEmitter3DClearAndReset(t *testing.T) {
 	}
 }
 
+// TestGPUEmitter3DReusesSlotsWithinOneSimulate queues many steps whose particles die and whose slots are spawned again before one Simulate, so the queue holds superseded spawn records, and checks the packed result still matches Emitter3D.
+func TestGPUEmitter3DReusesSlotsWithinOneSimulate(t *testing.T) {
+	cfg := particles.Emitter3DConfig{
+		Simulation:   particles.SimulationGPU,
+		MaxParticles: 24,
+		Rate:         400,
+		LifetimeMin:  30 * time.Millisecond,
+		LifetimeMax:  80 * time.Millisecond,
+		Shape:        particles.Sphere(1),
+		SpeedMin:     1,
+		SpeedMax:     3,
+		Gravity:      math3d.Vec3{Y: -9.8},
+		Seed:         1639,
+	}
+	camRight, camUp := math3d.Vec3Right(), math3d.Vec3Up()
+	sr := gpu.NewSoftwareRenderer(16, 16, gpu.FormatUndefined)
+	g, err := particles.NewGPUEmitter3D(nil, sr.Device(), cfg, particles.GPUEmitter3DOptions{})
+	if err != nil {
+		t.Fatalf("NewGPUEmitter3D: %v", err)
+	}
+	defer g.Close()
+	cpu := particles.NewEmitter3D(cfg)
+	for frame := range 4 {
+		for range 15 {
+			g.Step(7 * time.Millisecond)
+			cpu.Step(7 * time.Millisecond)
+		}
+		if g.Count() != cpu.Count() {
+			t.Fatalf("frame %d: GPU Count = %d, CPU %d", frame, g.Count(), cpu.Count())
+		}
+		simulateOnce(t, sr, g, camRight, camUp)
+		compareInstances(t, readInstances(t, sr, g), cpu.AppendInstances(nil, camRight, camUp))
+	}
+}
+
 func TestGPUEmitter3DRefusesWhatTheDeviceCannotRun(t *testing.T) {
 	sr := gpu.NewSoftwareRenderer(16, 16, gpu.FormatUndefined)
 	dev := sr.Device()
 	limit := dev.Limits().MaxStorageBufferBindingSize
-	cfg := particles.Emitter3DConfig{Simulation: particles.SimulationGPU, MaxParticles: int(limit/48) + 1}
+	// A spawn record is 64 bytes, so a burst of every slot must fit the binding limit too.
+	cfg := particles.Emitter3DConfig{Simulation: particles.SimulationGPU, MaxParticles: int(limit/64) + 1}
 	_, err := particles.NewGPUEmitter3D(nil, dev, cfg, particles.GPUEmitter3DOptions{})
 	var le *loaderr.Error
 	if !errors.As(err, &le) || le.Field != "maxParticles" {

@@ -499,6 +499,7 @@ rain.Draw(pass)
 - 支持 3D 定义的全部字段，包括各条曲线、`space: local`、所有公告板模式与 `ReduceFlashes`。
 - 不提供逐粒子读取（`Particle`、`Particles`）和 `SortByDepth`：`CPU()` 返回 nil，透明混合的特效不排序绘制，大型特效宜用 `blend: additive`。
 - 由于 NSGo 尚无间接绘制，每次以单次调用绘制 `maxParticles` 个实例，死亡槽位尺寸为零。
+- 每次 `Step` 都排入队列，直到 `Prepare` 把它录制下来，因此发射器步进的每一帧都要调用 `Prepare`，即使它在屏幕外、跳过了 `Draw`。
 - 仅用于视觉：不同厂商的 GPU 结果末几位不同，不要把它纳入回放状态校验。
 - 设备容纳不下的 `maxParticles` 会被拒绝并指出该字段（`ValidateGPUConfig3D`），而不是回退。
 

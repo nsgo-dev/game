@@ -499,6 +499,7 @@ rain.Draw(pass)
 - Runs every field of the 3D definition, curves, `space: local`, all billboard modes and `ReduceFlashes` included.
 - Has no per-particle reads (`Particle`, `Particles`) and no `SortByDepth`: `CPU()` returns nil, and alpha-blended effects draw unsorted, so prefer `blend: additive` for large effects.
 - Draws `maxParticles` instances in one call, dead slots zero-sized, because NSGo has no indirect draw yet.
+- Queues each `Step` until `Prepare` records it, so call `Prepare` every frame the emitter steps, also while it is off screen and `Draw` is skipped.
 - Is visual only: GPU results differ in the last bits between vendors, so keep it out of replay state checks.
 - Refuses a `maxParticles` the device cannot hold, naming the field (`ValidateGPUConfig3D`), instead of falling back.
 

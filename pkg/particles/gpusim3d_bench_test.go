@@ -60,8 +60,7 @@ func BenchmarkGPUEmitter3D200kStep(b *testing.B) {
 	defer g.Close()
 	step := func() {
 		g.Step(bench200kStep)
-		g.ops = g.ops[:0]
-		g.spawnBytes = g.spawnBytes[:0]
+		g.dropQueue()
 	}
 	for range 180 {
 		step()

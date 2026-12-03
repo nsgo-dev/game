@@ -10,17 +10,21 @@ Status: implemented
 
 `GPUEmitter3D` (`pkg/particles/gpusim3d.go`) runs the per-frame work in compute shaders and keeps emission on the CPU:
 
-- `Step` and `Burst` draw each new particle from an internal `Emitter3D` used only as a spawner (`emitBatch`, capped at one particle so its arrays stay one batch long), so spawn position, velocity, lifetime, size and rotation come from the same PCG stream, in the same order, as the CPU path. Only the new particles are uploaded, as 64-byte spawn records naming their slot.
+- `Step` and `Burst` draw each new particle from an internal `Emitter3D` used only as a spawner (`emitBatch`, capped at one particle so its arrays stay one batch long), so spawn position, velocity, lifetime, size and rotation come from the same PCG stream, in the same order, as the CPU path. Only the new particles are uploaded, as 64-byte spawn records naming their slot. A slot spawned again before `Simulate` marks its earlier record superseded (its particle died, and the later spawn overwrites the whole slot before `pack` reads it), and `Simulate` drops those records, so it never uploads more than one record per slot and the spawn buffer never outgrows `maxParticles` records.
 - The CPU owns slot allocation: a free list and a typed min-heap of expiry times. `Count` is the heap's length, so it needs no readback and matches `Emitter3D.Count` within one step. The GPU decides expiry itself from its float32 age (`simulate`); a slot the heap frees a step early is overwritten by the next spawn, never read.
 - `Simulate(pass, camRight, camUp)` records, into the caller's compute pass, a `clear_particles` dispatch after `Clear`, then per queued op a `simulate` and a `spawn` dispatch, then one `pack` that writes every slot's 40-byte instance, zero-sized when dead, in the `GPUParticles3D` layout, so `NewParticlePipeline`'s pipelines draw it unchanged. Each dispatch reads its own uniform buffer and bind group from a pool, because several `Step` calls may queue before one `Simulate`.
 - Curves upload as their stops, and `pack` evaluates them exactly as `FloatCurve.At` and `ColorCurve.At` do, including byte rounding of colors; `ReduceFlashes` desaturation is ported to WGSL.
 - `Draw` draws `MaxParticles` instances in one call.
-- `NewSimulatedEmitter3D` chooses: `gpu` with compute runs `GPUEmitter3D`; otherwise an `Emitter3D` drawn through `GPUParticles3D`, with `FallbackMaxParticles` replacing `MaxParticles` when a `gpu` definition falls back. `ValidateGPUConfig3D` refuses, naming `maxParticles`, a capacity over the device's storage binding size or dispatch limit, and `NewSimulatedEmitter3D` returns that error instead of falling back, since the author asked for an effect that size.
+- `NewSimulatedEmitter3D` chooses: `gpu` with compute runs `GPUEmitter3D`; otherwise an `Emitter3D` drawn through `GPUParticles3D`, with `FallbackMaxParticles` replacing `MaxParticles` when a `gpu` definition falls back. `ValidateGPUConfig3D` refuses, naming `maxParticles`, a capacity whose spawn records (64 bytes each, the largest per-particle binding, all needed when one burst fills every slot) exceed the device's storage binding size, or over its dispatch limit, and `NewSimulatedEmitter3D` returns that error instead of falling back, since the author asked for an effect that size.
 
 ## Constraints from NSGo
 
 - NSGo's WGSL compiler lowers only a module's first `@compute` entry point (`internal/shader/wgsl/pipeline.go` in v0.4.1), so a pipeline naming a later entry silently runs the first. Each entry point is compiled as its own module: `gpuSimCommonWGSL` plus one entry (`gpusim3d_wgsl.go`).
 - `gpu.RenderPass` has no indirect draw, so alive-list compaction would not save the vertex work; dead slots are drawn zero-sized instead.
+
+## Queue lifetime
+
+Each queued step keeps its own uniform buffer until `Simulate` records it, so a game calls `Simulate` (or `SimulatedEmitter3D.Prepare`) every frame the emitter steps, also while the effect is off screen and not drawn. Spawn records stay bounded by `maxParticles` either way; the per-step buffers do not. A failed `Simulate` keeps the queue and leaves the emitter consistent: growing the spawn buffer builds the new bind groups before closing the old ones.
 
 ## Alternatives considered
 

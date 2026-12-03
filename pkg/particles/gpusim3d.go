@@ -25,6 +25,9 @@ const (
 	gpuSimSpawnStride = 64  // a particle's state and its slot
 	gpuSimParamsSize  = 256 // the Params uniform in gpuSimWGSL
 	gpuSimWorkgroup   = 64
+	// gpuSimSpawnSlotOff is the byte offset of a spawn record's slot; spawnSuperseded there marks a record a later spawn of the same slot replaced, which the spawn shader skips as out of range.
+	gpuSimSpawnSlotOff = 48
+	spawnSuperseded    = math.MaxUint32
 )
 
 // GPUEmitter3DOptions configures [NewGPUEmitter3D].
@@ -58,6 +61,9 @@ type GPUEmitter3D struct {
 	ops          []gpuSimOp
 	spawnBytes   []byte
 	clearPending bool
+	// pending maps a slot to the index of its queued spawn record, or -1; a slot spawned again before Simulate marks its earlier record superseded, so the queue never holds more than one record per slot.
+	pending    []int32
+	superseded int
 
 	cx        *core.Scope
 	dev       *gpu.Device
@@ -145,9 +151,10 @@ func ValidateGPUConfig3D(dev *gpu.Device, cfg Emitter3DConfig) error {
 		capacity = defaultMaxParticles
 	}
 	lim := dev.Limits()
-	if limit := lim.MaxStorageBufferBindingSize; limit > 0 && uint64(capacity)*gpuSimStateStride > limit {
-		return loaderr.Errorf("maxParticles", fmt.Sprintf("lower maxParticles to %d or less for this device", limit/gpuSimStateStride),
-			"particles: maxParticles %d needs %d bytes of particle state, over this device's %d-byte storage binding limit", capacity, uint64(capacity)*gpuSimStateStride, limit)
+	// A burst of every slot queues one spawn record per slot, the largest per-particle binding, so it sets the limit rather than the state.
+	if limit := lim.MaxStorageBufferBindingSize; limit > 0 && uint64(capacity)*gpuSimSpawnStride > limit {
+		return loaderr.Errorf("maxParticles", fmt.Sprintf("lower maxParticles to %d or less for this device", limit/gpuSimSpawnStride),
+			"particles: maxParticles %d needs %d bytes of spawn records, over this device's %d-byte storage binding limit", capacity, uint64(capacity)*gpuSimSpawnStride, limit)
 	}
 	if limit := lim.MaxComputeWorkgroupsPerDim; limit > 0 && gpuSimGroups(capacity) > limit {
 		return loaderr.Errorf("maxParticles", fmt.Sprintf("lower maxParticles to %d or less for this device", uint64(limit)*gpuSimWorkgroup),
@@ -289,11 +296,13 @@ func (g *GPUEmitter3D) curveBytes() []byte {
 	return out
 }
 
+// ensureSpawnCapacity grows the spawn buffer to hold n records, at most one per slot, and rebuilds the bind groups around it. On failure it leaves the current buffer and bind groups in place.
 func (g *GPUEmitter3D) ensureSpawnCapacity(n int) error {
 	if g.spawns != nil && n <= g.spawnCap {
 		return nil
 	}
-	next := max(n, 2*g.spawnCap, gpuSimWorkgroup)
+	next := min(max(n, 2*g.spawnCap), g.capacity)
+	next = max(next, n, gpuSimWorkgroup)
 	buf, err := g.dev.CreateBuffer(g.cx, gpu.BufferDesc{
 		Label: g.label + " spawns",
 		Size:  uint64(next) * gpuSimSpawnStride,
@@ -302,21 +311,28 @@ func (g *GPUEmitter3D) ensureSpawnCapacity(n int) error {
 	if err != nil {
 		return err
 	}
-	if g.spawns != nil {
-		_ = g.spawns.Close()
-	}
+	old, oldCap := g.spawns, g.spawnCap
 	g.spawns, g.spawnCap = buf, next
-	// Every bind group names the spawn buffer, so they are rebuilt around the new one.
-	for _, bg := range g.groups {
-		_ = bg.Close()
-	}
-	g.groups = g.groups[:0]
+	// Every bind group names the spawn buffer, so they are rebuilt around the new one before the old ones close.
+	groups := make([]*gpu.BindGroup, 0, len(g.params))
 	for i := range g.params {
 		bg, err := g.bindGroup(g.params[i])
 		if err != nil {
+			for _, made := range groups {
+				_ = made.Close()
+			}
+			_ = buf.Close()
+			g.spawns, g.spawnCap = old, oldCap
 			return err
 		}
-		g.groups = append(g.groups, bg)
+		groups = append(groups, bg)
+	}
+	for _, bg := range g.groups {
+		_ = bg.Close()
+	}
+	g.groups = groups
+	if old != nil {
+		_ = old.Close()
 	}
 	return nil
 }
@@ -367,6 +383,13 @@ func (g *GPUEmitter3D) resetSlots() {
 		g.free[i] = int32(g.capacity - 1 - i)
 	}
 	g.deaths = g.deaths[:0]
+	if len(g.pending) != g.capacity {
+		g.pending = make([]int32, g.capacity)
+	}
+	for i := range g.pending {
+		g.pending[i] = -1
+	}
+	g.superseded = 0
 }
 
 // Config returns a deep copy of the emitter's configuration, with its current Position and Rotation.
@@ -386,7 +409,7 @@ func (g *GPUEmitter3D) SetTransform(position math3d.Vec3, rotation math3d.Quat) 
 // Update advances live particles by dt and emits new ones at Rate; it is [GPUEmitter3D.Step].
 func (g *GPUEmitter3D) Update(dt time.Duration) { g.Step(dt) }
 
-// Step queues a simulation step of dt and the particles emitted at Rate during it; the next [GPUEmitter3D.Simulate] runs them. Non-positive dt does nothing.
+// Step queues a simulation step of dt and the particles emitted at Rate during it; the next [GPUEmitter3D.Simulate] runs them. Non-positive dt does nothing. Each queued step holds a small uniform buffer until Simulate records it, so call Simulate every frame the emitter steps, also while it is off screen and not drawn.
 func (g *GPUEmitter3D) Step(dt time.Duration) { g.step(dt, true) }
 
 // Advance queues a simulation step of dt that emits nothing, so a stopped effect's particles age out.
@@ -443,6 +466,12 @@ func (g *GPUEmitter3D) emit(n int) {
 		slot := g.free[len(g.free)-1]
 		g.free = g.free[:len(g.free)-1]
 		g.deaths.push(particleDeath{at: g.now + float64(s.life[i]), slot: slot})
+		// A later spawn overwrites the whole slot and pack runs only after every queued op, so the slot's earlier record, whose particle has died, is skipped.
+		if prev := g.pending[slot]; prev >= 0 {
+			binary.LittleEndian.PutUint32(g.spawnBytes[int(prev)*gpuSimSpawnStride+gpuSimSpawnSlotOff:], spawnSuperseded)
+			g.superseded++
+		}
+		g.pending[slot] = int32(len(g.spawnBytes) / gpuSimSpawnStride)
 		g.spawnBytes = appendSpawn(g.spawnBytes, s.pos[i], s.vel[i], s.life[i], s.baseSize[i], s.initRot[i], s.rotSpeed[i], s.invLife[i], uint32(slot))
 	}
 	s.count = 0
@@ -478,13 +507,53 @@ func (g *GPUEmitter3D) Clear() {
 	g.clearPending = true
 }
 
+// compactSpawns drops superseded spawn records, keeping each op's records in order, so the queue holds at most one record per slot.
+func (g *GPUEmitter3D) compactSpawns() {
+	if g.superseded == 0 {
+		return
+	}
+	w := 0
+	for i := range g.ops {
+		op := &g.ops[i]
+		start := w
+		for r := int(op.spawnOff); r < int(op.spawnOff+op.spawnCount); r++ {
+			rec := g.spawnBytes[r*gpuSimSpawnStride : (r+1)*gpuSimSpawnStride]
+			slot := binary.LittleEndian.Uint32(rec[gpuSimSpawnSlotOff:])
+			if slot == spawnSuperseded {
+				continue
+			}
+			if w != r {
+				copy(g.spawnBytes[w*gpuSimSpawnStride:], rec)
+			}
+			g.pending[slot] = int32(w)
+			w++
+		}
+		op.spawnOff, op.spawnCount = uint32(start), uint32(w-start)
+	}
+	g.spawnBytes = g.spawnBytes[:w*gpuSimSpawnStride]
+	g.superseded = 0
+}
+
+// dropQueue forgets the queued ops and spawn records once Simulate has recorded them.
+func (g *GPUEmitter3D) dropQueue() {
+	for r := 0; r < len(g.spawnBytes)/gpuSimSpawnStride; r++ {
+		slot := binary.LittleEndian.Uint32(g.spawnBytes[r*gpuSimSpawnStride+gpuSimSpawnSlotOff:])
+		if slot != spawnSuperseded {
+			g.pending[slot] = -1
+		}
+	}
+	g.superseded = 0
+	g.ops = g.ops[:0]
+	g.spawnBytes = g.spawnBytes[:0]
+}
+
 // Reset clears every particle and reseeds the PRNG from Seed, so later steps replay the same emission.
 func (g *GPUEmitter3D) Reset() {
 	g.Clear()
 	g.spawner.Reset()
 }
 
-// Simulate records every step and burst queued since the last call into pass, then packs every slot into the instance buffer facing (camRight, camUp) for [GPUEmitter3D.Draw]. Record it before the render pass that draws the emitter.
+// Simulate records every step and burst queued since the last call into pass, then packs every slot into the instance buffer facing (camRight, camUp) for [GPUEmitter3D.Draw]. Record it before the render pass that draws the emitter, and every frame the emitter steps, drawn or not, so the queue stays one frame long.
 func (g *GPUEmitter3D) Simulate(pass *gpu.ComputePass, camRight, camUp math3d.Vec3) error {
 	if !g.Valid() {
 		return gpu.Error{Code: gpu.ErrDeviceLost, Message: "particles: GPUEmitter3D is not valid"}
@@ -499,6 +568,7 @@ func (g *GPUEmitter3D) Simulate(pass *gpu.ComputePass, camRight, camUp math3d.Ve
 	if err := g.ensureParamSlots(slots); err != nil {
 		return err
 	}
+	g.compactSpawns()
 	if err := g.ensureSpawnCapacity(len(g.spawnBytes) / gpuSimSpawnStride); err != nil {
 		return err
 	}
@@ -544,8 +614,7 @@ func (g *GPUEmitter3D) Simulate(pass *gpu.ComputePass, camRight, camUp math3d.Ve
 	}
 
 	g.clearPending = false
-	g.ops = g.ops[:0]
-	g.spawnBytes = g.spawnBytes[:0]
+	g.dropQueue()
 	return nil
 }
 
