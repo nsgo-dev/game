@@ -1581,7 +1581,7 @@ if _, err := fvPass.Prepare(dev, cam, float32(w), float32(h), lights, dirShadow,
 
 ## 场景光源阴影设置
 
-场景光源可包含 `shadow.bias`、`normalBias`、`opacity`（取值 `[0, 1]`）、`softness`、`cascades`（取值 `[0, 4]`）与 `maxDistance`，以及 `fade.begin`、`fade.length`、`fade.shadow` 和以项目根目录为起点、用斜杠分隔路径给出的 `projector` 投影纹理。解析时会拒绝负数、非有限值或超出范围的值，并指出出错的字段。场景格式为渲染器记录这些设置；`scenemodel` 目前尚未读取它们。
+场景光源可包含 `shadow.bias`、`normalBias`、`opacity`（取值 `[0, 1]`）、`softness`、`cascades`（取值 `[0, 4]`）与 `maxDistance`，以及 `fade.begin`、`fade.length`、`fade.shadow` 和以项目根目录为起点、用斜杠分隔路径给出的 `projector` 投影纹理。解析时会拒绝负数、非有限值或超出范围的值，并指出出错的字段。`scenemodel.Renderer` 会读取 `bias`、`normalBias`、`opacity` 与 `maxDistance`（[场景模型](scenemodel.md#阴影设置)）；`softness`、`cascades`、`fade` 各项设置与 `projector` 目前尚未读取，场景格式只为渲染器记录它们。
 
 ## 场景后处理设置
 

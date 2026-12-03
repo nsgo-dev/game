@@ -127,6 +127,22 @@ Every pass the renderer draws in must have attachments with `RendererOptions.Sam
 
 `Renderer` also honors per-object shadow modes (`castShadow`), render layers (`layers`, filtered in the main pass with `SetLayerMask` and in lighting/shadows via `light.lightMask` and `light.shadowMask`), and `visibilityRange` (culling and Bayer screen-door dithering). Each `Prepare` / `PrepareScene` call diffs per-object on-screen visibility through an internal `render3d.VisibilityTracker`, queryable with `Visible(objectID)`, `EnteredObjects()`, `ExitedObjects()`, `DispatchVisibility(onEnter, onExit)` (re-entrancy safe, zero steady-state allocations), and `ResetVisibility()`.
 
+### Shadow settings
+
+`RendererOptions.ShadowResolution` sets the width and height in texels of the directional and spot shadow maps (0 is `scenemodel.DefaultShadowResolution`, 512) and `RendererOptions.PointShadowResolution` those of each of a point shadow map's six faces (0 is `scenemodel.DefaultPointShadowResolution`, 256). A non-zero value must be a power of two in `[render3d.MinShadowResolution, render3d.MaxShadowResolution]` (16 to 8192), or `NewRenderer` returns an error. `RenderStats.TextureBytes` counts the maps at their real size.
+
+Each frame the shadow maps follow the first visible shadow-casting light of each kind, and read that light's `shadow` settings. A zero or omitted value keeps the renderer's default:
+
+| Field | Directional | Spot | Point |
+| --- | --- | --- | --- |
+| `bias` | Depth bias (default `render3d.DefaultShadowDepthBias`) | Depth bias | Depth bias |
+| `normalBias` | Normal offset (default `render3d.DefaultShadowNormalBias`) | Normal offset | Normal offset |
+| `opacity` | Shadow strength in `[0, 1]` (default 1) | Not read | Not read |
+| `maxDistance` | Fits the map to the visible scene within `maxDistance` of the camera instead of the whole visible scene; nothing farther is shadowed | Not read | Not read |
+| `softness`, `cascades` | Not read yet | Not read yet | Not read yet |
+
+Without `maxDistance` the directional map covers the bounds of every visible drawable, so one large object, such as a 100 m ground, makes every shadow texel large. Setting `maxDistance` to the range shadows should reach spends the map's texels on the box of that radius around the camera; the texel size is about `2 * sqrt(3) * maxDistance / ShadowResolution` while the scene fills that box.
+
 ### Spawning and removing 3D objects at run time
 
 `Renderer.Add(b *Built) (Handle, error)` registers a dynamically built object or prefab (from `BuildObject`, `BuildPrefab` or `Build`) with a running renderer, and `Renderer.Remove(h Handle)` removes it again:

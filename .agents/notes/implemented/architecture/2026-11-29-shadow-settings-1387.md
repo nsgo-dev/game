@@ -17,4 +17,4 @@ Scene light documents exposed only a boolean shadow toggle, leaving bias, opacit
 
 ## Consequences
 
-Scene files can express the shadow controls needed by future atlas, cascade and projector implementations. This slice updates the format and validation only. Shadow resource allocation and shader sampling remain follow-up work.
+Scene files can express the shadow controls needed by future atlas, cascade and projector implementations. This slice updates the format and validation only. Shadow resource allocation and shader sampling remain follow-up work; `scenemodel` reads `bias`, `normalBias`, `opacity` and `maxDistance` since [scenemodel shadow settings](../feature/2026-12-04-scenemodel-shadow-settings-3084.md).

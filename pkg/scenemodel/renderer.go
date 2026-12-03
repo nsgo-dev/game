@@ -379,6 +379,19 @@ fn fs_skybox(in: SkyboxVertexOut) -> @location(0) vec4<f32> {
 }
 `
 
+// Shadow map sizes Renderer uses when RendererOptions leaves them zero.
+const (
+	// DefaultShadowResolution is the default width and height in texels of the directional and spot shadow maps (RendererOptions.ShadowResolution).
+	DefaultShadowResolution uint32 = 512
+	// DefaultPointShadowResolution is the default width and height in texels of each point shadow cube face (RendererOptions.PointShadowResolution).
+	DefaultPointShadowResolution uint32 = 256
+)
+
+// validShadowResolution reports whether res is 0 or a power of two in [render3d.MinShadowResolution, render3d.MaxShadowResolution].
+func validShadowResolution(res uint32) bool {
+	return res == 0 || (res >= render3d.MinShadowResolution && res <= render3d.MaxShadowResolution && res&(res-1) == 0)
+}
+
 // RendererOptions configures NewRenderer.
 type RendererOptions struct {
 	// Label prefixes the debug labels of the GPU resources; empty is "scenemodel".
@@ -403,6 +416,10 @@ type RendererOptions struct {
 	DisableProbes bool
 	// ClusterConfig configures the internal render3d.ClusteredLightSystem used for unshadowed point and spot lights; the zero value uses render3d.DefaultClusterConfig() (and falls back automatically to the uniform-buffer fallback path if the device's MaxStorageBufferBindingSize cannot fit the default storage buffers).
 	ClusterConfig render3d.ClusterConfig
+	// ShadowResolution is the width and height in texels of the directional and spot shadow maps; 0 uses DefaultShadowResolution. Non-zero values must be a power of two in [render3d.MinShadowResolution, render3d.MaxShadowResolution].
+	ShadowResolution uint32
+	// PointShadowResolution is the width and height in texels of each of a point shadow map's six cube faces; 0 uses DefaultPointShadowResolution. Non-zero values must be a power of two in [render3d.MinShadowResolution, render3d.MaxShadowResolution].
+	PointShadowResolution uint32
 	// PrecompileUnlit creates the unlit pipeline set during renderer construction so the first SetShading(ShadingUnlit) does not compile on a frame.
 	PrecompileUnlit bool
 	// Uploader optionally streams GPU meshes and textures for dynamically added objects (Renderer.Add) across frames within its per-frame byte budget so spawning a large prefab does not stall the frame. When nil, Renderer.Add uploads synchronously and Handle.Ready is immediately true. NewRenderer always uploads the initial Built synchronously. The caller owns Uploader and drives it via Uploader.Step each frame.
@@ -630,6 +647,12 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, b *Built, opts RendererOptions
 	}
 	if b == nil {
 		return nil, errors.New("scenemodel: nil Built")
+	}
+	if !validShadowResolution(opts.ShadowResolution) {
+		return nil, fmt.Errorf("scenemodel: ShadowResolution %d must be 0 or a power of two in [%d, %d]", opts.ShadowResolution, render3d.MinShadowResolution, render3d.MaxShadowResolution)
+	}
+	if !validShadowResolution(opts.PointShadowResolution) {
+		return nil, fmt.Errorf("scenemodel: PointShadowResolution %d must be 0 or a power of two in [%d, %d]", opts.PointShadowResolution, render3d.MinShadowResolution, render3d.MaxShadowResolution)
 	}
 	if opts.SampleCount > 1 {
 		opts.SampleCount = render3d.ClampSampleCount(dev, opts.SampleCount)
@@ -1037,19 +1060,66 @@ func (r *Renderer) sceneTextureBytes() uint64 {
 		total += c.ByteSize()
 	}
 	if r.dummyDepth != nil {
-		total += gpu.FormatDepth32Float.ByteSize(1, 1)
+		total += depth32Bytes(1, 1)
 	}
 	if r.dirShadow != nil {
 		res := r.dirShadow.Resolution()
-		total += gpu.FormatDepth32Float.ByteSize(res, res)
+		total += depth32Bytes(res, res)
 	}
 	if r.spotShadow != nil {
-		total += gpu.FormatDepth32Float.ByteSize(512, 512)
+		res := r.spotShadow.Config().Resolution
+		total += depth32Bytes(res, res)
 	}
 	if r.pointShadow != nil {
-		total += uint64(render3d.PointShadowFaceCount) * gpu.FormatDepth32Float.ByteSize(256, 256)
+		res := r.pointShadow.Config().FaceResolution
+		total += uint64(render3d.PointShadowFaceCount) * depth32Bytes(res, res)
 	}
 	return total
+}
+
+// depth32Bytes is the size of a width x height gpu.FormatDepth32Float texture, 4 bytes a texel; gpu.TextureFormat.ByteSize reports 0 for depth formats.
+func depth32Bytes(width, height uint32) uint64 {
+	return uint64(width) * uint64(height) * 4
+}
+
+// dirShadowRegion returns the world-space box the directional shadow map covers this frame and the caster padding it needs. Without a maxDistance it is the bounds of every visible drawable. With one it is those bounds clipped to the cube around eye that holds every point within maxDistance of it, so the map's texels are spent near the camera; the padding is then the diameter of the full bounds, so occluders between the clipped box and the light still cast into it. ok is false when nothing is visible or nothing lies within maxDistance of eye.
+func (r *Renderer) dirShadowRegion(eye math3d.Vec3, maxDistance float32) (region math3d.AABB, padding float32, ok bool) {
+	bounds, ok := r.worldBounds()
+	if !ok || maxDistance <= 0 {
+		return bounds, 0, ok
+	}
+	region = math3d.AABB{
+		Min: math3d.Vec3{X: max(bounds.Min.X, eye.X-maxDistance), Y: max(bounds.Min.Y, eye.Y-maxDistance), Z: max(bounds.Min.Z, eye.Z-maxDistance)},
+		Max: math3d.Vec3{X: min(bounds.Max.X, eye.X+maxDistance), Y: min(bounds.Max.Y, eye.Y+maxDistance), Z: min(bounds.Max.Z, eye.Z+maxDistance)},
+	}
+	if region.Empty() {
+		return region, 0, false
+	}
+	return region, bounds.Max.Sub(bounds.Min).Len(), true
+}
+
+// applyDirShadowSettings overrides cfg's bias and strength with a light's non-zero LightDoc.Shadow values; zero values keep cfg's.
+func applyDirShadowSettings(cfg *render3d.DirectionalShadowConfig, s sceneformat.ShadowSettings) {
+	if s.Bias > 0 {
+		cfg.DepthBias = s.Bias
+	}
+	if s.NormalBias > 0 {
+		cfg.NormalBias = s.NormalBias
+	}
+	if s.Opacity > 0 {
+		cfg.Strength = s.Opacity
+	}
+}
+
+// localShadowBias returns a spot or point light's depth and normal bias: the light's non-zero LightDoc.Shadow values, or depth and normal.
+func localShadowBias(depth, normal float32, s sceneformat.ShadowSettings) (float32, float32) {
+	if s.Bias > 0 {
+		depth = s.Bias
+	}
+	if s.NormalBias > 0 {
+		normal = s.NormalBias
+	}
+	return depth, normal
 }
 
 func (r *Renderer) setupSceneResources(cx *core.Scope, label string, opts RendererOptions) error {
@@ -1172,10 +1242,17 @@ func (r *Renderer) setupSceneResources(cx *core.Scope, label string, opts Render
 			maxCasters += uint32(t.LOD.ChunkCount())
 		}
 	}
+	shadowRes, pointShadowRes := opts.ShadowResolution, opts.PointShadowResolution
+	if shadowRes == 0 {
+		shadowRes = DefaultShadowResolution
+	}
+	if pointShadowRes == 0 {
+		pointShadowRes = DefaultPointShadowResolution
+	}
 	if wantDirShadow {
 		smOpts := render3d.DefaultShadowMapOptions()
 		smOpts.Label = label + ".dir_shadow"
-		smOpts.Resolution = 512
+		smOpts.Resolution = shadowRes
 		smOpts.MaxCasters = maxCasters
 		smOpts.Retained = retained
 		if r.dirShadow, err = render3d.NewDirectionalShadowMap(cx, dev, smOpts); err != nil {
@@ -1185,7 +1262,7 @@ func (r *Renderer) setupSceneResources(cx *core.Scope, label string, opts Render
 	if wantSpotShadow {
 		cfg := render3d.DefaultSpotShadowConfig()
 		cfg.Label = label + ".spot_shadow"
-		cfg.Resolution = 512
+		cfg.Resolution = shadowRes
 		cfg.MaxCasters = maxCasters
 		cfg.Retained = retained
 		if r.spotShadow, err = render3d.NewSpotShadowMap(cx, dev, cfg); err != nil {
@@ -1195,7 +1272,7 @@ func (r *Renderer) setupSceneResources(cx *core.Scope, label string, opts Render
 	if wantPtShadow {
 		cfg := render3d.DefaultPointShadowConfig()
 		cfg.Label = label + ".point_shadow"
-		cfg.FaceResolution = 256
+		cfg.FaceResolution = pointShadowRes
 		cfg.MaxCasters = maxCasters
 		cfg.Retained = retained
 		if r.pointShadow, err = render3d.NewPointShadowMap(cx, dev, cfg); err != nil {
@@ -1833,10 +1910,12 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 	r.dirShadowActive, r.ptShadowActive, r.spotShadowActive = false, false, false
 	r.dirShadowMask, r.ptShadowMask, r.spotShadowMask = 0, 0, 0
 	if useSceneShadows && r.shading != ShadingUnlit {
-		dirL, ptL, spotL := r.built.ShadowLights()
+		dirL, ptL, spotL, shadowSettings := r.built.shadowLights()
 		if dirL != nil && r.dirShadow != nil {
-			if bounds, ok := r.worldBounds(); ok {
+			if bounds, padding, ok := r.dirShadowRegion(cam.Pos, shadowSettings.dir.MaxDistance); ok {
 				cfg := render3d.DefaultDirectionalShadowConfig()
+				applyDirShadowSettings(&cfg, shadowSettings.dir)
+				cfg.CasterPadding = padding
 				cfg.Resolution = r.dirShadow.Resolution()
 				cfg.Direction = dirL.Direction
 				if u, err := r.dirShadow.UpdateBounds(writeDev, cfg, bounds); err == nil {
@@ -1859,6 +1938,7 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 			}
 			if err := r.spotShadow.Update(writeDev, sl); err == nil {
 				u := r.spotShadow.Uniforms()
+				u.DepthBias, u.NormalBias = localShadowBias(u.DepthBias, u.NormalBias, shadowSettings.spot)
 				encoded := u.Encode(r.spotShadowScratch[:])
 				if writeGPU {
 					r.dev.WriteBuffer(r.spotShadowBuf, 0, encoded)
@@ -1870,6 +1950,7 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 		if ptL != nil && r.pointShadow != nil {
 			if err := r.pointShadow.Update(writeDev, *ptL); err == nil {
 				u := r.pointShadow.Uniforms()
+				u.DepthBias, u.NormalBias = localShadowBias(u.DepthBias, u.NormalBias, shadowSettings.point)
 				encoded := u.Encode(r.ptShadowScratch[:])
 				if writeGPU {
 					r.dev.WriteBuffer(r.ptShadowBuf, 0, encoded)

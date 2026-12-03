@@ -485,8 +485,19 @@ func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, sc *scene
 
 // ShadowLights returns the first visible shadow-casting directional, point and spot lights in b, matching slot 0 of each LightRig slice.
 func (b *Built) ShadowLights() (dir *render3d.DirectionalLight, point *render3d.PointLight, spot *render3d.SpotLight) {
+	dir, point, spot, _ = b.shadowLights()
+	return dir, point, spot
+}
+
+// shadowLightSettings holds the LightDoc.Shadow settings of the lights Built.ShadowLights picks, zero for a kind it picks none of.
+type shadowLightSettings struct {
+	dir, point, spot sceneformat.ShadowSettings
+}
+
+// shadowLights is Built.ShadowLights that also returns the picked lights' shadow settings.
+func (b *Built) shadowLights() (dir *render3d.DirectionalLight, point *render3d.PointLight, spot *render3d.SpotLight, settings shadowLightSettings) {
 	if b == nil {
-		return nil, nil, nil
+		return nil, nil, nil, settings
 	}
 	for _, l := range b.Lights {
 		if l == nil || !l.Doc.Shadows || l.Node == nil || !l.Node.EffectiveVisible() || !l.Node.EffectiveEnabled() {
@@ -510,6 +521,7 @@ func (b *Built) ShadowLights() (dir *render3d.DirectionalLight, point *render3d.
 					ShadowMask: l.Doc.ShadowMask,
 				}
 				dir = &dl
+				settings.dir = l.Doc.Shadow
 			}
 		case sceneformat.LightPoint:
 			if point == nil {
@@ -522,6 +534,7 @@ func (b *Built) ShadowLights() (dir *render3d.DirectionalLight, point *render3d.
 					ShadowMask: l.Doc.ShadowMask,
 				}
 				point = &pl
+				settings.point = l.Doc.Shadow
 			}
 		case sceneformat.LightSpot:
 			if spot == nil {
@@ -537,10 +550,11 @@ func (b *Built) ShadowLights() (dir *render3d.DirectionalLight, point *render3d.
 					ShadowMask:     l.Doc.ShadowMask,
 				}
 				spot = &sl
+				settings.spot = l.Doc.Shadow
 			}
 		}
 	}
-	return dir, point, spot
+	return dir, point, spot, settings
 }
 
 // WorldBounds returns the union of the world-space AABBs of every visible, enabled drawable in b, or false when b has none.

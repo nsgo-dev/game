@@ -1581,7 +1581,7 @@ In version 4 YAML scenes, attach `fogVolume` to any 3D object (sized by `scaleX`
 
 ## Scene light shadow settings
 
-Scene lights can carry `shadow.bias`, `normalBias`, `opacity` (in `[0, 1]`), `softness`, `cascades` (in `[0, 4]`) and `maxDistance`, plus `fade.begin`, `fade.length`, `fade.shadow` and a `projector` cookie texture given as a slash-separated path from the project root. Parsing refuses a value that is negative, not finite or out of range, and names the field at fault. The scene format records these settings for the renderer; `scenemodel` does not read them yet.
+Scene lights can carry `shadow.bias`, `normalBias`, `opacity` (in `[0, 1]`), `softness`, `cascades` (in `[0, 4]`) and `maxDistance`, plus `fade.begin`, `fade.length`, `fade.shadow` and a `projector` cookie texture given as a slash-separated path from the project root. Parsing refuses a value that is negative, not finite or out of range, and names the field at fault. `scenemodel.Renderer` reads `bias`, `normalBias`, `opacity` and `maxDistance` ([Scene model](scenemodel.md#shadow-settings)); it does not read `softness`, `cascades`, the `fade` settings or `projector` yet, which the scene format records for the renderer.
 
 ## Scene post-processing settings
 

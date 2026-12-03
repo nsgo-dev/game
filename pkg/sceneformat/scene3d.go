@@ -28,19 +28,19 @@ type namedFloat struct {
 	value float32
 }
 
-// ShadowSettings configures per-light shadow quality and bias (LightDoc.Shadow). The scene format records it for the renderer, which does not read it yet.
+// ShadowSettings configures per-light shadow quality and bias (LightDoc.Shadow). scenemodel.Renderer reads Bias, NormalBias, Opacity and MaxDistance; it does not read Softness and Cascades yet. A zero value leaves the field to the renderer.
 type ShadowSettings struct {
-	// Bias is the depth bias that keeps a surface from shadowing itself; must be finite and non-negative.
+	// Bias is the depth bias that keeps a surface from shadowing itself; must be finite and non-negative, and 0 leaves it to the renderer.
 	Bias float32 `yaml:"bias,omitempty" schema:"minimum=0"`
-	// NormalBias offsets the shadow lookup along the surface normal; must be finite and non-negative.
+	// NormalBias offsets the shadow lookup along the surface normal; must be finite and non-negative, and 0 leaves it to the renderer.
 	NormalBias float32 `yaml:"normalBias,omitempty" schema:"minimum=0"`
 	// Opacity is how dark the shadow is, in [0, 1]; 0 leaves it to the renderer.
 	Opacity float32 `yaml:"opacity,omitempty" schema:"minimum=0,maximum=1"`
-	// Softness blurs the shadow's edge; must be finite and non-negative.
+	// Softness blurs the shadow's edge; must be finite and non-negative. Not read by the renderer yet.
 	Softness float32 `yaml:"softness,omitempty" schema:"minimum=0"`
-	// Cascades is the number of shadow cascades of a directional light, in [0, 4]; 0 leaves it to the renderer.
+	// Cascades is the number of shadow cascades of a directional light, in [0, 4]; 0 leaves it to the renderer. Not read by the renderer yet.
 	Cascades int `yaml:"cascades,omitempty" schema:"minimum=0,maximum=4"`
-	// MaxDistance is the distance from the camera beyond which the light casts no shadow; must be finite and non-negative, and 0 leaves it to the renderer.
+	// MaxDistance is the distance from the camera beyond which a directional light casts no shadow; the renderer fits the light's shadow map to the scene within it. Must be finite and non-negative, and 0 shadows the whole visible scene.
 	MaxDistance float32 `yaml:"maxDistance,omitempty" schema:"minimum=0"`
 }
 
@@ -77,7 +77,7 @@ type LightDoc struct {
 	// Bake selects how lightmap baking treats this light: "static" bakes it, "dynamic" leaves it real-time, "off" excludes it from bakes; empty leaves the renderer default.
 	Bake string `yaml:"bake,omitempty" schema:"enum=static|dynamic|off"`
 
-	// Shadow contains optional bias, softness, cascade and distance settings, recorded for the renderer, which does not read them yet.
+	// Shadow contains optional bias, opacity, softness, cascade and distance settings (ShadowSettings says which ones the renderer reads).
 	Shadow ShadowSettings `yaml:"shadow,omitempty"`
 	// Fade contains optional light and shadow distance fade settings, recorded for the renderer, which does not read them yet.
 	Fade FadeSettings `yaml:"fade,omitempty"`

@@ -127,6 +127,22 @@ pass.End()
 
 `Renderer` 同时遵循逐对象阴影模式（`castShadow`）、渲染图层（`layers`，主通道通过 `SetLayerMask` 过滤，光照与阴影通过 `light.lightMask` 和 `light.shadowMask` 过滤）以及 `visibilityRange`（距离剔除与 Bayer 屏幕门抖动淡出）。每次 `Prepare` / `PrepareScene` 都会通过内置的 `render3d.VisibilityTracker` 跨帧比对逐对象在屏可见性，可通过 `Visible(objectID)`、`EnteredObjects()`、`ExitedObjects()`、防重入且稳态零分配的 `DispatchVisibility(onEnter, onExit)` 以及 `ResetVisibility()` 读取或重置。
 
+### 阴影设置
+
+`RendererOptions.ShadowResolution` 设定方向光与聚光阴影贴图的宽高（单位为纹素，0 表示 `scenemodel.DefaultShadowResolution`，即 512），`RendererOptions.PointShadowResolution` 设定点光阴影贴图六个面中每个面的宽高（0 表示 `scenemodel.DefaultPointShadowResolution`，即 256）。非零值必须是 `[render3d.MinShadowResolution, render3d.MaxShadowResolution]`（16 到 8192）内的 2 的幂，否则 `NewRenderer` 返回错误。`RenderStats.TextureBytes` 按贴图的实际尺寸计入。
+
+每帧的阴影贴图跟随每种光源中第一个可见且投射阴影的光源，并读取该光源的 `shadow` 设置。值为零或省略时保留渲染器默认值：
+
+| 字段 | 方向光 | 聚光 | 点光 |
+| --- | --- | --- | --- |
+| `bias` | 深度偏移（默认 `render3d.DefaultShadowDepthBias`） | 深度偏移 | 深度偏移 |
+| `normalBias` | 法线偏移（默认 `render3d.DefaultShadowNormalBias`） | 法线偏移 | 法线偏移 |
+| `opacity` | 阴影强度，取值 `[0, 1]`（默认 1） | 不读取 | 不读取 |
+| `maxDistance` | 把贴图适配到距相机 `maxDistance` 以内的可见场景，而不是整个可见场景；更远处不产生阴影 | 不读取 | 不读取 |
+| `softness`、`cascades` | 尚未读取 | 尚未读取 | 尚未读取 |
+
+未设置 `maxDistance` 时，方向光贴图覆盖所有可见绘制对象的包围盒，因此一个大物体（例如 100 米的地面）会让每个阴影纹素都很大。把 `maxDistance` 设为阴影需要覆盖的距离后，贴图的纹素集中在以相机为中心、该距离为半径的立方体内；当场景填满该立方体时，纹素尺寸约为 `2 * sqrt(3) * maxDistance / ShadowResolution`。
+
 ### 运行时动态添加与移除 3D 对象
 
 `Renderer.Add(b *Built) (Handle, error)` 将运行时构建的对象或预制体（来自 `BuildObject`、`BuildPrefab` 或 `Build`）注册到正在运行的渲染器中，`Renderer.Remove(h Handle)` 将其移除：

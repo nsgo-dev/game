@@ -1891,7 +1891,7 @@
           ]
         },
         "shadow": {
-          "description": "Shadow contains optional bias, softness, cascade and distance settings, recorded for the renderer, which does not read them yet.",
+          "description": "Shadow contains optional bias, opacity, softness, cascade and distance settings (ShadowSettings says which ones the renderer reads).",
           "allOf": [
             {
               "$ref": "#/definitions/ShadowSettings"
@@ -4526,17 +4526,17 @@
       "type": "string"
     },
     "ShadowSettings": {
-      "description": "ShadowSettings configures per-light shadow quality and bias (LightDoc.Shadow). The scene format records it for the renderer, which does not read it yet.",
+      "description": "ShadowSettings configures per-light shadow quality and bias (LightDoc.Shadow). scenemodel.Renderer reads Bias, NormalBias, Opacity and MaxDistance; it does not read Softness and Cascades yet. A zero value leaves the field to the renderer.",
       "type": "object",
       "properties": {
         "bias": {
-          "description": "Bias is the depth bias that keeps a surface from shadowing itself; must be finite and non-negative.",
+          "description": "Bias is the depth bias that keeps a surface from shadowing itself; must be finite and non-negative, and 0 leaves it to the renderer.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "normalBias": {
-          "description": "NormalBias offsets the shadow lookup along the surface normal; must be finite and non-negative.",
+          "description": "NormalBias offsets the shadow lookup along the surface normal; must be finite and non-negative, and 0 leaves it to the renderer.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
@@ -4548,19 +4548,19 @@
           "maximum": 1
         },
         "softness": {
-          "description": "Softness blurs the shadow's edge; must be finite and non-negative.",
+          "description": "Softness blurs the shadow's edge; must be finite and non-negative. Not read by the renderer yet.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "cascades": {
-          "description": "Cascades is the number of shadow cascades of a directional light, in [0, 4]; 0 leaves it to the renderer.",
+          "description": "Cascades is the number of shadow cascades of a directional light, in [0, 4]; 0 leaves it to the renderer. Not read by the renderer yet.",
           "type": "integer",
           "minimum": 0,
           "maximum": 4
         },
         "maxDistance": {
-          "description": "MaxDistance is the distance from the camera beyond which the light casts no shadow; must be finite and non-negative, and 0 leaves it to the renderer.",
+          "description": "MaxDistance is the distance from the camera beyond which a directional light casts no shadow; the renderer fits the light's shadow map to the scene within it. Must be finite and non-negative, and 0 shadows the whole visible scene.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
