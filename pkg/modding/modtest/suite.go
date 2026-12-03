@@ -24,6 +24,9 @@ const (
 	// SuiteVersion is the schema version of mod.test.yaml files read by [ParseSuite] and written by [EncodeSuite].
 	SuiteVersion = 1
 
+	// SchemaURL is where the JSON Schema of version 1 mod.test.yaml files is published.
+	SchemaURL = "https://nsgo.games/schemas/modtest.v1.json"
+
 	// DefaultTestFile is the conventional filename discovered by `game mod test <mod-dir>`.
 	DefaultTestFile = "mod.test.yaml"
 )
@@ -33,19 +36,19 @@ var ErrInvalidSuite = errors.New("modtest: invalid mod test suite")
 
 // Suite describes a declarative YAML test suite for a mod.
 type Suite struct {
-	Version     int            `yaml:"version" json:"version"`
-	Name        string         `yaml:"name" json:"name"`
+	Version     int            `yaml:"version" json:"version" schema:"required"`
+	Name        string         `yaml:"name" json:"name" schema:"required,minLength=1"`
 	Mod         string         `yaml:"mod,omitempty" json:"mod,omitempty"`
 	Kit         string         `yaml:"kit,omitempty" json:"kit,omitempty"`
 	GameVersion string         `yaml:"gameVersion,omitempty" json:"gameVersion,omitempty"`
 	Platform    string         `yaml:"platform,omitempty" json:"platform,omitempty"`
 	State       map[string]any `yaml:"state,omitempty" json:"state,omitempty"`
-	Cases       []TestCase     `yaml:"cases" json:"cases"`
+	Cases       []TestCase     `yaml:"cases" json:"cases" schema:"required,minItems=1"`
 }
 
 // TestCase is one isolated scenario inside a [Suite].
 type TestCase struct {
-	Name   string         `yaml:"name" json:"name"`
+	Name   string         `yaml:"name" json:"name" schema:"required,minLength=1"`
 	State  map[string]any `yaml:"state,omitempty" json:"state,omitempty"`
 	Steps  []Step         `yaml:"steps,omitempty" json:"steps,omitempty"`
 	Expect Expectation    `yaml:"expect,omitempty" json:"expect,omitempty"`
@@ -67,13 +70,13 @@ type StepTick struct {
 
 // StepEmit sends a host event to loaded mods.
 type StepEmit struct {
-	Name    string `yaml:"name" json:"name"`
+	Name    string `yaml:"name" json:"name" schema:"required,minLength=1"`
 	Payload any    `yaml:"payload,omitempty" json:"payload,omitempty"`
 }
 
 // StepSetState updates a key in the fake bridge's state map before subsequent steps.
 type StepSetState struct {
-	Key   string `yaml:"key" json:"key"`
+	Key   string `yaml:"key" json:"key" schema:"required,minLength=1"`
 	Value any    `yaml:"value" json:"value"`
 }
 
@@ -93,7 +96,7 @@ type Expectation struct {
 
 // SpawnExpect matches a recorded [modding.SpawnRequest].
 type SpawnExpect struct {
-	Prefab string         `yaml:"prefab" json:"prefab"`
+	Prefab string         `yaml:"prefab" json:"prefab" schema:"required,minLength=1"`
 	X      *float64       `yaml:"x,omitempty" json:"x,omitempty"`
 	Y      *float64       `yaml:"y,omitempty" json:"y,omitempty"`
 	Props  map[string]any `yaml:"props,omitempty" json:"props,omitempty"`
@@ -101,19 +104,19 @@ type SpawnExpect struct {
 
 // EventExpect matches a recorded [modding.Event] emitted by a mod.
 type EventExpect struct {
-	Name    string `yaml:"name" json:"name"`
+	Name    string `yaml:"name" json:"name" schema:"required,minLength=1"`
 	Payload any    `yaml:"payload,omitempty" json:"payload,omitempty"`
 }
 
 // StateWriteExpect matches a recorded [StateWrite] from game.setState.
 type StateWriteExpect struct {
-	Key   string `yaml:"key" json:"key"`
+	Key   string `yaml:"key" json:"key" schema:"required,minLength=1"`
 	Value any    `yaml:"value" json:"value"`
 }
 
 // SoundExpect matches a recorded [modding.SoundRequest].
 type SoundExpect struct {
-	Name string `yaml:"name" json:"name"`
+	Name string `yaml:"name" json:"name" schema:"required,minLength=1"`
 	Loop *bool  `yaml:"loop,omitempty" json:"loop,omitempty"`
 }
 
@@ -125,7 +128,7 @@ type LogExpect struct {
 
 // PanelExpect matches a currently mounted [modding.Panel].
 type PanelExpect struct {
-	ID   string `yaml:"id" json:"id"`
+	ID   string `yaml:"id" json:"id" schema:"required,minLength=1"`
 	Slot string `yaml:"slot,omitempty" json:"slot,omitempty"`
 }
 

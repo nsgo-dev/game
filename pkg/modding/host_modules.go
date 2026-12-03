@@ -20,9 +20,9 @@ import (
 type HostCapability struct {
 	// Name is the canonical capability name in "<namespace>.<name>" form,
 	// using dot-separated lower camel case segments (such as "inventory.read").
-	Name string
+	Name string `yaml:"name" json:"name" schema:"required,minLength=1"`
 	// Doc describes what the capability permits, for display in player permission prompts.
-	Doc string
+	Doc string `yaml:"doc,omitempty" json:"doc,omitempty"`
 }
 
 // ModModule defines a host-registered TSX module importable by mods that hold its capability.

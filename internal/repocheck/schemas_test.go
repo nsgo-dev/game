@@ -24,6 +24,8 @@ var schemaDocs = map[string][]string{
 	"l10n#strings":               {"https://nsgo.games/schemas/l10n.v1.json"},
 	"modding":                    {"https://nsgo.games/schemas/mod.v1.json", "https://nsgo.games/schemas/mod.v2.json"},
 	"modding#workshop":           {"https://nsgo.games/schemas/workshop.v1.json"},
+	"modding#modkit":             {"https://nsgo.games/schemas/modkit.v1.json"},
+	"modding/modtest":            {"https://nsgo.games/schemas/modtest.v1.json"},
 	"gameplugin/manifest":        {"https://nsgo.games/schemas/plugin.v1.json"},
 	"tooling/hotreload":          {"https://nsgo.games/schemas/material.v1.json"},
 	"voxel":                      {"https://nsgo.games/schemas/voxel.v1.json"},

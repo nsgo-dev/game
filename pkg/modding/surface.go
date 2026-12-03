@@ -25,6 +25,9 @@ const (
 	// SurfaceVersion is the schema version of modkit.yaml files read by [ParseSurface] and written by [EncodeSurface].
 	SurfaceVersion = 1
 
+	// SurfaceSchemaURL is where the JSON Schema of version 1 modkit.yaml files is published.
+	SurfaceSchemaURL = "https://nsgo.games/schemas/modkit.v1.json"
+
 	// KitManifestFile is the machine-readable kit description written inside a generated mod SDK directory.
 	KitManifestFile = "modkit.yaml"
 
@@ -52,64 +55,64 @@ var ErrInvalidSurface = errors.New("modding: invalid mod surface")
 type Surface struct {
 	// Version is the schema version of modkit.yaml (must be [SurfaceVersion], 1).
 	// A Surface built in Go may leave Version 0, and [EncodeSurface] writes [SurfaceVersion].
-	Version int
+	Version int `yaml:"version" json:"version" schema:"required"`
 	// Game is the human-readable title of the host game (required).
-	Game string
+	Game string `yaml:"game" json:"game" schema:"required,minLength=1"`
 	// GameID optionally identifies the host game (for example, "dev.nsgo.game.examples.caverun").
-	GameID string
+	GameID string `yaml:"gameId,omitempty" json:"gameId,omitempty"`
 	// GameVersion optionally states the host game's semantic version (for example, "0.1.0").
-	GameVersion string
+	GameVersion string `yaml:"gameVersion,omitempty" json:"gameVersion,omitempty"`
 	// Capabilities limits the built-in capabilities the game grants to mods.
 	// Zero (omitted) allows all built-in capabilities ([CapAll]).
-	Capabilities Capability
+	Capabilities Capability `yaml:"capabilities,omitempty" json:"capabilities,omitempty"`
 	// HostCapabilities lists host-defined dotted capabilities mods may request.
-	HostCapabilities []HostCapability
+	HostCapabilities []HostCapability `yaml:"hostCapabilities,omitempty" json:"hostCapabilities,omitempty"`
 	// Events lists the game events the host emits or listens for, with their payload shapes.
-	Events []EventSpec
+	Events []EventSpec `yaml:"events,omitempty" json:"events,omitempty"`
 	// Prefabs lists the prefab names spawnable through game.spawn.
-	Prefabs []PrefabSpec
+	Prefabs []PrefabSpec `yaml:"prefabs,omitempty" json:"prefabs,omitempty"`
 	// State lists the scoped game state keys exposed through game.getState and game.setState.
-	State []StateKeySpec
+	State []StateKeySpec `yaml:"state,omitempty" json:"state,omitempty"`
 	// Sounds lists the named sound effects playable through game.playSound.
-	Sounds []SoundSpec
+	Sounds []SoundSpec `yaml:"sounds,omitempty" json:"sounds,omitempty"`
 	// Slots lists the named UI panel slots rendered by the host via Manager.PanelsView.
-	Slots []SlotSpec
+	Slots []SlotSpec `yaml:"slots,omitempty" json:"slots,omitempty"`
 	// Modules describes extra host TSX modules exposed alongside "game".
 	// When [WriteSDK] or [EncodeSurface] runs with [Surface.HostModules] populated, missing ModuleSpec entries are derived automatically.
-	Modules []ModuleSpec
+	Modules []ModuleSpec `yaml:"modules,omitempty" json:"modules,omitempty"`
 	// SampleMod optionally customizes the starter mod generated inside the kit's sample-mod directory.
-	SampleMod *SampleModSpec
+	SampleMod *SampleModSpec `yaml:"sampleMod,omitempty" json:"sampleMod,omitempty"`
 	// HostModules holds live Go host module bindings for [Surface.ManagerOptions] and [WriteSDK].
 	// It is not serialized into modkit.yaml.
-	HostModules []ModModule
+	HostModules []ModModule `yaml:"-" json:"-"`
 }
 
 // EventSpec describes one named event exposed by the host game.
 type EventSpec struct {
-	Name    string      `yaml:"name" json:"name"`
+	Name    string      `yaml:"name" json:"name" schema:"required,minLength=1"`
 	Doc     string      `yaml:"doc,omitempty" json:"doc,omitempty"`
 	Payload []FieldSpec `yaml:"payload,omitempty" json:"payload,omitempty"`
 }
 
 // FieldSpec describes one typed field on an event payload or prefab props object.
 type FieldSpec struct {
-	Name     string `yaml:"name" json:"name"`
-	Type     string `yaml:"type" json:"type"`
+	Name     string `yaml:"name" json:"name" schema:"required,minLength=1"`
+	Type     string `yaml:"type" json:"type" schema:"required,minLength=1"`
 	Optional bool   `yaml:"optional,omitempty" json:"optional,omitempty"`
 	Doc      string `yaml:"doc,omitempty" json:"doc,omitempty"`
 }
 
 // PrefabSpec describes one entity prefab spawnable via game.spawn.
 type PrefabSpec struct {
-	Name  string      `yaml:"name" json:"name"`
+	Name  string      `yaml:"name" json:"name" schema:"required,minLength=1"`
 	Doc   string      `yaml:"doc,omitempty" json:"doc,omitempty"`
 	Props []FieldSpec `yaml:"props,omitempty" json:"props,omitempty"`
 }
 
 // StateKeySpec describes one key exposed through game.getState and optionally game.setState.
 type StateKeySpec struct {
-	Key      string `yaml:"key" json:"key"`
-	Type     string `yaml:"type" json:"type"`
+	Key      string `yaml:"key" json:"key" schema:"required,minLength=1"`
+	Type     string `yaml:"type" json:"type" schema:"required,minLength=1"`
 	Writable bool   `yaml:"writable,omitempty" json:"writable,omitempty"`
 	Default  any    `yaml:"default,omitempty" json:"default,omitempty"`
 	Doc      string `yaml:"doc,omitempty" json:"doc,omitempty"`
@@ -117,19 +120,19 @@ type StateKeySpec struct {
 
 // SoundSpec describes one sound asset playable via game.playSound.
 type SoundSpec struct {
-	Name string `yaml:"name" json:"name"`
+	Name string `yaml:"name" json:"name" schema:"required,minLength=1"`
 	Doc  string `yaml:"doc,omitempty" json:"doc,omitempty"`
 }
 
 // SlotSpec describes one UI panel slot supported by game.mountPanel.
 type SlotSpec struct {
-	Name string `yaml:"name" json:"name"`
+	Name string `yaml:"name" json:"name" schema:"required,minLength=1"`
 	Doc  string `yaml:"doc,omitempty" json:"doc,omitempty"`
 }
 
 // ModuleSpec is the declarative summary of a host-registered TSX module in modkit.yaml.
 type ModuleSpec struct {
-	Name         string   `yaml:"name" json:"name"`
+	Name         string   `yaml:"name" json:"name" schema:"required,minLength=1"`
 	Capability   string   `yaml:"capability,omitempty" json:"capability,omitempty"`
 	Capabilities []string `yaml:"capabilities,omitempty" json:"capabilities,omitempty"`
 	Doc          string   `yaml:"doc,omitempty" json:"doc,omitempty"`
@@ -138,12 +141,12 @@ type ModuleSpec struct {
 
 // SampleModSpec customizes the sample mod emitted by [WriteSDK].
 type SampleModSpec struct {
-	ID               string     `yaml:"id" json:"id"`
-	Name             string     `yaml:"name" json:"name"`
+	ID               string     `yaml:"id" json:"id" schema:"required,minLength=1"`
+	Name             string     `yaml:"name" json:"name" schema:"required,minLength=1"`
 	Description      string     `yaml:"description,omitempty" json:"description,omitempty"`
 	Capabilities     Capability `yaml:"capabilities,omitempty" json:"capabilities,omitempty"`
 	HostCapabilities []string   `yaml:"hostCapabilities,omitempty" json:"hostCapabilities,omitempty"`
-	Code             string     `yaml:"code" json:"code"`
+	Code             string     `yaml:"code" json:"code" schema:"required,minLength=1"`
 	TestYAML         string     `yaml:"testYaml,omitempty" json:"testYaml,omitempty"`
 }
 

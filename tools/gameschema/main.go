@@ -35,6 +35,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/loot"
 	"github.com/nsgo-dev/game/pkg/match3"
 	"github.com/nsgo-dev/game/pkg/modding"
+	"github.com/nsgo-dev/game/pkg/modding/modtest"
 	"github.com/nsgo-dev/game/pkg/online/liveops"
 	"github.com/nsgo-dev/game/pkg/online/liveops/inbox"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -168,6 +169,14 @@ var modV2Fields = map[string]bool{"OptionalDependencies": true, "Conflicts": tru
 // modV1Field maps a ModManifest field as jsonschema.YAMLField does, skipping the fields manifestVersion 2 added.
 func modV1Field(f reflect.StructField) jsonschema.Field {
 	if modV2Fields[f.Name] {
+		return jsonschema.Field{Skip: true}
+	}
+	return jsonschema.YAMLField(f)
+}
+
+// modkitField maps a Surface field as jsonschema.YAMLField does, skipping SampleModSpec.HostCapabilities because surfaceSampleWire encodes both built-in and dotted host capabilities in capabilities.
+func modkitField(f reflect.StructField) jsonschema.Field {
+	if f.Name == "HostCapabilities" && f.Type == reflect.TypeFor[[]string]() {
 		return jsonschema.Field{Skip: true}
 	}
 	return jsonschema.YAMLField(f)
@@ -591,6 +600,22 @@ var formats = []format{
 		version:      modding.ManifestVersion,
 		versionField: "manifestVersion",
 		types:        modManifestTypes,
+	},
+	{
+		url:       modding.SurfaceSchemaURL,
+		title:     "NSGo game mod kit surface (version 1)",
+		typ:       reflect.TypeFor[modding.Surface](),
+		pkg:       "modding",
+		version:   modding.SurfaceVersion,
+		fieldName: modkitField,
+		types:     modManifestTypes,
+	},
+	{
+		url:     modtest.SchemaURL,
+		title:   "NSGo game mod test suite (version 1)",
+		typ:     reflect.TypeFor[modtest.Suite](),
+		pkg:     "modding/modtest",
+		version: modtest.SuiteVersion,
 	},
 	{
 		url:          pluginmanifest.SchemaURL,

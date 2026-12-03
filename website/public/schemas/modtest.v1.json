@@ -1,0 +1,300 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/modtest.v1.json",
+  "title": "NSGo game mod test suite (version 1)",
+  "description": "Suite describes a declarative YAML test suite for a mod.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mod": {
+      "type": "string"
+    },
+    "kit": {
+      "type": "string"
+    },
+    "gameVersion": {
+      "type": "string"
+    },
+    "platform": {
+      "type": "string"
+    },
+    "state": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/TestCase"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "name",
+    "cases"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "EventExpect": {
+      "description": "EventExpect matches a recorded [modding.Event] emitted by a mod.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "payload": {}
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "Expectation": {
+      "description": "Expectation asserts the observed outputs of a [TestCase].",
+      "type": "object",
+      "properties": {
+        "failed": {
+          "type": "boolean"
+        },
+        "spawns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SpawnExpect"
+          }
+        },
+        "spawnCount": {
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EventExpect"
+          }
+        },
+        "eventCount": {
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "state": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "stateWrites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StateWriteExpect"
+          }
+        },
+        "sounds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SoundExpect"
+          }
+        },
+        "logs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LogExpect"
+          }
+        },
+        "panels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PanelExpect"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "LogExpect": {
+      "description": "LogExpect matches a recorded [modding.LogEntry].",
+      "type": "object",
+      "properties": {
+        "equals": {
+          "type": "string"
+        },
+        "contains": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PanelExpect": {
+      "description": "PanelExpect matches a currently mounted [modding.Panel].",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "slot": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "SoundExpect": {
+      "description": "SoundExpect matches a recorded [modding.SoundRequest].",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "loop": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "SpawnExpect": {
+      "description": "SpawnExpect matches a recorded [modding.SpawnRequest].",
+      "type": "object",
+      "properties": {
+        "prefab": {
+          "type": "string",
+          "minLength": 1
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "props": {
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "prefab"
+      ],
+      "additionalProperties": false
+    },
+    "StateWriteExpect": {
+      "description": "StateWriteExpect matches a recorded [StateWrite] from game.setState.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {}
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "Step": {
+      "description": "Step performs one action inside a [TestCase]. Exactly one field must be set.",
+      "type": "object",
+      "properties": {
+        "step": {
+          "$ref": "#/definitions/StepTick"
+        },
+        "emit": {
+          "$ref": "#/definitions/StepEmit"
+        },
+        "setState": {
+          "$ref": "#/definitions/StepSetState"
+        },
+        "reload": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "StepEmit": {
+      "description": "StepEmit sends a host event to loaded mods.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "payload": {}
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "StepSetState": {
+      "description": "StepSetState updates a key in the fake bridge's state map before subsequent steps.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {}
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "StepTick": {
+      "description": "StepTick advances the mod manager by Count fixed steps of DT seconds.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "dt": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "TestCase": {
+      "description": "TestCase is one isolated scenario inside a [Suite].",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Step"
+          }
+        },
+        "expect": {
+          "$ref": "#/definitions/Expectation"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

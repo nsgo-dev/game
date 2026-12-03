@@ -1,0 +1,316 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/modkit.v1.json",
+  "title": "NSGo game mod kit surface (version 1)",
+  "description": "Surface declares a game's mod-facing contract once in Go (events, prefabs, state keys, sounds, UI slots, capabilities, and optional host TSX modules). Games pass a Surface to [Surface.ManagerOptions] to enforce grants and bind host modules, to [WriteSDK] or [HandleSDKEnv] to generate a self-contained mod kit, and to modtest to construct a fake bridge for headless mod tests.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version of modkit.yaml (must be [SurfaceVersion], 1). A Surface built in Go may leave Version 0, and [EncodeSurface] writes [SurfaceVersion].",
+      "type": "integer",
+      "const": 1
+    },
+    "game": {
+      "description": "Game is the human-readable title of the host game (required).",
+      "type": "string",
+      "minLength": 1
+    },
+    "gameId": {
+      "description": "GameID optionally identifies the host game (for example, \"dev.nsgo.game.examples.caverun\").",
+      "type": "string"
+    },
+    "gameVersion": {
+      "description": "GameVersion optionally states the host game's semantic version (for example, \"0.1.0\").",
+      "type": "string"
+    },
+    "capabilities": {
+      "description": "Capabilities limits the built-in capabilities the game grants to mods. Zero (omitted) allows all built-in capabilities ([CapAll]).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "hostCapabilities": {
+      "description": "HostCapabilities lists host-defined dotted capabilities mods may request.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/HostCapability"
+      }
+    },
+    "events": {
+      "description": "Events lists the game events the host emits or listens for, with their payload shapes.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/EventSpec"
+      }
+    },
+    "prefabs": {
+      "description": "Prefabs lists the prefab names spawnable through game.spawn.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/PrefabSpec"
+      }
+    },
+    "state": {
+      "description": "State lists the scoped game state keys exposed through game.getState and game.setState.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/StateKeySpec"
+      }
+    },
+    "sounds": {
+      "description": "Sounds lists the named sound effects playable through game.playSound.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SoundSpec"
+      }
+    },
+    "slots": {
+      "description": "Slots lists the named UI panel slots rendered by the host via Manager.PanelsView.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SlotSpec"
+      }
+    },
+    "modules": {
+      "description": "Modules describes extra host TSX modules exposed alongside \"game\". When [WriteSDK] or [EncodeSurface] runs with [Surface.HostModules] populated, missing ModuleSpec entries are derived automatically.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ModuleSpec"
+      }
+    },
+    "sampleMod": {
+      "description": "SampleMod optionally customizes the starter mod generated inside the kit's sample-mod directory.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/SampleModSpec"
+        }
+      ]
+    }
+  },
+  "required": [
+    "version",
+    "game"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "EventSpec": {
+      "description": "EventSpec describes one named event exposed by the host game.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "doc": {
+          "type": "string"
+        },
+        "payload": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FieldSpec"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "FieldSpec": {
+      "description": "FieldSpec describes one typed field on an event payload or prefab props object.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "doc": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "HostCapability": {
+      "description": "HostCapability defines a host-owned capability that mods can request in mod.yaml and that gates host-registered TSX modules or individual host module functions.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the canonical capability name in \"<namespace>.<name>\" form, using dot-separated lower camel case segments (such as \"inventory.read\").",
+          "type": "string",
+          "minLength": 1
+        },
+        "doc": {
+          "description": "Doc describes what the capability permits, for display in player permission prompts.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "ModuleSpec": {
+      "description": "ModuleSpec is the declarative summary of a host-registered TSX module in modkit.yaml.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "capability": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "doc": {
+          "type": "string"
+        },
+        "exports": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "PrefabSpec": {
+      "description": "PrefabSpec describes one entity prefab spawnable via game.spawn.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "doc": {
+          "type": "string"
+        },
+        "props": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FieldSpec"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "SampleModSpec": {
+      "description": "SampleModSpec customizes the sample mod emitted by [WriteSDK].",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "testYaml": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "SlotSpec": {
+      "description": "SlotSpec describes one UI panel slot supported by game.mountPanel.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "doc": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "SoundSpec": {
+      "description": "SoundSpec describes one sound asset playable via game.playSound.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "doc": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "StateKeySpec": {
+      "description": "StateKeySpec describes one key exposed through game.getState and optionally game.setState.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "writable": {
+          "type": "boolean"
+        },
+        "default": {},
+        "doc": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "type"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

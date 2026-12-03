@@ -22,6 +22,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/loot"
 	"github.com/nsgo-dev/game/pkg/match3"
 	"github.com/nsgo-dev/game/pkg/modding"
+	"github.com/nsgo-dev/game/pkg/modding/modtest"
 	"github.com/nsgo-dev/game/pkg/online/liveops"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/pathfind3d/navbake3d"
@@ -1342,6 +1343,8 @@ func TestAuthoredFormatSchemasValidateFixtures(t *testing.T) {
 		file string
 	}{
 		{modding.WorkshopSchemaURL, "pkg/modding/testdata/workshop.yaml"},
+		{modding.SurfaceSchemaURL, "pkg/modding/testdata/modkit.yaml"},
+		{modtest.SchemaURL, "pkg/modding/modtest/testdata/boss-rush.test.yaml"},
 		{hotreload.MaterialSchemaURL, "pkg/tooling/hotreload/testdata/crate.material.yaml"},
 		{resource.SchemaURL, "pkg/resource/testdata/stone.material.yaml"},
 		{resource.SchemaURL, "pkg/resource/testdata/default.buses.yaml"},
@@ -1376,6 +1379,8 @@ func TestAuthoredFormatSchemasValidateFixtures(t *testing.T) {
 func TestAuthoredSchemaDocsExamplesValidate(t *testing.T) {
 	entries := map[string]string{
 		"modding#workshop":      modding.WorkshopSchemaURL,
+		"modding#modkit":        modding.SurfaceSchemaURL,
+		"modding/modtest":       modtest.SchemaURL,
 		"tooling/hotreload":     hotreload.MaterialSchemaURL,
 		"resource":              resource.SchemaURL,
 		"skeletal":              skeletal.SchemaURL,
