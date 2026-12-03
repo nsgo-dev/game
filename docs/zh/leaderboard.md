@@ -4,7 +4,7 @@
 import "github.com/nsgo-dev/game/pkg/online/leaderboard"
 ```
 
-`leaderboard` 向平台自带的排行榜提交分数并显示排行榜：iOS、iPadOS、tvOS 和 macOS 上是 Game Center，Android 上是 Play 游戏服务，桌面端打开共享 [`steamworks.Client`](steamworks.md) 时是 Steamworks `ISteamUserStats`，桌面端打开共享 [`eos.Platform`](epic.md) 时是 Epic Online Services，微信和抖音小游戏上是通过宿主云托管与开放数据域实现的好友排行。它让游戏在一个 YAML 文件里一次性声明排行榜的名字，代码里不再到处传平台 ID。
+`leaderboard` 向平台自带的排行榜提交分数并显示排行榜：iOS、iPadOS、tvOS 和 macOS 上是 Game Center，Android 上是 Play 游戏服务，桌面端打开共享 [`steamworks.Client`](steamworks.md) 时是 Steamworks `ISteamUserStats`，桌面端打开共享 [`eos.Platform`](epic.md) 时是 Epic Online Services，微信和抖音小游戏上是通过宿主云托管与开放数据域实现的好友排行，通过 `WithSelfHost` 时是[自部署排行榜服务](leaderboard-selfhost.md)。它让游戏在一个 YAML 文件里一次性声明排行榜的名字，代码里不再到处传平台 ID。
 
 ## 声明排行榜
 
@@ -37,19 +37,20 @@ leaderboards:
 
 | 字段 | 含义 |
 | --- | --- |
-| `version` | 格式版本，`1`、`2` 或 `3`（`version: 1` 与 `2` 目录照常兼容加载；`version: 2` 新增 `steam.sort`、`steam.display` 和 `steam.upload`；`version: 3` 新增 `epic`） |
+| `version` | 格式版本，`1`、`2`、`3` 或 `4`（旧版本目录照常兼容加载；`version: 2` 新增 `steam.sort`、`steam.display` 和 `steam.upload`；`version: 3` 新增 `epic`；`version: 4` 新增 `selfHost`） |
 | `leaderboards` | 排行榜列表，按游戏列出的顺序 |
 | `name` | 游戏自己给排行榜起的键；不可重复，不含控制字符，首尾不能有空白 |
 | `gameCenter` | 在 App Store Connect 注册的排行榜 ID；不能与其他排行榜重复 |
 | `playGames` | Google Play 管理中心生成的排行榜 ID；不能与其他排行榜重复 |
 | `steam` | 纯 Steamworks 排行榜名称（默认 `sort: desc`、`display: numeric`、`upload: keepBest`），或在 `version: 2+` 中使用映射配置 `name` 以及可选的 `sort`（`desc` 或 `asc`）、`display`（`numeric`、`seconds` 或 `milliseconds`）和 `upload`（`keepBest` 或 `forceUpdate`）；不能与其他排行榜共用名称 |
 | `epic` | 在 `version: 3` 中为纯 EOS 排行榜 ID（底层统计名相同时），或映射 `{id, stat}` 同时指定 EOS 排行榜 ID 与 `Submit` 写入的 EOS 统计名；不能与其他排行榜共用 Epic ID |
+| `selfHost` | 在 `version: 4` 中为[自部署排行榜服务](leaderboard-selfhost.md)上的榜单名；不能与其他排行榜重复 |
 | `miniGame` | 微信和抖音小游戏好友排行配置：`key`（宿主用户云存储键，目录内不可重复，最多 128 字节）以及可选的 `order`（`desc` 或 `asc`，省略时默认为 `desc`） |
 | `newgrounds` | 正整数 Newgrounds.io 记分板 ID（以十进制字符串表示，如 `"12345"`），目录内不可重复 |
 
-每个排行榜至少要有一项平台配置（`gameCenter`、`playGames`、`steam`、`epic`、`miniGame` 或 `newgrounds`）。Game Center、Play Games、Steam 和 Epic 的 ID 最多 100 个字符，只能是 ASCII 字母、数字、`.`、`_` 或 `-`。目录中最多声明 128 个 `miniGame` 键（`MaxMiniGameKeys`），每个键最多 128 字节（`MaxMiniGameKeyLength`），与微信用户云存储上限一致。
+每个排行榜至少要有一项平台配置（`gameCenter`、`playGames`、`steam`、`epic`、`selfHost`、`miniGame` 或 `newgrounds`）。Game Center、Play Games、Steam、Epic 和自部署的 ID 最多 100 个字符，只能是 ASCII 字母、数字、`.`、`_` 或 `-`。目录中最多声明 128 个 `miniGame` 键（`MaxMiniGameKeys`），每个键最多 128 字节（`MaxMiniGameKeyLength`），与微信用户云存储上限一致。
 
-`Parse` 拒绝未知字段、重复键、超出 `1..3` 的版本、在 `version: 1` 文件中使用 version 2 Steam 字段、在 `version: 1` 或 `2` 文件中使用 `epic` 字段，以及第二个 YAML 文档。`Catalog.Encode` 按格式定义的顺序写出字段并省略缺少的配置，所以 `Encode` 写出的文件解析后再编码，逐字节不变。
+`Parse` 拒绝未知字段、重复键、超出 `1..4` 的版本、在 `version: 1` 文件中使用 version 2 Steam 字段、在 `version: 1` 或 `2` 文件中使用 `epic` 字段、在早于 `version: 4` 的文件中使用 `selfHost` 字段，以及第二个 YAML 文档。`Catalog.Encode` 按格式定义的顺序写出字段并省略缺少的配置，所以 `Encode` 写出的文件解析后再编码，逐字节不变。
 
 ## 提交和显示
 
@@ -158,3 +159,7 @@ app.GameServicesShownLeaderboards() // 传给 Show 的 ID
 - `Scores` 拉取全球排行（`Global`）或好友排行（`Friends`），最多返回 `Limit` 条（默认 25，上限 100），并映射为 `Entry`。
 - EOS 没有独立的原生排行榜浮层界面，因此 `Show` 和 `ShowIn` 返回 `ErrUnsupported`，`Hide` 返回 `nil`。
 - 测试中通过 `eos.Open(cx, cfg, eos.WithDriver(eos.NewFakeDriver()))` 打开替身，用 `SeedLeaderboard` 与 `SeedLeaderboardDefinition` 预置数据，并推进帧泵送回调。
+
+## 自部署排行榜
+
+可在 `version: 4` 目录条目中添加 `selfHost` 榜单名，并通过 `leaderboard.WithSelfHost(c)` 传入 [`leaderboard/selfhost/client`](leaderboard-selfhost.md#游戏客户端) 客户端以选择 `ProviderSelfHost`。`SignIn` 向服务验证令牌，`Submit` 提交分数，`Scores` 拉取榜单当前周期的全局排名。自部署榜单的时间窗口（全部时间、每日或每周）由服务端的榜单配置决定，因此 `Time: Week` 或 `Today` 的 `Scores` 查询返回 `ErrUnsupported`，`Show` / `ShowIn` 以及 `Friends` 查询同样返回 `ErrUnsupported`（由游戏自行绘制榜单，并直接调用 `client.Friends` 传入好友账号 ID）。在 `js/wasm` 上 `selfhost/client` 使用其 `fetch` 传输，不会将 `net/http` 引入客户端调用。

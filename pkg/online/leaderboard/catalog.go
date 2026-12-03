@@ -17,8 +17,8 @@ import (
 const (
 	// MinVersion is the oldest leaderboard catalog schema version this package reads and writes.
 	MinVersion = 1
-	// CurrentVersion is the newest leaderboard catalog schema version this package reads and writes. Version 2 adds Steam leaderboard sort, display and upload settings under steam; version 3 adds Epic Online Services configuration under epic.
-	CurrentVersion = 3
+	// CurrentVersion is the newest leaderboard catalog schema version this package reads and writes. Version 2 adds Steam leaderboard sort, display and upload settings under steam; version 3 adds Epic Online Services configuration under epic; version 4 adds the self-hosted leaderboard board name under selfHost.
+	CurrentVersion = 4
 )
 
 // MaxIDLength is the longest platform leaderboard ID a catalog accepts, matching Game Center's limit of 100 characters.
@@ -325,6 +325,8 @@ type Board struct {
 	Steam SteamBoard `yaml:"steam,omitempty"`
 	// Epic configures the Epic Online Services leaderboard (version 3+, bare leaderboard ID or mapping with id and stat).
 	Epic EpicBoard `yaml:"epic,omitempty"`
+	// SelfHost is the board name on a self-hosted leaderboard service (pkg/online/leaderboard/selfhost), used with WithSelfHost (version 4+).
+	SelfHost string `yaml:"selfHost,omitempty"`
 	// MiniGame configures friend rankings on WeChat and Douyin mini games through the host's cloud storage and open data context.
 	MiniGame *MiniGameBoard `yaml:"miniGame,omitempty"`
 	// Newgrounds is the positive integer scoreboard ID configured in Newgrounds Project Settings (encoded as a decimal string such as "12345").
@@ -342,6 +344,8 @@ func (b Board) ID(provider Provider) string {
 		return b.Steam.Name
 	case ProviderEpic:
 		return b.Epic.ID
+	case ProviderSelfHost:
+		return b.SelfHost
 	case ProviderMiniGame:
 		if b.MiniGame != nil {
 			return b.MiniGame.Key
@@ -426,7 +430,7 @@ func (c *Catalog) Encode() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// Validate checks c against the version 1..3 schema: a supported version, at least one board, unique non-empty names without control characters or surrounding whitespace, at least one well-formed platform entry per board, no two boards sharing a Game Center, Play Games, Steam, Epic or mini-game key, valid version 2 Steam sort/display/upload settings, valid version 3 Epic settings, and at most MaxMiniGameKeys (128) mini-game keys of at most MaxMiniGameKeyLength (128) bytes each.
+// Validate checks c against the version 1..4 schema: a supported version, at least one board, unique non-empty names without control characters or surrounding whitespace, at least one well-formed platform entry per board, no two boards sharing a Game Center, Play Games, Steam, Epic, self-hosted or mini-game key, valid version 2 Steam sort/display/upload settings, valid version 3 Epic settings, version 4 selfHost board names, and at most MaxMiniGameKeys (128) mini-game keys of at most MaxMiniGameKeyLength (128) bytes each.
 func (c *Catalog) Validate() error {
 	if c == nil {
 		return loaderr.Errorf("", "pass a non-nil *leaderboard.Catalog to Validate", "leaderboard: nil catalog")
@@ -442,6 +446,7 @@ func (c *Catalog) Validate() error {
 	seenPG := make(map[string]string, len(c.Leaderboards))
 	seenSteam := make(map[string]string, len(c.Leaderboards))
 	seenEpic := make(map[string]string, len(c.Leaderboards))
+	seenSelfHost := make(map[string]string, len(c.Leaderboards))
 	seenMG := make(map[string]string, len(c.Leaderboards))
 	seenNG := make(map[string]string, len(c.Leaderboards))
 	for i, b := range c.Leaderboards {
@@ -453,8 +458,8 @@ func (c *Catalog) Validate() error {
 			return loaderr.Errorf(bPath+".name", "give each leaderboard a unique name", "leaderboard: duplicate board name %q", b.Name)
 		}
 		seen[b.Name] = struct{}{}
-		if b.GameCenter == "" && b.PlayGames == "" && b.Steam.IsZero() && b.Epic.IsZero() && b.MiniGame == nil && b.Newgrounds == "" {
-			return loaderr.Errorf(bPath, "set gameCenter, playGames, steam, epic, miniGame, newgrounds, or a combination on the leaderboard entry", "leaderboard: board %q declares no platform ID (set gameCenter, playGames, steam, epic, miniGame or newgrounds)", b.Name)
+		if b.GameCenter == "" && b.PlayGames == "" && b.Steam.IsZero() && b.Epic.IsZero() && b.SelfHost == "" && b.MiniGame == nil && b.Newgrounds == "" {
+			return loaderr.Errorf(bPath, "set gameCenter, playGames, steam, epic, selfHost, miniGame, newgrounds, or a combination on the leaderboard entry", "leaderboard: board %q declares no platform ID (set gameCenter, playGames, steam, epic, selfHost, miniGame or newgrounds)", b.Name)
 		}
 		if err := validateID(b.GameCenter); err != nil {
 			return loaderr.Errorf(bPath+".gameCenter", fmt.Sprintf("set gameCenter to up to %d ASCII letters, digits, '.', '_' or '-'", MaxIDLength), "leaderboard: board %q gameCenter: %w", b.Name, err)
@@ -486,7 +491,7 @@ func (c *Catalog) Validate() error {
 				return loaderr.Errorf(bPath+".steam", fmt.Sprintf("set steam to up to %d ASCII letters, digits, '.', '_' or '-'", MaxIDLength), "leaderboard: board %q steam: %w", b.Name, err)
 			}
 			if c.Version < 2 && (b.Steam.Sort != "" || b.Steam.Display != "" || b.Steam.Upload != "") {
-				return loaderr.Errorf(bPath+".steam", "set version: 2 (or 3) to configure steam sort, display or upload", "leaderboard: board %q: version %d does not support steam sort, display or upload (use version 2 or later)", b.Name, c.Version)
+				return loaderr.Errorf(bPath+".steam", "set version: 2 or later to configure steam sort, display or upload", "leaderboard: board %q: version %d does not support steam sort, display or upload (use version 2 or later)", b.Name, c.Version)
 			}
 			switch b.Steam.Sort {
 			case "", OrderDesc, OrderAsc:
@@ -509,7 +514,7 @@ func (c *Catalog) Validate() error {
 		}
 		if !b.Epic.IsZero() {
 			if c.Version < 3 {
-				return loaderr.Errorf(bPath+".epic", fmt.Sprintf("set version: %d to configure epic leaderboards", CurrentVersion), "leaderboard: board %q: version %d does not support epic leaderboards (use version %d)", b.Name, c.Version, CurrentVersion)
+				return loaderr.Errorf(bPath+".epic", "set version: 3 or later to configure epic leaderboards", "leaderboard: board %q: version %d does not support epic leaderboards (use version 3 or later)", b.Name, c.Version)
 			}
 			if b.Epic.ID == "" {
 				return loaderr.Errorf(bPath+".epic.id", fmt.Sprintf("set epic.id to up to %d ASCII letters, digits, '.', '_' or '-'", MaxIDLength), "leaderboard: board %q epic.id is required", b.Name)
@@ -523,6 +528,17 @@ func (c *Catalog) Validate() error {
 				}
 			}
 			if err := checkID("epic", bPath+".epic", seenEpic, b.Epic.ID); err != nil {
+				return err
+			}
+		}
+		if b.SelfHost != "" {
+			if c.Version < 4 {
+				return loaderr.Errorf(bPath+".selfHost", "set version: 4 or later to configure selfHost leaderboards", "leaderboard: board %q: version %d does not support selfHost leaderboards (use version 4 or later)", b.Name, c.Version)
+			}
+			if err := validateID(b.SelfHost); err != nil {
+				return loaderr.Errorf(bPath+".selfHost", fmt.Sprintf("set selfHost to up to %d ASCII letters, digits, '.', '_' or '-'", MaxIDLength), "leaderboard: board %q selfHost: %w", b.Name, err)
+			}
+			if err := checkID("selfHost", bPath+".selfHost", seenSelfHost, b.SelfHost); err != nil {
 				return err
 			}
 		}

@@ -2557,7 +2557,7 @@ achievements:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏嵌入的任意 `.yaml` 文件，如 `leaderboards.yaml` | `version: 1`、`2` 或 `3` | `leaderboard.Parse`、`leaderboard.Catalog.Encode` | [leaderboard](leaderboard.md) |
+| 游戏嵌入的任意 `.yaml` 文件，如 `leaderboards.yaml` | `version: 1`、`2`、`3` 或 `4` | `leaderboard.Parse`、`leaderboard.Catalog.Encode` | [leaderboard](leaderboard.md) |
 
 ```yaml
 version: 3

@@ -2557,7 +2557,7 @@ achievements:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game embeds, such as `leaderboards.yaml` | `version: 1`, `2`, or `3` | `leaderboard.Parse`, `leaderboard.Catalog.Encode` | [leaderboard](leaderboard.md) |
+| Any `.yaml` file the game embeds, such as `leaderboards.yaml` | `version: 1`, `2`, `3` or `4` | `leaderboard.Parse`, `leaderboard.Catalog.Encode` | [leaderboard](leaderboard.md) |
 
 ```yaml
 version: 3

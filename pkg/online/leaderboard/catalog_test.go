@@ -145,7 +145,7 @@ func TestParseRefusesInvalidCatalogs(t *testing.T) {
 		"unknown miniGame field": {"version: 1\nleaderboards:\n  - name: a\n    miniGame:\n      key: best\n      extra: 1\n", `unknown field "extra"`},
 		"unknown top":            {"version: 1\nboards: []\n", `unknown field "boards"`},
 		"missing version":        {"leaderboards:\n  - name: a\n    gameCenter: x\n", "unsupported version 0"},
-		"future version":         {"version: 4\nleaderboards:\n  - name: a\n    gameCenter: x\n", "unsupported version 4"},
+		"future version":         {"version: 5\nleaderboards:\n  - name: a\n    gameCenter: x\n", "unsupported version 5"},
 		"v1 epic bare":           {"version: 1\nleaderboards:\n  - name: a\n    epic: board_a\n", "version 1 does not support epic"},
 		"v2 epic bare":           {"version: 2\nleaderboards:\n  - name: a\n    epic: board_a\n", "version 2 does not support epic"},
 		"epic unknown field":     {"version: 3\nleaderboards:\n  - name: a\n    epic:\n      id: board_a\n      extra: 1\n", "field extra not found"},

@@ -12,6 +12,7 @@ import (
 var headlessPackages = []string{
 	"./internal/savefile",
 	"./pkg/online/gameserver/...",
+	"./pkg/online/leaderboard/selfhost/client",
 	"./pkg/online/admin",
 	"./pkg/online/antiaddiction/...",
 	"./pkg/online/liveops/analytics",

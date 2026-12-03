@@ -11,6 +11,7 @@ It is server-side code. It needs only the standard library, the YAML package, `a
 | Package | What it holds |
 | --- | --- |
 | `leaderboard/selfhost` | `Service`, `Config`, the `Store` interface (`MemoryStore`, `FileStore`), the `Ranker` interface (`MemoryRanker`), `ProofSigner` and the HTTP `Handler` |
+| `leaderboard/selfhost/client` | Game-side HTTP client (`Client`, `Boards`, `Submit`, `Top`, `Around`, `Rank`, `Friends`, typed `APIError`) with a `net/http` transport on native targets and a `fetch` transport on `js/wasm` that never imports `net/http` |
 | `leaderboard/selfhost/sqlitestore` | A `Store` and `Ranker` in a SQLite file (pure Go, no cgo); local development, tests, or a single durable node |
 | `leaderboard/selfhost/pgstore` | A `Store` and `Ranker` in Postgres (production, multi-process) |
 | `leaderboard/selfhost/sqlstore` | The SQL schema, migrations and ranking queries both SQL stores share |
@@ -138,6 +139,38 @@ When `Options.Friends` is set to a `FriendGraph` (such as `*social.Service` or `
 Pages leave out the accounts an operator hid (see [Operator routes](#operator-routes)), except the token's own account, and the ranks below a hidden account close up. A page is `{"board", "period", "total", "entries"}`, a period `{"id", "start", "end"}` (no `start` or `end` for an all-time board) and an entry `{"rank", "account", "score", "subscore", "metadata", "achieved"}`. Errors are `{"error": code}`: `invalid_token` 401; `proof_required`, `invalid_proof` and `proof_expired` 403; `unknown_board`, `unknown_period` and `not_ranked` 404; `bad_request`, `invalid_account`, `invalid_metadata` and `score_out_of_range` 400; `request_too_large` 413; `unavailable` 503; `internal` 500.
 
 Entries carry account IDs; a game that shows names looks them up in its own profiles. For `allowedOrigins` the handler answers CORS preflight requests and allows `Authorization` and `Content-Type`; other origins receive no CORS headers. Put the handler behind TLS and a rate limiter.
+
+## Game client
+
+```go
+import lbclient "github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost/client"
+```
+
+`leaderboard/selfhost/client` calls the HTTP endpoints above from a game without importing `leaderboard/selfhost` (the server package) or NSGo:
+
+```go
+c, err := lbclient.New(lbclient.Options{
+	URL:   "https://scores.example.com",
+	Token: acct.Token, // liveops.Account configured with Audience: lbclient.DefaultAudience
+})
+
+boards, err := c.Boards(ctx)
+res, err := c.Submit(ctx, "high-score", lbclient.Submission{
+	Score:    4200,
+	Subscore: 12,
+	Metadata: json.RawMessage(`{"character":"knight"}`),
+	Proof:    proof, // required only on validation: signed boards
+})
+top, err := c.Top(ctx, "high-score", lbclient.TopOptions{Period: "current", Limit: 25})
+near, err := c.Around(ctx, "weekly-sprint", lbclient.AroundOptions{Period: "previous", Radius: 5})
+me, err := c.Rank(ctx, "high-score", "current")
+pals, err := c.Friends(ctx, "high-score", friendIDs, lbclient.FriendsOptions{})
+```
+
+- **Account tokens**: `Options.Token` has the same `func(context.Context) (string, error)` signature as `liveops.Account.Token` (use `lbclient.StaticToken(tok)` for a fixed token in tools or tests). Plain `http://` URLs are accepted only on loopback hosts (`localhost`, `127.0.0.1`, `::1`); redirects are refused so bearer tokens are never forwarded.
+- **Web builds without `net/http`**: `DefaultTransport()` uses `net/http` on native targets (override with `lbclient.HTTPTransport(httpClient)` or a custom `Transport`) and the browser's `fetch` API via `syscall/js` on `js/wasm` with `AbortController` cancellation, `redirect: "manual"`, bounded stream reading and zero `net/http` imports, keeping the Go HTTP and TLS stack out of `.wasm` bundles. Add the game's web origin to `allowedOrigins` in `leaderboards.yaml` when calling from another origin.
+- **Structured errors and limits**: non-2xx responses decode into `*lbclient.APIError` (`StatusCode`, `Code`, `Message`, `RetryAfter`, `RawRetryAfter`) and unwrap to package sentinels (`ErrInvalidToken`, `ErrProofRequired`, `ErrInvalidProof`, `ErrProofExpired`, `ErrUnknownBoard`, `ErrUnknownPeriod`, `ErrNotRanked`, `ErrBadRequest`, `ErrInvalidAccount`, `ErrScoreOutOfRange`, `ErrInvalidMetadata`, `ErrRequestTooLarge`, `ErrRateLimited`, `ErrUnavailable`, `ErrInternal`). Response bodies are capped by `Options.MaxResponseBytes` (default 4 MiB; `ErrResponseTooLarge`).
+- **Platform `leaderboard` front end**: to submit and read self-hosted scores through [`leaderboard.Service`](leaderboard.md#self-hosted-leaderboards), declare `selfHost` on each catalog board and pass `leaderboard.WithSelfHost(c)` to `leaderboard.New`.
 
 ## Storage
 

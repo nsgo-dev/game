@@ -177,6 +177,7 @@
 | `game/pkg/online/lan` | 实验性 | [lan](lan.md) |
 | `game/pkg/online/leaderboard` | 实验性 | [leaderboard](leaderboard.md) |
 | `game/pkg/online/leaderboard/selfhost` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
+| `game/pkg/online/leaderboard/selfhost/client` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/leaderboard/selfhost/pgstore` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/leaderboard/selfhost/sqlitestore` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/leaderboard/selfhost/sqlstore` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |

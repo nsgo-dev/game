@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/nsgo-dev/game/pkg/online/eos"
+	selfhostclient "github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost/client"
 	"github.com/nsgo-dev/game/pkg/online/steamworks"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -43,6 +44,7 @@ type MiniGameHost interface {
 
 type serviceConfig struct {
 	miniHost    MiniGameHost
+	selfHost    *selfhostclient.Client
 	steamClient *steamworks.Client
 	ngConfig    *NewgroundsConfig
 	ngNew       func(NewgroundsConfig) (newgroundsClient, error)

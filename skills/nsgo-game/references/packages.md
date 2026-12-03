@@ -208,8 +208,9 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/admin/console` | Experimental | The operator console, an NSGo web app embedded in the daemons and served by their admin listeners at `/admin/`, with `console.yaml` for services on several origins |
 | `game/pkg/online/audit` | Experimental | Append-only JSON Lines audit log for servers, one file per UTC day, non-blocking queue with drop counter, retention |
 | `game/pkg/online/servicehealth` | Experimental | Deployment endpoints for online services: `/healthz`, `/readyz` (database ping), Prometheus `/metrics` (`Health`, `Requests`), shared by `gameserver` and the daemons |
-| `game/pkg/online/leaderboard` | Experimental | YAML leaderboards (v1–v3) for Game Center, Play Games, Steamworks, Epic Online Services, mini games and Newgrounds scoreboards |
+| `game/pkg/online/leaderboard` | Experimental | YAML leaderboards (v1–v4) for Game Center, Play Games, Steamworks, Epic Online Services, mini games, Newgrounds scoreboards and self-hosted services |
 | `game/pkg/online/leaderboard/selfhost` | Experimental | Self-hosted cross-platform leaderboards (all-time/daily/weekly, signed scores) |
+| `game/pkg/online/leaderboard/selfhost/client` | Experimental | Game-side HTTP client for `game/online/leaderboard/selfhost` (`net/http` native, `fetch` on `js/wasm`) |
 | `game/pkg/online/leaderboard/selfhost/pgstore` | Experimental | PostgreSQL store backend for `game/online/leaderboard/selfhost` |
 | `game/pkg/online/leaderboard/selfhost/sqlitestore` | Experimental | SQLite store backend for `game/online/leaderboard/selfhost` |
 | `game/pkg/online/leaderboard/selfhost/sqlstore` | Experimental | Shared SQL store and `Ranker` (`Store`, `Dialect`) for `game/online/leaderboard/selfhost` |

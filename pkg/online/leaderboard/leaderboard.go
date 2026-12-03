@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/nsgo-dev/game/pkg/online/eos"
+	selfhostclient "github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost/client"
 	"github.com/nsgo-dev/game/pkg/online/steamworks"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gameservices"
@@ -69,11 +70,13 @@ const (
 	ProviderSteam
 	// ProviderNewgrounds is Newgrounds.io scoreboards on the web. It is appended after ProviderSteam so existing providers keep their values.
 	ProviderNewgrounds
-	// ProviderEpic is Epic Online Services on desktop. It comes last so the providers before it keep their values.
+	// ProviderEpic is Epic Online Services on desktop. It is appended after ProviderNewgrounds so existing providers keep their values.
 	ProviderEpic
+	// ProviderSelfHost is a self-hosted leaderboard service reached through pkg/online/leaderboard/selfhost/client (WithSelfHost). It comes last so the providers before it keep their values.
+	ProviderSelfHost
 )
 
-// String returns the provider's catalog key: "gameCenter", "playGames", "miniGame", "steam", "newgrounds", "epic" or "none".
+// String returns the provider's catalog key: "gameCenter", "playGames", "miniGame", "steam", "newgrounds", "epic", "selfHost" or "none".
 func (p Provider) String() string {
 	switch p {
 	case ProviderGameCenter:
@@ -84,6 +87,8 @@ func (p Provider) String() string {
 		return "steam"
 	case ProviderEpic:
 		return "epic"
+	case ProviderSelfHost:
+		return "selfHost"
 	case ProviderMiniGame:
 		return "miniGame"
 	case ProviderNewgrounds:
@@ -140,12 +145,13 @@ type Query struct {
 	Limit int
 }
 
-// Service submits scores to and shows the leaderboards a Catalog declares, through NSGo's gameservices package (Game Center or Play Games), Steamworks (when a shared steamworks.Client is open on desktop), or a mini-game host's friend cloud storage and open data context (WeChat and Douyin). Every callback runs on the engine goroutine, after the call that started it has returned, so it may update signals and views directly.
+// Service submits scores to and shows the leaderboards a Catalog declares, through NSGo's gameservices package (Game Center or Play Games), Steamworks (when a shared steamworks.Client is open on desktop), Epic Online Services, a mini-game host's friend cloud storage and open data context (WeChat and Douyin), Newgrounds.io scoreboards (WithNewgrounds), or a self-hosted leaderboard service (WithSelfHost). Every callback runs on the engine goroutine, after the call that started it has returned, so it may update signals and views directly.
 type Service struct {
 	cx       *core.Scope
 	catalog  Catalog
 	player   *core.Signal[Player]
 	miniHost MiniGameHost
+	selfHost *selfhostclient.Client
 
 	bestMu   sync.Mutex
 	miniBest map[string]int64
@@ -168,7 +174,7 @@ type Service struct {
 	eosPlatformOpt *eos.Platform
 }
 
-// New validates c and returns a Service bound to cx, which keeps its own copy of the catalog. The service starts signed out; on Game Center, Play Games, Steam, Newgrounds and Epic call SignIn before submitting scores or reading Player. Pass Option values such as WithMiniGameHost, WithSteamClient, WithNewgrounds or WithEOSPlatform to configure platform providers or override them in tests.
+// New validates c and returns a Service bound to cx, which keeps its own copy of the catalog. The service starts signed out; on Game Center, Play Games, Steam, Newgrounds, Epic and self-hosted services call SignIn before submitting scores or reading Player. Pass Option values such as WithMiniGameHost, WithSteamClient, WithNewgrounds, WithEOSPlatform or WithSelfHost to configure platform providers or override them in tests.
 func New(cx *core.Scope, c *Catalog, opts ...Option) (*Service, error) {
 	if cx == nil {
 		return nil, errors.New("leaderboard: nil scope")
@@ -200,6 +206,7 @@ func New(cx *core.Scope, c *Catalog, opts ...Option) (*Service, error) {
 		catalog:        Catalog{Version: c.Version, Leaderboards: cloneBoards(c.Leaderboards)},
 		player:         core.NewSignal(cx, Player{}),
 		miniHost:       cfg.miniHost,
+		selfHost:       cfg.selfHost,
 		miniBest:       make(map[string]int64),
 		steamClientOpt: cfg.steamClient,
 		steamHandles:   make(map[string]steamworks.LeaderboardHandle),
@@ -222,12 +229,15 @@ func (s *Service) Catalog() *Catalog {
 	return &Catalog{Version: s.catalog.Version, Leaderboards: cloneBoards(s.catalog.Leaderboards)}
 }
 
-// Provider returns the game service of the platform the game runs on, whether or not it is reachable.
+// Provider returns the game service of the platform the game runs on, whether or not it is reachable, or ProviderSelfHost when configured with WithSelfHost.
 func (s *Service) Provider() Provider {
 	return core.Untracked(s.cx, func() Provider { return s.providerFor(s.cx.Env()) })
 }
 
 func (s *Service) providerFor(env *core.Env) Provider {
+	if s.selfHost != nil {
+		return ProviderSelfHost
+	}
 	if s.ngClient != nil {
 		return ProviderNewgrounds
 	}
@@ -251,6 +261,8 @@ func (s *Service) Available() bool {
 	case ProviderEpic:
 		p := s.eosPlatform()
 		return p != nil && !p.Closed()
+	case ProviderSelfHost:
+		return true
 	default:
 		return false
 	}
@@ -301,6 +313,9 @@ func (s *Service) SignIn(done func(Player, error)) {
 	case ProviderEpic:
 		s.signInEpic(done)
 		return
+	case ProviderSelfHost:
+		s.signInSelfHost(done)
+		return
 	}
 	gameservices.Authenticate(s.cx, func(p Player, err error) {
 		if err == nil && !p.Authenticated {
@@ -344,6 +359,9 @@ func (s *Service) SubmitWithDetails(name string, score int64, details []int32, d
 	case ProviderEpic:
 		s.submitEpic(b, score, done)
 		return
+	case ProviderSelfHost:
+		s.submitSelfHost(id, score, done)
+		return
 	}
 	gameservices.SubmitScore(s.cx, id, score, func(err error) {
 		s.noteSignedOut(err)
@@ -375,7 +393,7 @@ func (s *Service) show(name string, bounds core.Bounds, hasBounds bool) error {
 		return s.showSteam()
 	case ProviderNewgrounds:
 		return ErrUnsupported
-	case ProviderEpic:
+	case ProviderEpic, ProviderSelfHost:
 		return ErrUnsupported
 	}
 	gameservices.ShowLeaderboard(s.cx, id)
@@ -427,6 +445,10 @@ func (s *Service) Scores(name string, q Query, done func([]Entry, error)) {
 	}
 	if provider == ProviderEpic {
 		s.scoresEpic(b, q, done)
+		return
+	}
+	if provider == ProviderSelfHost {
+		s.scoresSelfHost(id, q, done)
 		return
 	}
 	gameservices.LoadScores(s.cx, id, q.Players, q.Time, q.Limit, func(entries []Entry, err error) {

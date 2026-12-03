@@ -11,6 +11,7 @@ import "github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
 | 包 | 内容 |
 | --- | --- |
 | `leaderboard/selfhost` | `Service`、`Config`、`Store` 接口（`MemoryStore`、`FileStore`）、`Ranker` 接口（`MemoryRanker`）、`ProofSigner` 和 HTTP `Handler` |
+| `leaderboard/selfhost/client` | 游戏侧 HTTP 客户端（`Client`、`Boards`、`Submit`、`Top`、`Around`、`Rank`、`Friends`、结构化 `APIError`），原生平台使用 `net/http`，`js/wasm` 使用浏览器 `fetch` 且不导入 `net/http` |
 | `leaderboard/selfhost/sqlitestore` | 存于 SQLite 文件的 `Store` 与 `Ranker`（纯 Go，无 cgo）；本地开发、测试或带持久卷的单节点 |
 | `leaderboard/selfhost/pgstore` | 存于 Postgres 的 `Store` 与 `Ranker`（生产环境，支持多进程共享） |
 | `leaderboard/selfhost/sqlstore` | 两种 SQL 存储共用的表结构、迁移与排名查询 |
@@ -138,6 +139,38 @@ proof, err := prover.Sign("weekly-sprint", claims.Subject, result.TimeMillis)
 页面会去掉运维人员隐藏的账号（见[运维路由](#运维路由)），令牌自己的账号除外，被隐藏账号之下的名次随之前移。一页是 `{"board", "period", "total", "entries"}`，周期是 `{"id", "start", "end"}`（总榜没有 `start` 和 `end`），条目是 `{"rank", "account", "score", "subscore", "metadata", "achieved"}`。错误是 `{"error": code}`：`invalid_token` 401；`proof_required`、`invalid_proof` 和 `proof_expired` 403；`unknown_board`、`unknown_period` 和 `not_ranked` 404；`bad_request`、`invalid_account`、`invalid_metadata` 和 `score_out_of_range` 400；`request_too_large` 413；`unavailable` 503；`internal` 500。
 
 条目里是账号 ID；要显示名字的游戏到自己的玩家资料里查找。对 `allowedOrigins` 中的 origin，处理器会应答 CORS 预检请求并允许 `Authorization` 和 `Content-Type`；其他 origin 不会收到 CORS 响应头。处理器要放在 TLS 和限流器之后。
+
+## 游戏客户端
+
+```go
+import lbclient "github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost/client"
+```
+
+`leaderboard/selfhost/client` 供游戏直接调用上述 HTTP 接口，不导入服务端包 `leaderboard/selfhost`，也不依赖 NSGo：
+
+```go
+c, err := lbclient.New(lbclient.Options{
+	URL:   "https://scores.example.com",
+	Token: acct.Token, // Audience 设为 lbclient.DefaultAudience 的 liveops.Account
+})
+
+boards, err := c.Boards(ctx)
+res, err := c.Submit(ctx, "high-score", lbclient.Submission{
+	Score:    4200,
+	Subscore: 12,
+	Metadata: json.RawMessage(`{"character":"knight"}`),
+	Proof:    proof, // 仅 validation: signed 的榜单需要
+})
+top, err := c.Top(ctx, "high-score", lbclient.TopOptions{Period: "current", Limit: 25})
+near, err := c.Around(ctx, "weekly-sprint", lbclient.AroundOptions{Period: "previous", Radius: 5})
+me, err := c.Rank(ctx, "high-score", "current")
+pals, err := c.Friends(ctx, "high-score", friendIDs, lbclient.FriendsOptions{})
+```
+
+- **账号令牌**：`Options.Token` 的签名与 `liveops.Account.Token` 一致（`func(context.Context) (string, error)`；测试或工具里可用 `lbclient.StaticToken(tok)`）。仅回环地址（`localhost`、`127.0.0.1`、`::1`）允许明文 `http://`；客户端拒绝跟随重定向，避免泄露持有者令牌。
+- **Web 构建不引入 `net/http`**：`DefaultTransport()` 在原生平台使用 `net/http`（可用 `lbclient.HTTPTransport(httpClient)` 或自定义 `Transport` 替换），在 `js/wasm` 上通过 `syscall/js` 直接调用浏览器 `fetch`（支持 `AbortController` 取消、`redirect: "manual"` 与有界流读取），完全不导入 `net/http`，避免把 Go 的 HTTP 与 TLS 栈打进 `.wasm`。跨 origin 调用时需在 `leaderboards.yaml` 的 `allowedOrigins` 中加入游戏页面 origin。
+- **结构化错误与响应上限**：非 2xx 响应解码为 `*lbclient.APIError`（含 `StatusCode`、`Code`、`Message`、`RetryAfter`、`RawRetryAfter`），并可用 `errors.Is` 匹配哨兵错误（`ErrInvalidToken`、`ErrProofRequired`、`ErrInvalidProof`、`ErrProofExpired`、`ErrUnknownBoard`、`ErrUnknownPeriod`、`ErrNotRanked`、`ErrBadRequest`、`ErrInvalidAccount`、`ErrScoreOutOfRange`、`ErrInvalidMetadata`、`ErrRequestTooLarge`、`ErrRateLimited`、`ErrUnavailable`、`ErrInternal`）。响应体大小受 `Options.MaxResponseBytes` 限制（默认 4 MiB，超限时返回 `ErrResponseTooLarge`）。
+- **接入 `leaderboard` 前端**：若想通过统一的 [`leaderboard.Service`](leaderboard.md#自部署排行榜) 提交和读取自部署榜单，在目录条目中添加 `selfHost` 并在 `leaderboard.New` 传入 `leaderboard.WithSelfHost(c)`。
 
 ## 存储
 
