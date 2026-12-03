@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"io/fs"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
@@ -61,6 +62,15 @@ func ParseAds(data []byte) (*AdsConfig, error) {
 		return nil, loaderr.Locate(err, "", data, fixAds)
 	}
 	return cfg, nil
+}
+
+// LoadAdsConfigFS reads name from fsys and parses it as a versioned ads.yaml file.
+func LoadAdsConfigFS(fsys fs.FS, name string) (*AdsConfig, error) {
+	data, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		return nil, fmt.Errorf("liveops: read ads config %s: %w", name, err)
+	}
+	return ParseAds(data)
 }
 
 func parseAds(data []byte) (*AdsConfig, error) {
