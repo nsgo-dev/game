@@ -8,7 +8,6 @@ import (
 	"github.com/nsgo-dev/game/pkg/physics"
 	"github.com/nsgo-dev/game/pkg/platformer"
 	"github.com/nsgo-dev/game/pkg/rooms"
-	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -96,7 +95,6 @@ type world struct {
 func newWorld(d gameData, viewWidth, viewHeight float32) (*world, error) {
 	l := d.level
 	rows := l.rows()
-	markers := sceneMarkers(d.scene, float32(l.TileSize))
 	w := &world{
 		level:  l,
 		tile:   float32(l.TileSize),
@@ -123,28 +121,18 @@ func newWorld(d gameData, viewWidth, viewHeight float32) (*world, error) {
 			case glyphCheckpoint:
 				i := len(w.checkpoints)
 				w.checkpoints = append(w.checkpoints, checkpoint{col: c, row: r})
-				cell := [2]int{c, r}
-				if marker, ok := markers["checkpoint"]; ok {
-					cell = marker
-				}
-				w.checkpoints[len(w.checkpoints)-1].col, w.checkpoints[len(w.checkpoints)-1].row = cell[0], cell[1]
-				w.addSensor(physics.Box{X: float32(cell[0]) * w.tile, Y: float32(cell[1]-1) * w.tile, W: w.tile, H: 2 * w.tile}, func() { w.light(i) })
+				w.addSensor(physics.Box{X: float32(c) * w.tile, Y: float32(r-1) * w.tile, W: w.tile, H: 2 * w.tile}, func() { w.light(i) })
 			case glyphGoal:
-				cell := [2]int{c, r}
-				if marker, ok := markers["goal"]; ok {
-					cell = marker
-				}
-				w.goal = cell
-				w.addSensor(physics.Box{X: float32(cell[0]) * w.tile, Y: float32(cell[1]-1) * w.tile, W: w.tile, H: 2 * w.tile}, func() { w.reached = true })
+				w.goal = [2]int{c, r}
+				w.addSensor(physics.Box{X: float32(c) * w.tile, Y: float32(r-1) * w.tile, W: w.tile, H: 2 * w.tile}, func() { w.reached = true })
 			case glyphStart:
 				w.start = w.standingAt(c, r)
 			}
 		}
 	}
-	if marker, ok := markers["player"]; ok {
-		// The scene stores the marker at the editor-visible ground point. Keep the
-		// grid's standing Y so the physics body starts exactly on its support tile.
-		w.start = core.Point{X: core.Points(marker[0]), Y: w.start.Y}
+	if l.startX != nil {
+		// The player object's x is the left edge of the player's box, as the editor places it; its tile's floor keeps the y, so the body starts standing on it.
+		w.start.X = core.Points(*l.startX)
 	}
 	if err := checkRooms(d.rooms, float32(w.cols)*w.tile, float32(w.rows)*w.tile, w.start); err != nil {
 		return nil, err
@@ -161,27 +149,6 @@ func newWorld(d gameData, viewWidth, viewHeight float32) (*world, error) {
 	w.director = rooms.NewDirector(d.rooms, &w.camera)
 	w.director.Start(w.center())
 	return w, nil
-}
-
-func sceneMarkers(doc *sceneformat.SceneDoc, tile float32) map[string][2]int {
-	markers := make(map[string][2]int)
-	if doc == nil {
-		return markers
-	}
-	for _, layer := range doc.Layers {
-		for _, obj := range layer.Objects {
-			kind, _ := obj.Properties["kind"].(string)
-			switch kind {
-			case "player":
-				markers["player"] = [2]int{int(obj.X), int(obj.Y)}
-			case "checkpoint":
-				markers["checkpoint"] = [2]int{int(obj.X / tile), int(obj.Y / tile)}
-			case "goal":
-				markers["goal"] = [2]int{int(obj.X / tile), int(obj.Y / tile)}
-			}
-		}
-	}
-	return markers
 }
 
 // checkRooms reports a room that leaves the level, or a start that no room holds.

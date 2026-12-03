@@ -22,7 +22,7 @@ type painter struct {
 func newPainter(w *world) *painter {
 	atlas := newPlayerAtlas()
 	p := &painter{
-		tiles: newTilemap(w.level),
+		tiles: w.level.terrain,
 		atlas: atlas,
 		run:   atlas.Animations["run"],
 		hero:  sprite.NewSprite(atlas.Frames["stand"]),
@@ -60,7 +60,9 @@ func (p *painter) draw(d *core.Drawing, w *world, size core.Size) {
 
 	d.Save()
 	cam.Apply(d)
-	p.tiles.Draw(d, cam)
+	if p.tiles != nil {
+		p.tiles.Draw(d, cam)
+	}
 	t := float32(w.steps) / 60
 	tile := w.tile
 	for _, s := range w.sparks {

@@ -5,10 +5,10 @@ A small 2D side-scrolling platformer built with [NSGo](https://github.com/nsgo-d
 It shows:
 
 - A `platformer.Controller` over a `physics.CharacterBody`: run, variable-height jumps, coyote time, jump buffering, one-way ledges, wall slides and wall jumps, tuned by `data/player.yaml`.
-- A level drawn as text in `data/level.yaml`, built into a `physics.Grid` to collide with, a `tilemap.Tilemap` to draw and `physics.Trigger` sensors for spikes, sparks, the lamp and the beacon. The editor-openable `scenes/level1.scene.yaml` supplies the player, checkpoint and goal marker positions used by the runtime.
+- A level in the scene file `scenes/level1.scene.yaml`, which the editor opens: a tile layer painted with the YAML tileset `tilesets/terrain.tileset.yaml`, whose tiles say which are solid, one-way and hurting, and the player, sparks, lamp and beacon placed as objects. The game builds it into a `physics.Grid` to collide with, a `tilemap.Tilemap` to draw and `physics.Trigger` sensors for spikes, sparks, the lamp and the beacon.
 - Rooms with their own camera bounds from `data/rooms.yaml`: a `rooms.Director` slides a `tilemap.Camera` between them and the player waits while it does.
 - One input map in `game.yaml` for the keyboard and game controllers, bound into an `input.Actions` with `Project.BindInput`, paired with `input.TouchControls` from `controls.touch.yaml` so on-screen touch controls sit inside the safe area in view coordinates.
-- A 320 by 180 virtual screen scaled by whole multiples, a native HUD and end-of-run panel over the canvas, and art drawn by code.
+- A 320 by 180 virtual screen scaled by whole multiples, a native HUD and end-of-run panel over the canvas, the tiles in `tilesets/terrain.png` and the player drawn by code.
 - Tests that play the level through with the keyboard, a controller and touch to a win, run into the spikes to a loss, and check the data files, the rules and the controller's timing.
 
 ## Controls
@@ -58,26 +58,27 @@ go run github.com/nsgo-dev/game/cmd/game project check
 
 - `game.yaml`: the project file, with the window, the virtual screen, the input map and the export presets.
 - `controls.touch.yaml`: the on-screen touch layout (a bottom-left d-pad and a bottom-right jump button) read by `input.TouchControls`.
-- `data/level.yaml`: the level, one character per tile (the legend is on `Level` in `level.go`), its tile size and the lives a run starts with.
+- `scenes/level1.scene.yaml`: the level, the main scene `game.yaml` autoloads: its tiles, the player (with the lives a run starts with in its `lives` property), the sparks, the lamp and the beacon.
+- `tilesets/terrain.tileset.yaml` and `tilesets/terrain.png`: the tiles and what each does: grass and dirt are `solid`, the ledge is `oneWay`, and the spikes have `hurt: true`.
 - `data/rooms.yaml`: the rooms, in world points, and the camera transition into them.
 - `data/player.yaml`: the controller's tuning.
-- `data.go`: embeds and parses the data files.
-- `level.go`: the level format: parsing, validation and canonical encoding.
+- `data.go`: embeds and parses the scenes, tilesets and data files.
+- `level.go`: reads the level from its scene into the grid a run plays, and checks it.
 - `world.go`: a run of the level: collision grid, player, sensors, lives, checkpoint, goal and rooms, stepped once per fixed step and independent of devices and drawing.
 - `game.go`: the root component, the fixed-step loop, input sampling, the HUD and the end-of-run panel.
-- `draw.go` and `art.go`: drawing the run, and the tileset and player frames drawn by code.
+- `draw.go` and `art.go`: drawing the run, and the player frames drawn by code.
 - `main.go` and `project.go`: the entry point and the embedded `game.yaml`.
 - `playtest.yaml` and `playtest_test.go`: the `platformer-runner` playtest configuration and `TestPlaytest` adapter driven by `go tool game playtest`.
-- `*_test.go`: playthroughs, rules, controller timing and the data files.
+- `*_test.go`: playthroughs, rules, controller timing, the level scene and the data files.
 
 ## Where to change it
 
-- Make a level: edit the tiles in `data/level.yaml`, keeping every row the same width with one `P` and one `G`, and ground (`#`) or a ledge (`=`) under every `P` and `C`, and keep `data/rooms.yaml` covering every column. `TestDataFilesAreCanonical` and `TestRoomsCoverTheLevel` say what is wrong. If you change the route, change the playthrough's `obstacleAhead` in `game_test.go` too, or give it a list of jumps.
+- Make a level: open `scenes/level1.scene.yaml` in the editor (`go tool game editor`), paint tiles on the `ground` tile layer and move or add objects on the `actors` layer. Each object has a `kind` property, `player`, `checkpoint`, `spark` or `goal`, and stands in the empty tile its position falls in; the level has one player and one goal, and a solid or one-way tile under the player and every checkpoint. Keep `data/rooms.yaml` covering every column. `TestLevelSceneIsCanonical`, `TestProjectPassesAssetCheck` and `TestRoomsCoverTheLevel` say what is wrong. If you change the route, change the playthrough's `obstacleAhead` in `game_test.go` too, or give it a list of jumps.
 - Change how the player feels: `data/player.yaml`. Raise `coyote_time` and `jump_buffer` for a more forgiving jump, set `wall_jump_speed_y: 0` to turn wall jumps off.
-- Add a tile kind: a glyph in `level.go`, a case in `newWorld` for what it does and one in `newTilemap` for how it looks.
+- Add a tile: draw it into `tilesets/terrain.png`, raise `columns` and `tileCount` in the tileset and mark it `solid`, `oneWay` or `hurt` there. A new kind of rule takes a property in the tileset, a glyph and a case in `levelFromScene` and one in `newWorld` for what it does.
 - Add enemies or moving platforms: give each a `physics.Body`, move it in `world.step`, pass moving platforms to `Controller.Step` and add a sensor that sets `w.hurt`.
 - Rebind a control: the `input` section of `game.yaml` for keyboard and controller, and `controls.touch.yaml` for the on-screen touch controls.
-- Replace the art: load an atlas with `sprite.LoadAtlas` in `newPlayerAtlas` and a tileset image in `newTilemap`, or load the whole level from a Tiled map with `tilemap.LoadTiled`.
+- Replace the art: redraw `tilesets/terrain.png`, and load an atlas with `sprite.LoadAtlas` in `newPlayerAtlas`.
 - Add sound with `sound.Mixer`, configured from an `audio` section in `game.yaml`.
 
 ## Git setup

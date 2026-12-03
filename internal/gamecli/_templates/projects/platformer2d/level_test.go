@@ -5,17 +5,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nsgo-dev/game/pkg/physics"
 	"github.com/nsgo-dev/game/pkg/platformer"
 	"github.com/nsgo-dev/game/pkg/rooms"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/tilemap"
 )
 
-// TestDataFilesAreCanonical checks that each data file parses and is in the form its encoder writes, so a load and save changes nothing and a review shows only real edits.
+// TestDataFilesAreCanonical checks that each data file and the tileset parse and are in the form their encoders write, so a load and save changes nothing and a review shows only real edits. TestLevelSceneIsCanonical checks the level scene.
 func TestDataFilesAreCanonical(t *testing.T) {
 	d, err := loadData()
-	if err != nil {
-		t.Fatal(err)
-	}
-	level, err := encodeLevel(d.level)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,13 +26,26 @@ func TestDataFilesAreCanonical(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const tilesetPath = "tilesets/terrain.tileset.yaml"
+	tilesetYAML, err := projectFiles.ReadFile(tilesetPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := tilemap.ParseTileset(tilesetYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tileset, err := tilemap.EncodeTileset(set)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, f := range []struct {
 		name      string
 		got, want []byte
 	}{
-		{"data/level.yaml", level, levelYAML},
 		{"data/rooms.yaml", roomMap, roomsYAML},
 		{"data/player.yaml", player, playerYAML},
+		{tilesetPath, tileset, tilesetYAML},
 	} {
 		if !bytes.Equal(f.got, f.want) {
 			t.Errorf("%s is not canonical; its canonical form is:\n%s", f.name, f.got)
@@ -64,87 +76,100 @@ func TestRoomsCoverTheLevel(t *testing.T) {
 	}
 }
 
-const validLevel = "version: 1\nname: Test\ntileSize: 16\nlives: 3\ntiles: |\n  #P.G#\n  #####\n"
+// validScene is a small level scene over the template's tileset: grass and dirt, spikes and a ledge, with the player, a spark, a lamp and the beacon above them.
+const validScene = `version: 2
+name: Test
+layers:
+  - name: terrain
+    tilemap:
+      tileWidth: 16
+      tileHeight: 16
+      width: 7
+      height: 2
+      tilesetFile: tilesets/terrain.tileset.yaml
+      tileLayers:
+        - name: ground
+          rows:
+            - 0 . . . . . 0
+            - 1 0 3 2 0 0 1
+  - name: actors
+    objects:
+      - id: player_spawn
+        x: 16
+        properties: {kind: player, lives: 3}
+      - id: spark_1
+        x: 32
+        properties: {kind: spark}
+      - id: lamp
+        x: 48
+        properties: {kind: checkpoint}
+      - id: beacon
+        x: 80
+        properties: {kind: goal}
+`
 
-func TestParseLevelRefusesInvalidFiles(t *testing.T) {
-	if _, err := parseLevel([]byte(validLevel)); err != nil {
-		t.Fatalf("the valid level: %v", err)
+// levelFromYAML parses src as a scene and reads the level from it over the template's files.
+func levelFromYAML(src string) (*Level, error) {
+	doc, err := sceneformat.Parse([]byte(src))
+	if err != nil {
+		return nil, err
 	}
-	if _, err := parseLevel([]byte(strings.Replace(validLevel, "  #####", "  #=###", 1))); err != nil {
-		t.Fatalf("a level starting on a ledge: %v", err)
+	return levelFromScene(doc, projectFiles)
+}
+
+func TestLevelFromSceneReadsTilesAndObjects(t *testing.T) {
+	l, err := levelFromYAML(validScene)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if want := "#PoC.G#\n##^=###\n"; l.Tiles != want {
+		t.Errorf("tiles = %q, want %q", l.Tiles, want)
+	}
+	if l.Name != "Test" || l.TileSize != 16 || l.Lives != 3 {
+		t.Errorf("name %q, tile size %d, lives %d, want Test, 16 and 3", l.Name, l.TileSize, l.Lives)
+	}
+	if l.startX == nil || *l.startX != 16 {
+		t.Errorf("start x = %v, want the player object's 16", l.startX)
+	}
+	if l.terrain == nil || len(l.terrain.Layers) != 1 || l.terrain.Layers[0].Name != "ground" {
+		t.Fatalf("terrain = %+v, want the scene's one tile layer", l.terrain)
+	}
+	if got := l.terrain.TileFlagsAt(3, 1); got != physics.TileOneWay {
+		t.Errorf("the ledge's flags = %v, want one-way", got)
+	}
+	if _, err := levelFromYAML(strings.Replace(validScene, "1 0 3 2 0 0 1", "1 2 3 2 0 0 1", 1)); err != nil {
+		t.Errorf("a level starting on a ledge: %v", err)
+	}
+}
+
+func TestLevelFromSceneRefusesInvalidLevels(t *testing.T) {
 	for _, tc := range []struct {
-		name, doc, want string
+		name, from, to, want string
 	}{
-		{"empty", "", "empty document"},
-		{"unknown field", validLevel + "music: loud\n", "field music not found"},
-		{"trailing document", validLevel + "---\nversion: 1\n", "trailing"},
-		{"version", strings.Replace(validLevel, "version: 1", "version: 2", 1), "unsupported version 2"},
-		{"no name", strings.Replace(validLevel, "name: Test", "name: ' '", 1), "name is empty"},
-		{"tile size", strings.Replace(validLevel, "tileSize: 16", "tileSize: 2", 1), "tileSize 2"},
-		{"lives", strings.Replace(validLevel, "lives: 3", "lives: 0", 1), "lives 0"},
-		{"no final newline", strings.Replace(validLevel, "tiles: |", "tiles: |-", 1), "end with a newline"},
-		{"one row", "version: 1\nname: Test\ntileSize: 16\nlives: 3\ntiles: |\n  #PG#\n", "at least 2"},
-		{"ragged rows", strings.Replace(validLevel, "  #####", "  ####", 1), "row 1 is 4 tiles wide"},
-		{"unknown tile", strings.Replace(validLevel, "#P.G#", "#PxG#", 1), "unknown tile 'x'"},
-		{"no start", strings.Replace(validLevel, "#P.G#", "#..G#", 1), "0 starts"},
-		{"two goals", strings.Replace(validLevel, "#P.G#", "#PGG#", 1), "2 goals"},
-		{"start in the air", "version: 1\nname: Test\ntileSize: 16\nlives: 3\ntiles: |\n  #P.G#\n  #...#\n  #####\n", "row 0 column 1: 'P' has no ground"},
-		{"start over a pit", strings.Replace(validLevel, "  #####", "  #.###", 1), "'P' has no ground"},
-		{"start on the bottom row", "version: 1\nname: Test\ntileSize: 16\nlives: 3\ntiles: |\n  #####\n  #P.G#\n", "'P' has no ground"},
-		{"checkpoint in the air", "version: 1\nname: Test\ntileSize: 16\nlives: 3\ntiles: |\n  #PCG#\n  ##.##\n", "row 0 column 2: 'C' has no ground"},
+		{"no name", "name: Test", "name: ' '", "name is empty"},
+		{"tile size", "tileWidth: 16\n      tileHeight: 16", "tileWidth: 2\n      tileHeight: 2", "2 points"},
+		{"tall tiles", "tileHeight: 16", "tileHeight: 32", "want square tiles"},
+		{"missing tileset", "tilesets/terrain.tileset.yaml", "tilesets/rock.tileset.yaml", "rock.tileset.yaml"},
+		{"unknown kind", "kind: spark", "kind: coin", `kind "coin" is not`},
+		{"no kind", "{kind: spark}", "{color: red}", `kind "" is not`},
+		{"outside", "x: 80", "x: 112", "outside the 7 by 2 tile level"},
+		{"on a tile", "x: 80", "x: 96", "already holds a solid tile"},
+		{"no lives", "{kind: player, lives: 3}", "{kind: player}", "lives <nil> is not a whole number"},
+		{"lives", "lives: 3", "lives: 0", "lives 0"},
+		{"no start", "{kind: player, lives: 3}", "{kind: spark}", "0 player objects"},
+		{"two goals", "{kind: checkpoint}", "{kind: goal}", "2 goal objects"},
+		{"start in the air", "1 0 3 2 0 0 1", "1 . 3 2 0 0 1", "the player in column 1, row 0 has no solid or one-way tile under it"},
+		{"two objects in a tile", "x: 48", "x: 32\n        \"y\": 0", "already holds a spark"},
+		{"lamp in the air", "1 0 3 2 0 0 1", "1 0 3 . 0 0 1", "a checkpoint in column 3, row 0 has no solid"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := parseLevel([]byte(tc.doc))
+			if !strings.Contains(validScene, tc.from) {
+				t.Fatalf("validScene has no %q", tc.from)
+			}
+			_, err := levelFromYAML(strings.Replace(validScene, tc.from, tc.to, 1))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("parseLevel error = %v, want one containing %q", err, tc.want)
+				t.Fatalf("error = %v, want one containing %q", err, tc.want)
 			}
 		})
 	}
-}
-
-func TestEncodeLevelRoundTrips(t *testing.T) {
-	l, err := parseLevel([]byte(validLevel))
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := encodeLevel(l)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(out) != validLevel {
-		t.Fatalf("encodeLevel wrote:\n%s\nwant:\n%s", out, validLevel)
-	}
-	l.Lives = 0
-	if _, err := encodeLevel(l); err == nil {
-		t.Fatal("encodeLevel wrote a level with no lives")
-	}
-}
-
-// FuzzParseLevel checks that any level parseLevel accepts encodes to a canonical form that parses back to the same level.
-func FuzzParseLevel(f *testing.F) {
-	f.Add([]byte(validLevel))
-	f.Add(levelYAML)
-	f.Add([]byte("version: 1\nname: x\ntileSize: 8\nlives: 1\ntiles: \"P=^o\\n#C.G\\n##=#\\n\"\n"))
-	f.Fuzz(func(t *testing.T, data []byte) {
-		l, err := parseLevel(data)
-		if err != nil {
-			return
-		}
-		out, err := encodeLevel(l)
-		if err != nil {
-			t.Fatalf("encodeLevel of a parsed level: %v", err)
-		}
-		again, err := parseLevel(out)
-		if err != nil {
-			t.Fatalf("parseLevel of encodeLevel's output: %v\n%s", err, out)
-		}
-		if *again != *l {
-			t.Fatalf("round trip changed the level: %+v, then %+v", l, again)
-		}
-		out2, err := encodeLevel(again)
-		if err != nil || !bytes.Equal(out, out2) {
-			t.Fatalf("encoding is not stable (%v):\n%s\nthen:\n%s", err, out, out2)
-		}
-	})
 }

@@ -6,114 +6,22 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/sprite"
-	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// The art is drawn by code, so the template has no image files to license or load. Replace a function here with sprite.LoadAtlas or a tileset image from a Tiled map when you add art.
+// The player's frames are drawn by code, so the template loads no sprite sheet; the tiles are tilesets/terrain.png, which the level scene's tileset names. Replace newPlayerAtlas with sprite.LoadAtlas when you add art.
 
-// artTile is the size in pixels of a tile and of a player frame.
+// artTile is the size in pixels of a player frame.
 const artTile = 16
 
-// The tileset's global tile IDs, in the order tilesetImage draws them.
-const (
-	tileGrass  uint32 = 1 // ground with open sky above it
-	tileDirt   uint32 = 2 // ground under ground
-	tileLedge  uint32 = 3
-	tileSpikes uint32 = 4
-	tileCount         = 4
-)
-
 var (
-	colGrass     = color.RGBA{0x5f, 0xc2, 0x5a, 0xff}
-	colGrassDark = color.RGBA{0x3c, 0x8d, 0x4a, 0xff}
-	colDirt      = color.RGBA{0x7a, 0x4e, 0x36, 0xff}
-	colDirtDark  = color.RGBA{0x5c, 0x37, 0x27, 0xff}
-	colWood      = color.RGBA{0xc8, 0x8f, 0x52, 0xff}
 	colWoodDark  = color.RGBA{0x8a, 0x5a, 0x32, 0xff}
-	colSteel     = color.RGBA{0xd9, 0xe2, 0xec, 0xff}
-	colSteelDark = color.RGBA{0x8c, 0x9b, 0xab, 0xff}
 	colCloak     = color.RGBA{0x3b, 0x6e, 0xd8, 0xff}
 	colCloakDark = color.RGBA{0x27, 0x4a, 0x9c, 0xff}
 	colFace      = color.RGBA{0xff, 0xe0, 0xbd, 0xff}
 	colEye       = color.RGBA{0x1d, 0x1b, 0x2e, 0xff}
 	colGlow      = color.RGBA{0xff, 0xd1, 0x4d, 0xff}
 )
-
-// newTilemap returns the level's tiles as a tilemap with a code-drawn tileset, for drawing: a ground tile with open sky above it has grass on top.
-func newTilemap(l *Level) *tilemap.Tilemap {
-	rows := l.rows()
-	cols := len(rows[0])
-	ts := float32(l.TileSize)
-	set := tilemap.NewGridTileset(1, core.ImageSource{Pixels: tilesetImage()}, artTile, artTile, tileCount, tileCount)
-	data := make([]uint32, cols*len(rows))
-	for r, row := range rows {
-		for c := 0; c < len(row); c++ {
-			var gid uint32
-			switch row[c] {
-			case glyphGround:
-				gid = tileGrass
-				if r > 0 && rows[r-1][c] == glyphGround {
-					gid = tileDirt
-				}
-			case glyphLedge:
-				gid = tileLedge
-			case glyphSpikes:
-				gid = tileSpikes
-			}
-			data[r*cols+c] = gid
-		}
-	}
-	m := tilemap.New(cols, len(rows), ts, ts, set)
-	m.Layers = append(m.Layers, tilemap.NewTileLayer("ground", cols, len(rows), data))
-	return m
-}
-
-// tilesetImage draws the four tiles side by side.
-func tilesetImage() *image.RGBA {
-	img := image.NewRGBA(image.Rect(0, 0, artTile*tileCount, artTile))
-	for y := range artTile {
-		for x := range artTile {
-			// Grass: a green band with a ragged edge over dirt with a few darker stones.
-			switch {
-			case y < 4 || (y == 4 && x%3 != 0):
-				img.SetRGBA(x, y, colGrass)
-			case y == 5 && x%3 == 1:
-				img.SetRGBA(x, y, colGrassDark)
-			case (x*7+y*3)%11 == 0:
-				img.SetRGBA(x, y, colDirtDark)
-			default:
-				img.SetRGBA(x, y, colDirt)
-			}
-			// Dirt.
-			if (x*7+y*3)%11 == 0 {
-				img.SetRGBA(artTile+x, y, colDirtDark)
-			} else {
-				img.SetRGBA(artTile+x, y, colDirt)
-			}
-			// Ledge: a plank in the top quarter.
-			switch {
-			case y == 0 || y == 4:
-				img.SetRGBA(2*artTile+x, y, colWoodDark)
-			case y < 4:
-				img.SetRGBA(2*artTile+x, y, colWood)
-			}
-			// Spikes: two steel triangles in the lower half.
-			if y >= 8 {
-				d := x % 8
-				half := (y - 8) / 2
-				if d >= 3-half && d <= 4+half {
-					c := colSteel
-					if d > 3 {
-						c = colSteelDark
-					}
-					img.SetRGBA(3*artTile+x, y, c)
-				}
-			}
-		}
-	}
-	return img
-}
 
 // newPlayerAtlas draws the player's frames, a small lantern bearer in a blue cloak, and the run cycle that plays while it moves on the ground.
 func newPlayerAtlas() *sprite.Atlas {

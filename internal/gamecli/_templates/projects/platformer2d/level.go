@@ -4,16 +4,19 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
+	"image"
+	"image/draw"
+	"image/png"
+	"io/fs"
+	"math"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/tilemap"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
-// levelVersion is the level file schema version this game reads and writes.
-const levelVersion = 1
-
-// The glyphs of a level's tiles, one character per tile.
+// The glyphs of a level's rules grid, one character per tile.
 const (
 	glyphEmpty      = '.'
 	glyphGround     = '#'
@@ -25,88 +28,217 @@ const (
 	glyphStart      = 'P'
 )
 
-// Level is a level file such as data/level.yaml: a grid of tiles drawn as text, one character per tile and one line per row, with the tile size and the lives a run starts with.
+// The kind property of the level scene's objects, and the glyph each places on the rules grid.
+var objectKinds = map[string]byte{
+	"player":     glyphStart,
+	"checkpoint": glyphCheckpoint,
+	"spark":      glyphSpark,
+	"goal":       glyphGoal,
+}
+
+// Level is the level as a run plays it: a grid of what each tile does, one character per tile and one line per row, with the tile size, the lives a run starts with and the tiles to draw. levelFromScene reads it from the level scene; the tests also write small ones as text.
 //
 //	.  empty           #  ground (solid)    =  ledge (one-way, jump up through it)
 //	^  spikes (hurt)   o  spark (collect)   C  checkpoint lamp
 //	G  goal beacon     P  where the player starts
 //
-// Every row has the same width, a level has exactly one P and one G, and every P and C stands on ground or a ledge. Parse it with parseLevel and write it with encodeLevel, which gives back the same bytes for a file it wrote.
+// Every row has the same width, a level has exactly one P and one G, and every P and C stands on ground or a ledge.
 type Level struct {
-	// Version is the schema version; it must be 1.
-	Version int `yaml:"version"`
 	// Name is the level's display name, shown when a run ends.
-	Name string `yaml:"name"`
+	Name string
 	// TileSize is the width and height of a tile in world points, from 4 to 64.
-	TileSize int `yaml:"tileSize"`
+	TileSize int
 	// Lives is how many times the player can be hurt before the run is lost, from 1 to 9.
-	Lives int `yaml:"lives"`
+	Lives int
 	// Tiles holds the rows of the grid, top first, each ending in a newline.
-	Tiles string `yaml:"tiles"`
+	Tiles string
+
+	// startX, when set, is the left edge of the player's box at the start, the player object's x in the scene; without it the player starts centered on the P tile.
+	startX *float32
+	// terrain is the scene's tilemap with its tileset, which the painter draws; nil for a level written as text.
+	terrain *tilemap.Tilemap
 }
 
-// parseLevel decodes and validates a level file, refusing unknown fields and trailing documents.
-func parseLevel(data []byte) (*Level, error) {
-	if len(bytes.TrimSpace(data)) == 0 {
-		return nil, errors.New("level: empty document")
-	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	var l Level
-	if err := dec.Decode(&l); err != nil {
-		return nil, fmt.Errorf("level: decode: %w", err)
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return nil, errors.New("level: unexpected trailing YAML document")
+// levelFromScene reads the level from doc, the level scene, and the files it names from files, the project's files by their paths from the project root.
+//
+// The scene has one layer with an inline tilemap whose tileset is a YAML tileset (tilemap.TilesetDoc). A tile marked solid is ground, a tile marked oneWay is a ledge and a tile whose hurt property is true is spikes; any other tile is only drawn. Every object of the scene has a kind property, player, checkpoint, spark or goal, and stands in the tile its x and y fall in, which must hold no solid, one-way or hurting tile. The player object also holds the run's lives in its lives property.
+func levelFromScene(doc *sceneformat.SceneDoc, files fs.FS) (*Level, error) {
+	var layer *sceneformat.LayerDoc
+	for i := range doc.Layers {
+		if doc.Layers[i].Tilemap == nil {
+			continue
 		}
-		return nil, fmt.Errorf("level: decode: %w", err)
+		if layer != nil {
+			return nil, fmt.Errorf("level: layers %q and %q both have a tilemap, want one", layer.Name, doc.Layers[i].Name)
+		}
+		layer = &doc.Layers[i]
 	}
-	if err := l.validate(); err != nil {
+	if layer == nil {
+		return nil, errors.New("level: no layer has a tilemap")
+	}
+	tm := layer.Tilemap
+	if tm.Ref != "" || tm.Source != "" || tm.TilesetFile == "" {
+		return nil, fmt.Errorf("level: layer %q: the tilemap must be a grid of tile layers in the scene with a tilesetFile", layer.Name)
+	}
+	if tm.TileWidth != tm.TileHeight {
+		return nil, fmt.Errorf("level: layer %q: tiles are %d by %d points, want square tiles", layer.Name, tm.TileWidth, tm.TileHeight)
+	}
+	if tm.TileWidth < 4 || tm.TileWidth > 64 {
+		return nil, fmt.Errorf("level: tiles are %d points, outside 4 to 64", tm.TileWidth)
+	}
+	set, err := tilemap.LoadTilesetFS(files, tm.TilesetFile)
+	if err != nil {
+		return nil, fmt.Errorf("level: %s: %w", tm.TilesetFile, err)
+	}
+	size := float32(tm.TileWidth)
+	terrain := tilemap.New(tm.Width, tm.Height, size, size)
+	if _, err := terrain.AddTilesetDoc(set, 1, tilemap.TilesetAssets{Image: func(path string) (core.ImageSource, error) { return loadImage(files, path) }}); err != nil {
+		return nil, fmt.Errorf("level: %s: %w", tm.TilesetFile, err)
+	}
+	tiles := make(map[int]*tilemap.TileDoc, len(set.Tiles))
+	for i := range set.Tiles {
+		tiles[set.Tiles[i].ID] = &set.Tiles[i]
+	}
+
+	grid := make([][]byte, tm.Height)
+	for r := range grid {
+		grid[r] = bytes.Repeat([]byte{glyphEmpty}, tm.Width)
+	}
+	for _, tl := range tm.TileLayers {
+		cells, err := tl.Cells()
+		if err != nil {
+			return nil, fmt.Errorf("level: %w", err)
+		}
+		if len(cells) != tm.Width*tm.Height {
+			return nil, fmt.Errorf("level: tile layer %q has %d tiles, want %d by %d", tl.Name, len(cells), tm.Width, tm.Height)
+		}
+		for i, gid := range cells {
+			if gid&tilemap.TileIDMask == 0 {
+				continue
+			}
+			t := tiles[int(gid&tilemap.TileIDMask)-1]
+			if t == nil {
+				continue
+			}
+			g := &grid[i/tm.Width][i%tm.Width]
+			switch {
+			case t.Solid:
+				*g = glyphGround
+			case t.OneWay && *g != glyphGround:
+				*g = glyphLedge
+			case t.Properties["hurt"] == true && *g == glyphEmpty:
+				*g = glyphSpikes
+			}
+		}
+		l := tilemap.NewTileLayer(tl.Name, tm.Width, tm.Height, cells)
+		l.Visible = tl.IsVisible()
+		l.Opacity = tl.EffectiveOpacity()
+		terrain.Layers = append(terrain.Layers, l)
+	}
+
+	lvl := &Level{Name: doc.Name, TileSize: tm.TileWidth, terrain: terrain}
+	for _, dl := range doc.Layers {
+		for _, o := range dl.Objects {
+			kind, _ := o.Properties["kind"].(string)
+			g, ok := objectKinds[kind]
+			if !ok {
+				return nil, fmt.Errorf("level: object %q: kind %q is not player, checkpoint, spark or goal", o.ID, kind)
+			}
+			c, r := int(math.Floor(float64(o.X/size))), int(math.Floor(float64(o.Y/size)))
+			if c < 0 || r < 0 || c >= tm.Width || r >= tm.Height {
+				return nil, fmt.Errorf("level: object %q at (%g, %g) is outside the %d by %d tile level", o.ID, o.X, o.Y, tm.Width, tm.Height)
+			}
+			if grid[r][c] != glyphEmpty {
+				return nil, fmt.Errorf("level: object %q is in column %d, row %d, which already holds %s", o.ID, c, r, glyphName(grid[r][c]))
+			}
+			grid[r][c] = g
+			if g == glyphStart {
+				lives, ok := wholeNumber(o.Properties["lives"])
+				if !ok {
+					return nil, fmt.Errorf("level: object %q: lives %v is not a whole number", o.ID, o.Properties["lives"])
+				}
+				x := o.X
+				lvl.startX = &x
+				lvl.Lives = lives
+			}
+		}
+	}
+	var b strings.Builder
+	for _, row := range grid {
+		b.Write(row)
+		b.WriteByte('\n')
+	}
+	lvl.Tiles = b.String()
+	if err := lvl.validate(); err != nil {
 		return nil, err
 	}
-	return &l, nil
+	return lvl, nil
 }
 
-// encodeLevel validates l and writes it as 2-space YAML with its fields in a fixed order and the tiles as a literal block, so parseLevel reads back the same Level and encoding that again gives the same bytes.
-func encodeLevel(l *Level) ([]byte, error) {
-	if err := l.validate(); err != nil {
-		return nil, err
+// loadImage decodes the PNG image at path in files.
+func loadImage(files fs.FS, path string) (core.ImageSource, error) {
+	data, err := fs.ReadFile(files, path)
+	if err != nil {
+		return core.ImageSource{}, err
 	}
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(l); err != nil {
-		_ = enc.Close()
-		return nil, fmt.Errorf("level: encode: %w", err)
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return core.ImageSource{}, fmt.Errorf("%s: %w", path, err)
 	}
-	if err := enc.Close(); err != nil {
-		return nil, fmt.Errorf("level: encode: %w", err)
-	}
-	return buf.Bytes(), nil
+	rgba := image.NewRGBA(img.Bounds())
+	draw.Draw(rgba, rgba.Bounds(), img, img.Bounds().Min, draw.Src)
+	return core.ImageSource{Pixels: rgba}, nil
 }
 
-// validate reports the first way l breaks the level schema.
+// wholeNumber returns v as an int when it is a whole number, as YAML decodes 3 or 3.0.
+func wholeNumber(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case float64:
+		if n == math.Trunc(n) && math.Abs(n) <= math.MaxInt32 {
+			return int(n), true
+		}
+	}
+	return 0, false
+}
+
+// glyphName names what glyph g is, for errors.
+func glyphName(g byte) string {
+	switch g {
+	case glyphGround:
+		return "a solid tile"
+	case glyphLedge:
+		return "a one-way tile"
+	case glyphSpikes:
+		return "a hurting tile"
+	case glyphSpark:
+		return "a spark"
+	case glyphCheckpoint:
+		return "a checkpoint"
+	case glyphGoal:
+		return "the goal"
+	case glyphStart:
+		return "the player"
+	default:
+		return fmt.Sprintf("%q", g)
+	}
+}
+
+// validate reports the first way l breaks the rules a level keeps.
 func (l *Level) validate() error {
-	if l.Version != levelVersion {
-		return fmt.Errorf("level: unsupported version %d (want %d)", l.Version, levelVersion)
-	}
 	if strings.TrimSpace(l.Name) == "" {
-		return errors.New("level: name is empty")
+		return errors.New("level: the scene's name is empty")
 	}
 	if l.TileSize < 4 || l.TileSize > 64 {
-		return fmt.Errorf("level: tileSize %d is outside 4 to 64", l.TileSize)
-	}
-	if l.Lives < 1 || l.Lives > 9 {
-		return fmt.Errorf("level: lives %d is outside 1 to 9", l.Lives)
+		return fmt.Errorf("level: tiles are %d points, outside 4 to 64", l.TileSize)
 	}
 	if !strings.HasSuffix(l.Tiles, "\n") {
 		return errors.New("level: tiles must end with a newline")
 	}
 	rows := l.rows()
 	if len(rows) < 2 {
-		return fmt.Errorf("level: tiles have %d rows, want at least 2", len(rows))
+		return fmt.Errorf("level: %d rows of tiles, want at least 2", len(rows))
 	}
 	width := len(rows[0])
 	if width < 2 {
@@ -125,7 +257,7 @@ func (l *Level) validate() error {
 			case glyphCheckpoint, glyphStart:
 				// The player starts, and comes back after being hurt, standing here, so there has to be something to stand on.
 				if r+1 >= len(rows) || (rows[r+1][c] != glyphGround && rows[r+1][c] != glyphLedge) {
-					return fmt.Errorf("level: row %d column %d: %q has no ground (#) or ledge (=) under it", r, c, row[c])
+					return fmt.Errorf("level: %s in column %d, row %d has no solid or one-way tile under it", glyphName(row[c]), c, r)
 				}
 				if row[c] == glyphStart {
 					starts++
@@ -133,15 +265,18 @@ func (l *Level) validate() error {
 			case glyphGoal:
 				goals++
 			default:
-				return fmt.Errorf("level: row %d column %d: unknown tile %q", r, c, row[c])
+				return fmt.Errorf("level: column %d, row %d: unknown tile %q", c, r, row[c])
 			}
 		}
 	}
 	if starts != 1 {
-		return fmt.Errorf("level: tiles have %d starts (P), want 1", starts)
+		return fmt.Errorf("level: %d player objects, want 1", starts)
 	}
 	if goals != 1 {
-		return fmt.Errorf("level: tiles have %d goals (G), want 1", goals)
+		return fmt.Errorf("level: %d goal objects, want 1", goals)
+	}
+	if l.Lives < 1 || l.Lives > 9 {
+		return fmt.Errorf("level: the player's lives %d are outside 1 to 9", l.Lives)
 	}
 	return nil
 }

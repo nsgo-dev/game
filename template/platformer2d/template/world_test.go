@@ -18,7 +18,7 @@ var (
 // testWorld builds a run of a level made of tiles, in a single room, with the controller data/player.yaml tunes.
 func testWorld(t *testing.T, tiles string, lives int) *world {
 	t.Helper()
-	l := &Level{Version: levelVersion, Name: "Test", TileSize: 16, Lives: lives, Tiles: tiles}
+	l := &Level{Name: "Test", TileSize: 16, Lives: lives, Tiles: tiles}
 	if err := l.validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestSceneMarkersDriveRuntimeStart(t *testing.T) {
 	}
 }
 
-// The shipped scene's markers sit where the level grid's P, C and G already are, so moving them is what shows the run takes its start, checkpoint and goal from the scene.
+// Moving the scene's player, lamp and beacon moves the run's start, checkpoint and goal.
 func TestMovedSceneMarkersMoveStartCheckpointAndGoal(t *testing.T) {
 	d := mustLoadData()
 	plain, err := newWorld(d, 320, 180)
@@ -226,6 +226,9 @@ func TestMovedSceneMarkersMoveStartCheckpointAndGoal(t *testing.T) {
 	}
 	if len(moved) != 0 {
 		t.Fatalf("scenes/level1.scene.yaml has no marker of kind %v", moved)
+	}
+	if d.level, err = levelFromScene(d.scene, projectFiles); err != nil {
+		t.Fatal(err)
 	}
 	w, err := newWorld(d, 320, 180)
 	if err != nil {
