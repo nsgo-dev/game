@@ -500,6 +500,8 @@ func TestPluginContextActionsPathTraversalLayerHoldAndDeleteReview(t *testing.T)
 	f.ed.RunHeadless(func() { f.ed.Undo() })
 
 	// 3. TargetLayer resolves ActiveLayer once before acquiring hold even if ActiveLayer changes while blocked.
+	// Keep the parallel tasks running for the whole test: the default runner finishes on its own goroutine and releases the task's holds and recorded changes, which raced the hold and review assertions below.
+	f.ed.AgentTaskRunner = holdTaskUntilCanceled
 	if _, err := f.ed.SubmitTask(editor.TaskRequest{ID: "t1", Number: 1, Title: "Task 1", StartMode: editor.TaskStartParallel}); err != nil {
 		t.Fatalf("SubmitTask t1: %v", err)
 	}
