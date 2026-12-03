@@ -156,6 +156,7 @@ func editorTemplatesFromRegistry() []editor.ProjectTemplate {
 			LocalizedTitle:   maps.Clone(m.Title),
 			Summary:          m.SummaryFor("en"),
 			LocalizedSummary: maps.Clone(m.Summary),
+			Cover:            t.cover,
 			Dimension:        m.Dimension,
 			Genre:            m.Genre,
 			Orientation:      m.Orientation,

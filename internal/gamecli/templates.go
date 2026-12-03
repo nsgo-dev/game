@@ -38,7 +38,9 @@ type projectTemplate struct {
 	files fs.FS
 	// manifest is the template's template.yaml, which gives summary and what the Start Screen and templates_list show.
 	manifest templatemeta.Manifest
-	// manifestErr is why template.yaml could not be read, nil when it was; game new -list and the Start Screen leave such a template out and report it.
+	// cover is the PNG of the gallery cover the manifest declares, checked by templatemeta.ReadCover, or nil when it declares none.
+	cover []byte
+	// manifestErr is why template.yaml or the cover it declares could not be read, nil when it was; game new -list and the Start Screen leave such a template out and report it.
 	manifestErr error
 }
 
@@ -47,7 +49,7 @@ func newProjectTemplate(name, module string) projectTemplate {
 	return loadProjectTemplate(name, module, mustSub(projectsFS, "_templates/projects/"+name))
 }
 
-// loadProjectTemplate returns the template called name with its files in files, reading its summary and the rest of its description from the template.yaml there.
+// loadProjectTemplate returns the template called name with its files in files, reading its summary and the rest of its description from the template.yaml there, and the gallery cover that manifest declares.
 func loadProjectTemplate(name, module string, files fs.FS) projectTemplate {
 	t := projectTemplate{name: name, module: module, files: files}
 	raw, err := fs.ReadFile(files, templatemeta.File)
@@ -57,6 +59,9 @@ func loadProjectTemplate(name, module string, files fs.FS) projectTemplate {
 	}
 	if err == nil && t.manifest.ID != name {
 		err = fmt.Errorf("%s: id is %q, want the template's name %q", templatemeta.File, t.manifest.ID, name)
+	}
+	if err == nil {
+		t.cover, err = templatemeta.ReadCover(t.manifest, files)
 	}
 	if err != nil {
 		t.manifestErr = fmt.Errorf("template %s: %w", name, err)

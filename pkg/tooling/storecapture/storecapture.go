@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
 	"image/png"
 	"io"
 	"math"
@@ -28,6 +30,15 @@ const DefaultPlanPath = "store/capture.yaml"
 
 // DefaultMediaDir is the default media output directory relative to a project root.
 const DefaultMediaDir = "store/media"
+
+// GalleryShot is the name of the shot that captures a project template's gallery cover. It is held to the gallery rules: exactly one size, GalleryLandscape or GalleryPortrait, and a frame that is not blank.
+const GalleryShot = "gallery"
+
+// GalleryLandscape and GalleryPortrait are the sizes a gallery cover may have: 1280x720 for a landscape template, or one laid out for any orientation, and 720x1280 for a portrait one.
+var (
+	GalleryLandscape = Size{Width: 1280, Height: 720}
+	GalleryPortrait  = Size{Width: 720, Height: 1280}
+)
 
 // Size is an image's pixel dimensions.
 type Size struct {
@@ -128,7 +139,7 @@ func localPath(p string) bool {
 	return p != "" && p != "." && !strings.ContainsAny(p, `\:`) && filepath.IsLocal(filepath.FromSlash(p)) && path.Clean(p) == p
 }
 
-// Validate reports the first problem with the plan as a *loaderr.Error naming its field: an unsupported version, no shots, or a shot with a missing or duplicate name, a scene, recording or output outside the project, both a frame and a time, a negative capture point, no sizes or an invalid size, or two images with the same file.
+// Validate reports the first problem with the plan as a *loaderr.Error naming its field: an unsupported version, no shots, or a shot with a missing or duplicate name, a scene, recording or output outside the project, both a frame and a time, a negative capture point, no sizes or an invalid size, two images with the same file, or a GalleryShot with other than one size of GalleryLandscape or GalleryPortrait.
 func (p *Plan) Validate() error {
 	if p == nil {
 		return loaderr.Errorf("", "provide a capture plan", "capture plan is nil")
@@ -171,10 +182,16 @@ func (p *Plan) Validate() error {
 		if len(s.Sizes) == 0 {
 			return loaderr.Errorf(loaderr.Join(at, "sizes"), "list at least one size", "shot %q has no sizes", s.Name)
 		}
+		if s.Name == GalleryShot && len(s.Sizes) != 1 {
+			return loaderr.Errorf(loaderr.Join(at, "sizes"), "give the gallery shot one size: 1280x720, or 720x1280 for a portrait template", "gallery shot has %d sizes", len(s.Sizes))
+		}
 		for j, t := range s.Sizes {
 			size, err := t.Resolve()
 			if err != nil {
 				return loaderr.Errorf(loaderr.Join(at, "sizes", j), "use one preset or a positive width and height", "%v", err)
+			}
+			if s.Name == GalleryShot && size != GalleryLandscape && size != GalleryPortrait {
+				return loaderr.Errorf(loaderr.Join(at, "sizes", j), "give the gallery shot 1280x720, or 720x1280 for a portrait template", "gallery shot size %dx%d is not a gallery size", size.Width, size.Height)
 			}
 			file := imagePath(s.Output, size)
 			if other, ok := files[file]; ok {
@@ -285,7 +302,7 @@ func ValidateCover(size Size) error {
 	return nil
 }
 
-// Check validates the plan and verifies its inputs and images: every shot's scene and recording exist under the project directory, and every image exists under the media directory as a PNG of its target size. It returns every problem found, joined, or nil.
+// Check validates the plan and verifies its inputs and images: every shot's scene and recording exist under the project directory, every image exists under the media directory as a PNG of its target size, and the GalleryShot's image is not blank. It returns every problem found, joined, or nil.
 func Check(p Plan, project, media string) error {
 	if err := p.Validate(); err != nil {
 		return err
@@ -302,7 +319,15 @@ func Check(p Plan, project, media string) error {
 		}
 	}
 	for _, img := range p.Images() {
-		if err := checkImage(filepath.Join(media, filepath.FromSlash(img.Path)), img.Size); err != nil {
+		name := filepath.Join(media, filepath.FromSlash(img.Path))
+		err := checkImage(name, img.Size)
+		if err == nil && img.Shot == GalleryShot {
+			var data []byte
+			if data, err = os.ReadFile(name); err == nil {
+				err = CheckGalleryPNG(data, name)
+			}
+		}
+		if err != nil {
 			errs = append(errs, fmt.Errorf("shot %q: %w", img.Shot, err))
 		}
 	}
@@ -317,6 +342,37 @@ func checkImage(name string, size Size) error {
 	}
 	defer f.Close()
 	return checkPNGReader(f, name, size)
+}
+
+// CheckGalleryPNG reports whether data, named name in its errors, is a gallery cover: a PNG of GalleryLandscape or GalleryPortrait that is not blank.
+func CheckGalleryPNG(data []byte, name string) error {
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("%s: not a PNG: %w", name, err)
+	}
+	b := img.Bounds()
+	if got := (Size{b.Dx(), b.Dy()}); got != GalleryLandscape && got != GalleryPortrait {
+		return fmt.Errorf("%s is %dx%d, want a gallery cover of 1280x720, or 720x1280 for a portrait template", name, got.Width, got.Height)
+	}
+	return checkNotBlank(img, name)
+}
+
+// checkNotBlank reports an error when every pixel of img has the same color, as a frame captured before anything is drawn has.
+func checkNotBlank(img image.Image, name string) error {
+	b := img.Bounds()
+	if b.Empty() {
+		return fmt.Errorf("%s is empty", name)
+	}
+	first := color.NRGBA64Model.Convert(img.At(b.Min.X, b.Min.Y))
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if color.NRGBA64Model.Convert(img.At(x, y)) != first {
+				return nil
+			}
+		}
+	}
+	c := color.NRGBAModel.Convert(first).(color.NRGBA)
+	return fmt.Errorf("%s is blank: every pixel is #%02x%02x%02x%02x", name, c.R, c.G, c.B, c.A)
 }
 
 func checkPNGBytes(data []byte, name string, size Size) error {

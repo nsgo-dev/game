@@ -1,9 +1,14 @@
 package editor_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"io"
 	"os"
 	"path/filepath"
@@ -705,7 +710,7 @@ func TestStartScreenTemplateCardDrawsDeclaredCoverOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cover := filepath.Join(t.TempDir(), "cover.png")
+	cover := galleryCoverPNG(t)
 	ed.SetProjectTemplates([]editor.ProjectTemplate{
 		{Name: "starter", Title: "Starter", Summary: "An empty scene and a loop", Dimension: "2d", Cover: cover, Default: true},
 		{Name: "racing3d", Title: "3D racer", Summary: "Laps, ghosts, AI drivers", Dimension: "3d"},
@@ -722,6 +727,24 @@ func TestStartScreenTemplateCardDrawsDeclaredCoverOnly(t *testing.T) {
 	if app.Exists("id:start-template-cover-racing3d") {
 		t.Fatal("template without a Cover rendered a cover image")
 	}
+	app.Screenshot("start-screen-template-cover")
+}
+
+// galleryCoverPNG returns a 1280x720 gallery cover: a night sky over a green field with a gold block, so a screenshot shows it filling the card's swatch.
+func galleryCoverPNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 1280, 720))
+	fill := func(r image.Rectangle, c color.NRGBA) {
+		draw.Draw(img, r, &image.Uniform{C: c}, image.Point{}, draw.Src)
+	}
+	fill(img.Bounds(), color.NRGBA{R: 0x1b, G: 0x26, B: 0x3b, A: 0xff})
+	fill(image.Rect(0, 480, 1280, 720), color.NRGBA{R: 0x2d, G: 0x6a, B: 0x4f, A: 0xff})
+	fill(image.Rect(560, 360, 720, 480), color.NRGBA{R: 0xf5, G: 0x9e, B: 0x0b, A: 0xff})
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
 }
 
 func TestStartScreenFacetFiltersAndLocalizedTitles(t *testing.T) {

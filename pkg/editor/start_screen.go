@@ -33,8 +33,8 @@ type ProjectTemplate struct {
 	Summary string
 	// LocalizedSummary maps BCP-47 locale codes (such as "en" and "zh") to localized one-line descriptions from template.yaml; falls back to Summary when absent.
 	LocalizedSummary map[string]string
-	// Cover is the URI of the template's gallery cover image, drawn over the card's swatch; empty leaves the swatch color.
-	Cover string
+	// Cover is the encoded image, a PNG, of the template's gallery cover, drawn over the card's swatch; nil leaves the swatch color.
+	Cover []byte
 	// Dimension classifies the template for Start Screen filter chips: "2d" or "3d" ("2d" when empty).
 	Dimension string
 	// Genre is the template manifest's genre, such as "puzzle" or "co-op".

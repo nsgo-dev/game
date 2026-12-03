@@ -7,12 +7,16 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"image/png"
 	"io"
+	"io/fs"
+	"path"
 	"slices"
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
+	"github.com/nsgo-dev/game/pkg/tooling/storecapture"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -82,7 +86,7 @@ type Manifest struct {
 	Tags []string `yaml:"tags,omitempty,flow" json:"tags,omitempty"`
 	// CompatiblePacks lists library pack names compatible with projects created from this template, such as cc0-adventurers.
 	CompatiblePacks []string `yaml:"compatiblePacks,omitempty,flow" json:"compatiblePacks,omitempty"`
-	// Cover is the path of the gallery cover image, relative to the template's directory.
+	// Cover is the path of the gallery cover, a PNG of CoverSize relative to the template's directory, in slash form.
 	Cover string `yaml:"cover,omitempty" json:"cover,omitempty"`
 	// Playtest names the playtest bot profile that plays the template.
 	Playtest string `yaml:"playtest,omitempty" json:"playtest,omitempty"`
@@ -161,7 +165,40 @@ func Validate(m Manifest) error {
 		}
 		seenPacks[pk] = struct{}{}
 	}
+	if m.Cover != "" && (!fs.ValidPath(m.Cover) || strings.ContainsAny(m.Cover, `\:`) || path.Ext(m.Cover) != ".png") {
+		return loaderr.Errorf("cover", "name a .png file by its slash-separated path inside the template's directory", "templatemeta: cover %q is not a PNG inside the template", m.Cover)
+	}
 	return nil
+}
+
+// CoverSize returns the size m's gallery cover must have: 720x1280 for a portrait template, and 1280x720 for one laid out for landscape or any orientation.
+func CoverSize(m Manifest) storecapture.Size {
+	if m.Orientation == "portrait" {
+		return storecapture.GalleryPortrait
+	}
+	return storecapture.GalleryLandscape
+}
+
+// ReadCover returns the gallery cover m declares, read from files, the template's directory, after checking that it is a PNG of CoverSize(m) that is not blank. It returns nil and no error when m declares no cover.
+func ReadCover(m Manifest, files fs.FS) ([]byte, error) {
+	if m.Cover == "" {
+		return nil, nil
+	}
+	data, err := fs.ReadFile(files, m.Cover)
+	if err != nil {
+		return nil, fmt.Errorf("templatemeta: cover: %w", err)
+	}
+	if err := storecapture.CheckGalleryPNG(data, m.Cover); err != nil {
+		return nil, fmt.Errorf("templatemeta: cover: %w", err)
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("templatemeta: cover: %w", err)
+	}
+	if want := CoverSize(m); cfg.Width != want.Width || cfg.Height != want.Height {
+		return nil, fmt.Errorf("templatemeta: cover: %s is %dx%d, want %dx%d for a template with %s orientation", m.Cover, cfg.Width, cfg.Height, want.Width, want.Height, m.Orientation)
+	}
+	return data, nil
 }
 
 // Encode validates m and writes it as canonical YAML: SchemaComment, then the fields in the order of Manifest with map keys sorted, so that Parse followed by Encode gives back the bytes of a canonical file.

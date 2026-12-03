@@ -145,7 +145,9 @@ internal/gamecli/
 
 当 `game.yaml` 记录 `origin.kind: template` 时，`game check`、编辑器的问题面板以及编辑器 MCP 的 `game_check` 工具会对字节相同的规则和数据文件、项目名称与窗口标题，以及字节相同的 `README.md` 和 `CREDITS.md` 给出建议性的残留警告。`origin.keep` 可以有意关闭 `rules`、`data`、`name`、`readme` 或 `credits`。来源按 `path` 解析，省略 `path` 时按模块 `source` 解析。若同时填写了两个字段且 `source` 指向内置模板，`path` 必须指向同一个模板。其他来源类型、未知模板和相互冲突的模板标识不会产生残留警告。
 
-模板卡片可以显示封面图。在编辑器的开始界面上，`editor.ProjectTemplate.Cover` 是绘制在卡片色块上的图片 URI；没有封面的模板仍显示色块。在网站的作品展示页上，`website/src/content/showcase.ts` 中的 `ShowcaseEntry` 可以带一个可选的 `cover` 图片和一个可选的 `preview` 片段：封面延迟加载，片段静音并声明为 `preload="none"`，只有在指针停在卡片上或焦点位于卡片内时才会下载和播放，离开后暂停。目前还没有模板附带封面或片段；从每个模板的确定性运行中捕获它们由 #1962 跟踪。
+模板卡片可以显示封面图。模板在 `template.yaml` 中用 `cover` 声明它，即模板目录内的一个 PNG，由 `templatemeta.ReadCover` 检查：尺寸为 1280x720（竖屏模板为 720x1280），且不能是空白图。声明的封面缺失、空白或尺寸不对的模板，会像清单损坏的模板一样被 `game new -list` 和开始界面略去并报告。在编辑器的开始界面上，`editor.ProjectTemplate.Cover` 存放封面的 PNG，绘制在卡片色块上；没有封面的模板仍显示色块。在网站的作品展示页上，`website/src/content/showcase.ts` 中的 `ShowcaseEntry` 可以带一个可选的 `cover` 图片和一个可选的 `preview` 片段：封面延迟加载，片段静音并声明为 `preload="none"`，只有在指针停在卡片上或焦点位于卡片内时才会下载和播放，离开后暂停。
+
+封面来自模板自身的确定性运行，而不是手工截图：模板的[商店截图计划](shipping.md#商店截图计划)中有一个名为 `gallery` 的镜头，由 `go tool game capture -shot gallery` 渲染。该镜头遵循图库规则：恰好一个尺寸，1280x720 或 720x1280；只显示游戏本身，不带调试叠加层或编辑器界面；所有像素同色的帧被视为空白而拒绝；`frame` 或 `time` 晚于其输入录像的结束，或晚于本局结束（其 `StepFunc` 返回 `storecapture.ErrRunEnded`，例如游戏结束时），会被拒绝并给出结束时的步数。目前还没有模板附带封面或片段；各模板的捕获计划与封面、封面与计划不一致时失败的 CI 任务，以及悬停片段，由 #1962 跟踪。
 
 ## 模板简报
 

@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io/fs"
 	"maps"
 	"os"
@@ -172,6 +175,41 @@ func TestTemplateListReportsABrokenManifest(t *testing.T) {
 		errs := stderr.String()
 		if !strings.Contains(errs, "template broken: template.yaml:5:") || !strings.Contains(errs, "genre") || !strings.Contains(errs, `template mismatched: template.yaml: id is "another", want the template's name "mismatched"`) || !strings.Contains(errs, "template missing:") {
 			t.Errorf("json=%v: stderr %q, want the broken genre, mismatched id and missing manifest", asJSON, errs)
+		}
+	}
+}
+
+// A template's gallery cover is read with its manifest, and a declared cover that is missing, blank or of the wrong size leaves the template out like a broken manifest does.
+func TestTemplateCover(t *testing.T) {
+	const manifest = "version: 1\nid: %s\ntitle: {en: Covered}\nsummary: {en: A covered template}\ngenre: puzzle\ndimension: 2d\norientation: landscape\nplayers: {min: 1, max: 1}\ncover: cover.png\n"
+	cover := func(w, h int, blank bool) []byte {
+		img := image.NewNRGBA(image.Rect(0, 0, w, h))
+		if !blank {
+			img.SetNRGBA(1, 1, color.NRGBA{G: 255, A: 255})
+		}
+		var b bytes.Buffer
+		if err := png.Encode(&b, img); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	good := cover(1280, 720, false)
+	covered := loadProjectTemplate("covered", templateModuleRoot+"/covered", fstest.MapFS{
+		templatemeta.File: {Data: fmt.Appendf(nil, manifest, "covered")},
+		"cover.png":       {Data: good},
+	})
+	if covered.manifestErr != nil || !bytes.Equal(covered.cover, good) {
+		t.Fatalf("covered: cover %d bytes, error %v; want the 1280x720 cover", len(covered.cover), covered.manifestErr)
+	}
+	for name, files := range map[string]fstest.MapFS{
+		"missing": {},
+		"blank":   {"cover.png": {Data: cover(1280, 720, true)}},
+		"small":   {"cover.png": {Data: cover(640, 360, false)}},
+	} {
+		files[templatemeta.File] = &fstest.MapFile{Data: fmt.Appendf(nil, manifest, name)}
+		tmpl := loadProjectTemplate(name, templateModuleRoot+"/"+name, files)
+		if tmpl.manifestErr == nil || !strings.Contains(tmpl.manifestErr.Error(), "cover") {
+			t.Errorf("%s: manifestErr = %v, want a cover error", name, tmpl.manifestErr)
 		}
 	}
 }

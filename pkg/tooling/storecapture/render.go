@@ -23,11 +23,13 @@ import (
 
 const defaultRenderStepRate = 60
 
+// ErrRunEnded is what a StepFunc returns, or wraps, when the game's run ends before the shot's frame: Render then fails the shot with the step the run ended at and the frame it declared.
+var ErrRunEnded = errors.New("the run ended")
+
 // CaptureFunc renders the current scene state for shot at size and returns a PNG image.
 type CaptureFunc func(ctx context.Context, shot Shot, size Size, scene *sceneformat.BuiltScene, step int) ([]byte, error)
 
-// StepFunc runs once per fixed simulation step inside Render, after the optional replay.Player
-// and sceneformat.BuiltScene have stepped.
+// StepFunc runs once per fixed simulation step inside Render, after the optional replay.Player and sceneformat.BuiltScene have stepped. It returns an error wrapping ErrRunEnded when the game's run is over, such as on a game over screen, so a shot whose frame comes later fails instead of capturing it.
 type StepFunc func(shot Shot, step int, dt time.Duration, scene *sceneformat.BuiltScene, input replay.ActionSource) error
 
 type renderConfig struct {
@@ -253,6 +255,9 @@ func renderShot(ctx context.Context, shot Shot, cfg renderConfig, resolver scene
 	} else if shot.Time != nil {
 		targetSteps = int(math.Round(*shot.Time * float64(rate)))
 	}
+	if player != nil && targetSteps > player.TotalSteps() {
+		return fmt.Errorf("frame %d is after the recording %s ends at step %d", targetSteps, shot.Recording, player.TotalSteps())
+	}
 
 	// Prepare optional deterministic eight_direction movers so recorded movement inputs move scene objects.
 	movers := collectEightDirectionMovers(built)
@@ -338,6 +343,11 @@ func renderShot(ctx context.Context, shot Shot, cfg renderConfig, resolver scene
 				if err := checkPNGBytes(data, rel, size); err != nil {
 					return nil, err
 				}
+				if shot.Name == GalleryShot {
+					if err := CheckGalleryPNG(data, rel); err != nil {
+						return nil, fmt.Errorf("frame %d: %w", stepIndex, err)
+					}
+				}
 				outputs = append(outputs, renderedOutput{relPath: rel, data: data})
 			}
 			return intermediateFrameRGBA, nil
@@ -351,14 +361,21 @@ func renderShot(ctx context.Context, shot Shot, cfg renderConfig, resolver scene
 	})
 	_, err = sess.Wait()
 	stopOnCancel()
+	if stepErr != nil {
+		if errors.Is(stepErr, ErrRunEnded) {
+			at := "before"
+			if stepIndex >= targetSteps {
+				at = "at"
+			}
+			return fmt.Errorf("the run ended at step %d, %s frame %d: %w", stepIndex, at, targetSteps, stepErr)
+		}
+		return stepErr
+	}
 	if err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
-	}
-	if stepErr != nil {
-		return stepErr
 	}
 
 	for _, item := range outputs {

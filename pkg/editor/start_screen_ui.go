@@ -1040,12 +1040,12 @@ func startTemplatesSectionView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 
 // startTemplateCoverNodes fills a template card's swatch with the template's gallery cover, or returns no nodes when the template declares none so the swatch color shows.
 func startTemplateCoverNodes(tmpl ProjectTemplate) []core.Node {
-	if tmpl.Cover == "" {
+	if len(tmpl.Cover) == 0 {
 		return nil
 	}
 	return []core.Node{core.Image{
 		TestID:     "start-template-cover-" + tmpl.Name,
-		Source:     core.ImageSource{URI: tmpl.Cover},
+		Source:     core.ImageSource{Data: tmpl.Cover},
 		ResizeMode: core.Cover,
 		Style: core.Style{
 			Position: core.Absolute,

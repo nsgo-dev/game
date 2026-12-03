@@ -27,4 +27,4 @@ What a project template is, beyond its files, was written by hand in three place
 
 - Adding or editing a template's `template.yaml` also requires refreshing `website/src/content/showcase.templates.generated.ts` with `bun run generate:showcase` and updating `internal/gamecli/testdata/new_list.golden.json` (`UPDATE_GOLDEN=1`); `docs/en/templates.md` and `docs/zh/templates.md` document this workflow, and CI fails when either drifts.
 - The genre vocabulary is closed: a template with a new genre adds it to `Genres`, to the `schema` enum tag of `Manifest.Genre`, and to `pkg/editor/locales/{en,zh}.yaml` in the same change, and regenerates the schema.
-- Covers are not mapped onto the Start Screen yet: `Manifest.Cover` is a path relative to the template, while `ProjectTemplate.Cover` is a URI, and no template ships a cover (#1962).
+- `loadProjectTemplate` reads the cover a manifest declares with `templatemeta.ReadCover` and passes its PNG bytes to `ProjectTemplate.Cover`; no template ships a cover yet ([template gallery media](2026-11-28-template-gallery-media.md), #1962).
