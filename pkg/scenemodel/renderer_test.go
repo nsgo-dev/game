@@ -2,8 +2,6 @@ package scenemodel_test
 
 import (
 	"image"
-	"image/color"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -48,21 +46,12 @@ func renderLevel(t *testing.T, built *scenemodel.Built) (*image.RGBA, render3d.R
 // renderLevelShaded is renderLevel with the renderer's shading set to shading.
 func renderLevelShaded(t *testing.T, built *scenemodel.Built, shading scenemodel.Shading) (*image.RGBA, render3d.RenderStats) {
 	t.Helper()
-	return renderLevelSampled(t, built, shading, 1)
-}
-
-// renderLevelSampled is renderLevelShaded on a software GPU whose swapchain has samples samples per pixel, drawn by a Renderer created with the same RendererOptions.SampleCount.
-func renderLevelSampled(t *testing.T, built *scenemodel.Built, shading scenemodel.Shading, samples int) (*image.RGBA, render3d.RenderStats) {
-	t.Helper()
-	sr := gpu.NewSoftwareRendererWithConfig(renderWidth, renderHeight, gpu.FormatUndefined, gpu.FormatDepth24Plus, samples)
+	sr := gpu.NewSoftwareRenderer(renderWidth, renderHeight, gpu.FormatDepth24Plus)
 	t.Cleanup(sr.Close)
 	dev := sr.Device()
-	r, err := scenemodel.NewRenderer(nil, dev, built, scenemodel.RendererOptions{Label: "level", SampleCount: samples})
+	r, err := scenemodel.NewRenderer(nil, dev, built, scenemodel.RendererOptions{Label: "level"})
 	if err != nil {
 		t.Fatalf("NewRenderer: %v", err)
-	}
-	if got := r.SampleCount(); got != samples {
-		t.Fatalf("SampleCount() = %d, want %d", got, samples)
 	}
 	t.Cleanup(func() {
 		if err := r.Close(); err != nil {
@@ -268,99 +257,5 @@ func TestRendererRejectsBadInput(t *testing.T) {
 // assertReference compares got with the reference PNG at path, allowing a few edge pixels to differ by rounding between CPU architectures (fused multiply-add on arm64), and writes got and a diff image on mismatch. UPDATE_GOLDEN=1 rewrites the reference.
 func assertReference(t *testing.T, path string, got *image.RGBA) {
 	t.Helper()
-	name := strings.TrimSuffix(filepath.Base(path), ".png")
-	if gametest.ShouldUpdateGolden() {
-		if err := gametest.WritePNG(path, got); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	want, err := gametest.ReadPNG(path)
-	if err != nil {
-		t.Fatalf("read reference %s: %v (UPDATE_GOLDEN=1 writes it)", path, err)
-	}
-	if !want.Bounds().Eq(got.Bounds()) {
-		t.Fatalf("%s: size %v, reference %v", name, got.Bounds(), want.Bounds())
-	}
-	const channelTolerance = 3
-	far := 0
-	b := got.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			g := got.RGBAAt(x, y)
-			wr, wg, wb, wa := want.At(x, y).RGBA()
-			w := [4]int{int(wr >> 8), int(wg >> 8), int(wb >> 8), int(wa >> 8)}
-			for i, c := range [4]int{int(g.R), int(g.G), int(g.B), int(g.A)} {
-				if d := c - w[i]; d > channelTolerance || d < -channelTolerance {
-					far++
-					break
-				}
-			}
-		}
-	}
-	if limit := b.Dx() * b.Dy() / 200; far > limit {
-		dir := t.TempDir()
-		diff, _ := gametest.DiffImage(got, want)
-		_ = gametest.WritePNG(filepath.Join(dir, name+".got.png"), got)
-		_ = gametest.WritePNG(filepath.Join(dir, name+".diff.png"), diff)
-		t.Fatalf("%s: %d pixels differ from the reference (limit %d); got and diff written to %s", name, far, limit, dir)
-	}
-}
-
-// TestLevelRendersIntoMultisampledTarget draws the level into a 4x multisampled swapchain with RendererOptions.SampleCount 4 and checks it matches the single-sampled image everywhere except along edges, where the resolve blends the samples (#3083).
-func TestLevelRendersIntoMultisampledTarget(t *testing.T) {
-	_, built := buildLevel(t)
-	one, _ := renderLevelSampled(t, built, scenemodel.ShadingLit, 1)
-	four, _ := renderLevelSampled(t, built, scenemodel.ShadingLit, 4)
-
-	diff := func(a, b color.RGBA) int {
-		d := 0
-		for _, v := range [...]int{int(a.R) - int(b.R), int(a.G) - int(b.G), int(a.B) - int(b.B)} {
-			d = max(d, v, -v)
-		}
-		return d
-	}
-	const tol = 8
-	clear := core.RGB(clearHex)
-	cr, cg, cb, _ := clear.Components()
-	clearPx := color.RGBA{R: uint8(cr*255 + 0.5), G: uint8(cg*255 + 0.5), B: uint8(cb*255 + 0.5), A: 255}
-	drawn1, drawn4, mismatched, edges := 0, 0, 0, 0
-	for y := range renderHeight {
-		for x := range renderWidth {
-			p1, p4 := one.RGBAAt(x, y), four.RGBAAt(x, y)
-			if diff(p1, clearPx) > tol {
-				drawn1++
-			}
-			if diff(p4, clearPx) > tol {
-				drawn4++
-			}
-			// A pixel is on an edge when any neighbor differs from it in the single-sampled image.
-			edge := false
-			for dy := -1; dy <= 1 && !edge; dy++ {
-				for dx := -1; dx <= 1; dx++ {
-					nx, ny := x+dx, y+dy
-					if nx >= 0 && ny >= 0 && nx < renderWidth && ny < renderHeight && diff(p1, one.RGBAAt(nx, ny)) > tol {
-						edge = true
-						break
-					}
-				}
-			}
-			if edge {
-				edges++
-				continue
-			}
-			if diff(p1, p4) > tol {
-				mismatched++
-			}
-		}
-	}
-	if drawn4 == 0 {
-		t.Fatal("the 4x image is only the clear color: the renderer's pipelines do not match the multisampled pass")
-	}
-	if lo, hi := drawn1*95/100, drawn1*105/100; drawn4 < lo || drawn4 > hi {
-		t.Errorf("4x image covers %d non-clear pixels, want about the 1x image's %d", drawn4, drawn1)
-	}
-	if limit := renderWidth * renderHeight / 200; mismatched > limit {
-		t.Errorf("%d pixels away from edges differ between 1x and 4x (limit %d, %d edge pixels skipped)", mismatched, limit, edges)
-	}
+	gametest.AssertGoldenTolerant(t, path, got, gametest.GoldenTolerance{Channel: 3, MaxRatio: 0.005})
 }

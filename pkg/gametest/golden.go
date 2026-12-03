@@ -524,6 +524,68 @@ func DiffImage(got, want image.Image) (diff *image.RGBA, mismatchedPixels int) {
 	return diff, mismatchedPixels
 }
 
+// GoldenTolerance controls the accepted differences for AssertGoldenTolerant.
+// Channel is the maximum per-channel 8-bit difference that still matches.
+// MaxPixels allows that many pixels beyond Channel. MaxRatio allows a fraction
+// of the compared image to differ. The larger pixel limit is used when both
+// MaxPixels and MaxRatio are set.
+type GoldenTolerance struct {
+	Channel   uint8
+	MaxPixels int
+	MaxRatio  float64
+}
+
+// DiffImageTolerant compares got and want with a per-channel tolerance and
+// marks only pixels beyond that tolerance in the returned visual diff.
+func DiffImageTolerant(got, want image.Image, channel uint8) (diff *image.RGBA, mismatchedPixels int) {
+	var gw, gh, ww, wh int
+	var gb, wb image.Rectangle
+	if got != nil {
+		gb = got.Bounds()
+		gw, gh = gb.Dx(), gb.Dy()
+	}
+	if want != nil {
+		wb = want.Bounds()
+		ww, wh = wb.Dx(), wb.Dy()
+	}
+	w := max(gw, ww)
+	h := max(gh, wh)
+	diff = image.NewRGBA(image.Rect(0, 0, w, h))
+	magenta := color.RGBA{R: 255, G: 0, B: 255, A: 255}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			inGot := x < gw && y < gh
+			inWant := x < ww && y < wh
+			if !inGot || !inWant {
+				mismatchedPixels++
+				diff.SetRGBA(x, y, magenta)
+				continue
+			}
+			gr, gg, gbVal, ga := got.At(gb.Min.X+x, gb.Min.Y+y).RGBA()
+			wr, wg, wbVal, wa := want.At(wb.Min.X+x, wb.Min.Y+y).RGBA()
+			valuesGot := [4]uint8{uint8(gr >> 8), uint8(gg >> 8), uint8(gbVal >> 8), uint8(ga >> 8)}
+			valuesWant := [4]uint8{uint8(wr >> 8), uint8(wg >> 8), uint8(wbVal >> 8), uint8(wa >> 8)}
+			mismatch := false
+			for i := range valuesGot {
+				delta := int(valuesGot[i]) - int(valuesWant[i])
+				if delta > int(channel) || delta < -int(channel) {
+					mismatch = true
+					break
+				}
+			}
+			if mismatch {
+				mismatchedPixels++
+				diff.SetRGBA(x, y, magenta)
+				continue
+			}
+			lum := (299*(gr>>8) + 587*(gg>>8) + 114*(gbVal>>8)) / 1000
+			dim := uint8(lum / 3)
+			diff.SetRGBA(x, y, color.RGBA{R: dim, G: dim, B: dim, A: uint8(ga >> 8)})
+		}
+	}
+	return diff, mismatchedPixels
+}
+
 // ShouldUpdateGolden reports whether golden updates are enabled via the
 // -update-golden flag or the UPDATE_GOLDEN environment variable.
 func ShouldUpdateGolden() bool {
@@ -673,6 +735,57 @@ func AssertGoldenAt(t testing.TB, goldenPath string, got image.Image) {
 	}
 	t.Fatalf("golden mismatch for %s: %d mismatched pixel(s) (got=%s diff=%s; re-run with -update-golden or UPDATE_GOLDEN=1 if intentional)",
 		goldenPath, mismatched, gotPath, diffPath)
+}
+
+// AssertGoldenTolerant compares got against goldenPath using tol. Pixels
+// outside tol are accepted up to the larger of MaxPixels and MaxRatio of the
+// image. On failure, the actual and diff PNGs are written beside the golden or
+// under GOLDEN_DIFF_DIR, matching AssertGoldenAt.
+func AssertGoldenTolerant(t testing.TB, goldenPath string, got image.Image, tol GoldenTolerance) {
+	t.Helper()
+	if got == nil {
+		t.Fatal("gametest: got image is nil")
+	}
+	if ShouldUpdateGolden() {
+		if err := WritePNG(goldenPath, got); err != nil {
+			t.Fatal(err)
+		}
+		gotPath, diffPath := goldenFailurePaths(goldenPath)
+		_ = os.Remove(gotPath)
+		_ = os.Remove(diffPath)
+		return
+	}
+	want, err := ReadPNG(goldenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotPNG, err := roundTripPNG(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diff, mismatched := DiffImageTolerant(gotPNG, want, tol.Channel)
+	pixels := gotPNG.Bounds().Dx() * gotPNG.Bounds().Dy()
+	allowed := tol.MaxPixels
+	if tol.MaxRatio > 0 {
+		ratioPixels := int(math.Floor(float64(pixels) * tol.MaxRatio))
+		if ratioPixels > allowed {
+			allowed = ratioPixels
+		}
+	}
+	gotPath, diffPath := goldenFailurePaths(goldenPath)
+	if mismatched <= allowed {
+		_ = os.Remove(gotPath)
+		_ = os.Remove(diffPath)
+		return
+	}
+	if err := WritePNG(gotPath, got); err != nil {
+		t.Fatal(err)
+	}
+	if err := WritePNG(diffPath, diff); err != nil {
+		t.Fatal(err)
+	}
+	t.Fatalf("golden mismatch for %s: %d pixels differ beyond channel tolerance %d (limit %d); got=%s diff=%s",
+		goldenPath, mismatched, tol.Channel, allowed, gotPath, diffPath)
 }
 
 // AssertOpsGolden rasterizes d with RenderOps and asserts the resulting image

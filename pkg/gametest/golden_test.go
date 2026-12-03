@@ -637,3 +637,51 @@ func TestAssertGoldenAtPersistsFailureImages(t *testing.T) {
 		}
 	})
 }
+
+func TestDiffImageTolerant(t *testing.T) {
+	want := image.NewRGBA(image.Rect(0, 0, 2, 1))
+	got := image.NewRGBA(image.Rect(0, 0, 2, 1))
+	want.SetRGBA(0, 0, color.RGBA{R: 100, G: 100, B: 100, A: 255})
+	want.SetRGBA(1, 0, color.RGBA{R: 100, G: 100, B: 100, A: 255})
+	got.SetRGBA(0, 0, color.RGBA{R: 103, G: 100, B: 100, A: 255})
+	got.SetRGBA(1, 0, color.RGBA{R: 110, G: 100, B: 100, A: 255})
+	diff, mismatched := gametest.DiffImageTolerant(got, want, 3)
+	if mismatched != 1 {
+		t.Fatalf("mismatched = %d, want 1", mismatched)
+	}
+	if diff.RGBAAt(0, 0) == (color.RGBA{R: 255, G: 0, B: 255, A: 255}) {
+		t.Fatal("pixel within channel tolerance was marked as a mismatch")
+	}
+	if diff.RGBAAt(1, 0) != (color.RGBA{R: 255, G: 0, B: 255, A: 255}) {
+		t.Fatal("pixel beyond channel tolerance was not marked as a mismatch")
+	}
+}
+
+func TestAssertGoldenTolerantPersistsFailureImages(t *testing.T) {
+	t.Setenv("UPDATE_GOLDEN", "")
+	t.Setenv("GOLDEN_DIFF_DIR", "")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "frame.png")
+	want := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	got := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	got.SetRGBA(1, 1, color.RGBA{R: 255, A: 255})
+	if err := gametest.WritePNG(path, want); err != nil {
+		t.Fatal(err)
+	}
+	failed, msg := runFailingSubtest(t, func(tb testing.TB) {
+		gametest.AssertGoldenTolerant(tb, path, got, gametest.GoldenTolerance{Channel: 3})
+	})
+	if !failed {
+		t.Fatal("expected AssertGoldenTolerant to fail")
+	}
+	m := failurePathsRe.FindStringSubmatch(msg)
+	if len(m) != 3 {
+		t.Fatalf("failure message missing artifact paths: %q", msg)
+	}
+	if _, err := os.Stat(m[1]); err != nil {
+		t.Fatalf("got artifact missing after sub-test: %v", err)
+	}
+	if _, err := os.Stat(m[2]); err != nil {
+		t.Fatalf("diff artifact missing after sub-test: %v", err)
+	}
+}

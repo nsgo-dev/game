@@ -5,7 +5,6 @@ import (
 	"image"
 	"math"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -866,43 +865,7 @@ func TestTimeline3DShotGolden(t *testing.T) {
 
 func assertGolden3D(t *testing.T, path string, got *image.RGBA) {
 	t.Helper()
-	name := strings.TrimSuffix(filepath.Base(path), ".png")
-	if gametest.ShouldUpdateGolden() {
-		if err := gametest.WritePNG(path, got); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	want, err := gametest.ReadPNG(path)
-	if err != nil {
-		t.Fatalf("read reference %s: %v (UPDATE_GOLDEN=1 writes it)", path, err)
-	}
-	if !want.Bounds().Eq(got.Bounds()) {
-		t.Fatalf("%s: size %v, reference %v", name, got.Bounds(), want.Bounds())
-	}
-	const channelTolerance = 3
-	far := 0
-	b := got.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			g := got.RGBAAt(x, y)
-			wr, wg, wb, wa := want.At(x, y).RGBA()
-			w := [4]int{int(wr >> 8), int(wg >> 8), int(wb >> 8), int(wa >> 8)}
-			for i, c := range [4]int{int(g.R), int(g.G), int(g.B), int(g.A)} {
-				if d := c - w[i]; d > channelTolerance || d < -channelTolerance {
-					far++
-					break
-				}
-			}
-		}
-	}
-	if limit := b.Dx() * b.Dy() / 200; far > limit {
-		dir := t.TempDir()
-		diff, _ := gametest.DiffImage(got, want)
-		_ = gametest.WritePNG(filepath.Join(dir, name+".got.png"), got)
-		_ = gametest.WritePNG(filepath.Join(dir, name+".diff.png"), diff)
-		t.Fatalf("%s: %d pixels differ from reference (limit %d); got and diff written to %s", name, far, limit, dir)
-	}
+	gametest.AssertGoldenTolerant(t, path, got, gametest.GoldenTolerance{Channel: 3, MaxRatio: 0.005})
 }
 
 func isFiniteVec3(v math3d.Vec3) bool {
