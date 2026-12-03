@@ -19,6 +19,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/resource"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -116,6 +117,10 @@ const (
 	FieldSkeletalRig = "skeletal rig"
 	// FieldSound is a sound resource or audio path referenced by an object's sound emitter or "sound" component.
 	FieldSound = "sound"
+	// FieldComponentScene is a .scene.yaml path referenced by a component's FieldScene field.
+	FieldComponentScene = "component scene"
+	// FieldComponentResource is a resource file path referenced by a component's FieldResource field.
+	FieldComponentResource = "component resource"
 	// FieldScreen is a *.screen.yaml fragment path referenced by a *.screen.yaml node.
 	FieldScreen = "screen"
 	// FieldScreenSprite is a sprite image or atlas path referenced by a *.screen.yaml node.
@@ -278,6 +283,7 @@ type Project struct {
 
 	fsys       fs.FS
 	dataTables *datatable.Registry
+	components *sceneformat.ComponentRegistry
 	// paths are every file in the scanned directory, in path order, and exists marks them.
 	paths  []string
 	exists map[string]bool
@@ -326,11 +332,14 @@ type scannedPack struct {
 	files []string
 }
 
-// ScanOptions configures ScanWith and PlanRenameTextKeyWith.
+// ScanOptions configures ScanWith, PlanMoveWith and PlanRenameTextKeyWith.
 type ScanOptions struct {
 	// DataTables binds YAML file patterns to Go row types so columns tagged `,textkey`
 	// are included in Project.TextKeys and rewritten by PlanRenameTextKeyWith.
 	DataTables *datatable.Registry
+	// Components declares registered scene component types so FieldScene and FieldResource
+	// component fields are scanned and rewritten according to their declared kinds.
+	Components *sceneformat.ComponentRegistry
 }
 
 // Scan walks fsys, such as os.DirFS of a game's directory, and reads every file the package comment lists for its references, uids and project indexes. Directories whose names start with "." or "_", and those named testdata, are skipped, as the go command skips them. A file that does not parse is skipped; game check reports it. Scan returns an error only when fsys's root cannot be read.
@@ -343,6 +352,7 @@ func ScanWith(fsys fs.FS, opts ScanOptions) (*Project, error) {
 	p := &Project{
 		fsys:           fsys,
 		dataTables:     opts.DataTables,
+		components:     opts.Components,
 		exists:         make(map[string]bool),
 		dirs:           make(map[string]bool),
 		files:          make(map[string]*File),
@@ -423,7 +433,7 @@ func ScanWith(fsys fs.FS, opts ScanOptions) (*Project, error) {
 	for changed := true; changed; {
 		changed = false
 		for _, r := range p.Refs {
-			if (r.Field == FieldScene || r.Field == FieldInherits || r.Field == FieldAutoloadScene || r.Field == FieldSceneTile) && slices.Contains(pending, r.Target) {
+			if (r.Field == FieldScene || r.Field == FieldComponentScene || r.Field == FieldInherits || r.Field == FieldAutoloadScene || r.Field == FieldSceneTile) && slices.Contains(pending, r.Target) {
 				pending = slices.DeleteFunc(pending, func(s string) bool { return s == r.Target })
 				p.readYAML(r.Target, true)
 				changed = true
@@ -907,6 +917,7 @@ func (p *Project) prefabRefs(f *File, doc *yaml.Node) {
 	p.ref(f, field(field(doc, "particles"), "effect"), FieldParticles)
 	p.skeletalComponentRef(f, doc)
 	p.soundEmitterRefs(f, doc)
+	p.componentFieldRefs(f, field(doc, "components"))
 	for _, l := range items(field(doc, "layers")) {
 		p.tilemapRefs(f, field(l, "tilemap"))
 		p.objectRefs(f, field(l, "objects"), 0)
@@ -1225,13 +1236,25 @@ func isKnownProjectYAMLRef(v string) bool {
 		".prefab.yaml", ".prefab.yml",
 		".scene.yaml", ".scene.yml",
 		".material.yaml", ".material.yml",
+		".curve.yaml", ".curve.yml",
+		".gradient.yaml", ".gradient.yml",
+		".animation.yaml", ".animation.yml",
+		".theme.yaml", ".theme.yml",
+		".buslayout.yaml", ".buslayout.yml",
+		".physicsmaterial.yaml", ".physicsmaterial.yml",
+		".animgraph.yaml", ".animgraph.yml",
+		".sound.yaml", ".sound.yml",
+		".music.yaml", ".music.yml",
+		".labelstyle.yaml", ".labelstyle.yml",
 		".tileset.yaml", ".tileset.yml",
 		".terrain.yaml", ".terrain.yml",
 		".cutscene.yaml", ".cutscene.yml",
 		".screen.yaml", ".screen.yml",
 		".states.yaml", ".states.yml",
 		".gridmap.yaml", ".gridmap.yml",
+		".foliage.yaml", ".foliage.yml",
 		".particles.yaml", ".particles.yml",
+		".effect.yaml", ".effect.yml",
 		".skel.yaml", ".skel.yml",
 	} {
 		if strings.HasSuffix(lower, suf) {
@@ -1444,6 +1467,7 @@ func (p *Project) sceneRefs(f *File, doc *yaml.Node) {
 		p.ref(f, field(field(kv[1], "lightProbeGrid"), "data"), FieldLightProbeGrid)
 		p.skeletalComponentRef(f, kv[1])
 		p.soundEmitterRefs(f, kv[1])
+		p.componentFieldRefs(f, field(kv[1], "components"))
 	}
 	p.sceneParameterDeclRefs(f, field(doc, "parameters"))
 	for _, l := range items(field(doc, "layers")) {
@@ -1521,6 +1545,7 @@ func (p *Project) objectRefs(f *File, objs *yaml.Node, depth int) {
 		p.ref(f, field(field(o, "lightProbeGrid"), "data"), FieldLightProbeGrid)
 		p.skeletalComponentRef(f, o)
 		p.soundEmitterRefs(f, o)
+		p.componentFieldRefs(f, field(o, "components"))
 		for _, kv := range pairs(field(o, "overrides")) {
 			if pf := field(kv[1], "prefab"); p.isPrefabFileRef(f.Root, pf) {
 				p.ref(f, pf, FieldPrefab)
@@ -1536,6 +1561,7 @@ func (p *Project) objectRefs(f *File, objs *yaml.Node, depth int) {
 			p.ref(f, field(field(kv[1], "lightProbeGrid"), "data"), FieldLightProbeGrid)
 			p.skeletalComponentRef(f, kv[1])
 			p.soundEmitterRefs(f, kv[1])
+			p.componentFieldRefs(f, field(kv[1], "components"))
 		}
 		p.objectRefs(f, field(o, "children"), depth+1)
 	}
@@ -1552,6 +1578,84 @@ func (p *Project) soundEmitterRefs(f *File, obj *yaml.Node) {
 	comps := field(obj, "components")
 	snd := field(comps, "sound")
 	p.ref(f, field(snd, "sound"), FieldSound)
+}
+
+// componentFieldRefs records scene and resource file references written in an object's or override's components mapping.
+// When ScanOptions.Components registers the component type, only its declared FieldScene and FieldResource fields are recorded.
+// Otherwise, scalar string fields holding known project scene/resource paths, indexed paths, or existing project files are recorded so CLI tools such as game mv and game index rewrite them without needing the game's Go registry.
+func (p *Project) componentFieldRefs(f *File, comps *yaml.Node) {
+	for _, compKV := range pairs(comps) {
+		compName := compKV[0].Value
+		compNode := deref(compKV[1])
+		if compNode == nil || compNode.Kind != yaml.MappingNode {
+			continue
+		}
+		if p.components != nil {
+			if ct, ok := p.components.Lookup(compName); ok {
+				for _, fKV := range pairs(compNode) {
+					fname := fKV[0].Value
+					if (compName == "animator" && fname == "states") || (compName == "skeletal" && fname == "rig") || (compName == "sound" && fname == "sound") {
+						continue
+					}
+					fieldDef, ok := ct.Field(fname)
+					if !ok {
+						continue
+					}
+					switch fieldDef.Kind {
+					case sceneformat.FieldScene:
+						p.ref(f, fKV[1], FieldComponentScene)
+					case sceneformat.FieldResource:
+						p.ref(f, fKV[1], FieldComponentResource)
+					}
+				}
+				continue
+			}
+		}
+		for _, fKV := range pairs(compNode) {
+			fname := fKV[0].Value
+			if (compName == "animator" && fname == "states") || (compName == "skeletal" && fname == "rig") || (compName == "sound" && fname == "sound") {
+				continue
+			}
+			n := deref(fKV[1])
+			if n == nil || n.Kind != yaml.ScalarNode || n.Value == "" || (n.Tag != "" && n.Tag != "!!str") {
+				continue
+			}
+			if !validPath(n.Value) || hasVolume(n.Value) || hasScheme(n.Value) {
+				continue
+			}
+			if isSceneName(n.Value) {
+				p.ref(f, n, FieldComponentScene)
+				continue
+			}
+			target := path.Join(f.Root, n.Value)
+			_, indexed := p.indexes[f.Root].Lookup(strings.TrimPrefix(target, rootPrefix(f.Root)))
+			if isKnownProjectYAMLRef(n.Value) || indexed || (p.exists[target] && p.isComponentResourceFile(target)) {
+				p.ref(f, n, FieldComponentResource)
+			}
+		}
+	}
+}
+
+func (p *Project) isComponentResourceFile(target string) bool {
+	if p.IsAsset(target) {
+		return true
+	}
+	base := strings.ToLower(path.Base(target))
+	switch base {
+	case project.FileName, project.NSGoFileName, "mod.yaml", "mod.yml", "plugin.yaml", "plugin.yml", "index.yaml", "index.yml":
+		return false
+	}
+	lower := strings.ToLower(target)
+	if strings.HasSuffix(lower, ".import.yaml") || strings.HasSuffix(lower, ".import.yml") ||
+		strings.HasSuffix(lower, ".source.yaml") || strings.HasSuffix(lower, ".source.yml") {
+		return false
+	}
+	switch strings.ToLower(path.Ext(lower)) {
+	case ".yaml", ".yml", ".json", ".tmj", ".tmx", ".ldtk", ".hdr", ".svg", ".exr", ".dds", ".tga":
+		return true
+	default:
+		return false
+	}
 }
 
 // screenRefs records fragment screen paths, sprite path references, and localization key usages

@@ -262,7 +262,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	if err != nil {
 		return nil, fmt.Errorf("assetcheck: %w", err)
 	}
-	if c.refs, err = refs.Scan(fsys); err != nil {
+	if c.refs, err = refs.ScanWith(fsys, refs.ScanOptions{Components: opts.Components}); err != nil {
 		return nil, fmt.Errorf("assetcheck: %w", err)
 	}
 	c.otherYAMLs = otherYAMLs

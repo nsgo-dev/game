@@ -195,8 +195,29 @@ func fieldSchema(f Field) *jsonschema.Schema {
 		fs.Items = eventPageSchema()
 	case FieldColor:
 		fs.Types = []jsonschema.Type{jsonschema.TypeString}
+		fs.Description = appendFormatNote(f.Doc, "CSS color, such as #rrggbb, #rrggbbaa or rgba(r, g, b, a).")
+	case FieldObject:
+		fs.Types = []jsonschema.Type{jsonschema.TypeString}
+		fs.Description = appendFormatNote(f.Doc, "Object ID in the same scene (relative ID inside an instanced scene).")
+	case FieldScene:
+		fs.Types = []jsonschema.Type{jsonschema.TypeString}
+		fs.Description = appendFormatNote(f.Doc, "Project-relative path to a .scene.yaml file.")
+	case FieldResource:
+		fs.Types = []jsonschema.Type{jsonschema.TypeString}
+		note := "Project-relative path to a resource file."
+		if f.ResourceKind != "" {
+			note = fmt.Sprintf("Project-relative path to a %s resource file.", f.ResourceKind)
+		}
+		fs.Description = appendFormatNote(f.Doc, note)
 	}
 	return fs
+}
+
+func appendFormatNote(doc, note string) string {
+	if doc == "" {
+		return note
+	}
+	return doc + " (" + note + ")"
 }
 
 func pointProperties() []jsonschema.Property {
@@ -239,6 +260,11 @@ func schemaDefault(f Field) any {
 		return nil
 	}
 	switch v := norm.(type) {
+	case string:
+		if v == "" && (f.Kind == FieldObject || f.Kind == FieldScene || f.Kind == FieldResource) {
+			return nil
+		}
+		return v
 	case float64:
 		return normZero64(v)
 	case []string:

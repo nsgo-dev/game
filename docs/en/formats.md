@@ -991,7 +991,7 @@ shots:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.scene.yaml`, such as `scenes/cave_room.scene.yaml` | `version: 1`, `version: 2` (instancing, inheritance, glTF models, particle emitters, layered tilemaps, LDtk levels), `version: 3` (parallax and repeating layers, tilemap offsets), or `version: 4` (3D lights with `lightMask`/`shadowMask`, scene environment, 3D cameras, reflection probes, light probe grids, local fog volumes, 3D terrains, layer/object `lightMask`, per-object `castShadow`, `layers`, `visibilityRange`, `skipOcclusion`, `extraCullMargin`); built-in physics components `version: 1`; built-in 2D lighting components `version: 2` (`version: 1` backward-compatible); built-in 2D navigation region component `version: 1`; built-in virtual camera components `vcam` / `vcam_trigger` `version: 1` | `sceneformat.Parse`, `sceneformat.Encode` | [Editor & Scene Format](editor.md); schemas `https://nsgo.games/schemas/scene.v1.json`, `scene.v2.json`, `scene.v3.json` and `scene.v4.json` |
+| `*.scene.yaml`, such as `scenes/cave_room.scene.yaml` | `version: 1`, `version: 2` (instancing, inheritance, glTF models, particle emitters, layered tilemaps, LDtk levels), `version: 3` (parallax and repeating layers, tilemap offsets), or `version: 4` (3D lights with `lightMask`/`shadowMask`, scene environment, 3D cameras, reflection probes, light probe grids, local fog volumes, 3D terrains, per-object `castShadow`, `layers`, `visibilityRange`, `skipOcclusion`, `extraCullMargin`); built-in physics components `version: 1`; built-in 2D lighting components `version: 1`; built-in 2D navigation region component `version: 1`; built-in virtual camera components `vcam` / `vcam_trigger` `version: 1`; typed component fields include `FieldObject`, `FieldScene`, `FieldResource` (with `ResourceKind`), and `FieldColor` (CSS color) | `sceneformat.Parse`, `sceneformat.Encode` | [Editor & Scene Format](editor.md); schemas `https://nsgo.games/schemas/scene.v1.json`, `scene.v2.json`, `scene.v3.json` and `scene.v4.json` (with `ObjectRef`, `SceneRef` and `ResourceRef` definitions) |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/scene.v1.json
@@ -1049,8 +1049,6 @@ nodes:
         sizeMode: fit_text
         height: 16
         textKey: hud.coins
-        bind:
-          visible: hud.showScore
   - id: touch
     type: container
     deviceClasses:
@@ -1068,8 +1066,6 @@ nodes:
         textKey: hud.jump
         touchHitSize: 64
 ```
-
-`bind` maps supported node properties to registered dotted game-value paths. Every node supports `visible`; `label`, `button`, and `touch_button` support `text`; `button`, `touch_button`, `slider`, `toggle`, and `text_field` support `enabled`; `sprite_row` supports `count`; `image_progress`, `progress_bar`, and `slider` support `value`; and `toggle` supports `state`. A node cannot set both `textKey` and `bind.text`. `BuildScreen` validates paths against `ScreenBuildOptions.Bindings`, applies initial values, and subscribes to subsequent `Bindings.Set` calls. `BuiltScreen.Dispose` removes those subscriptions.
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
@@ -2782,52 +2778,6 @@ stops:
     intensity: 1.35
     ambientIntensity: 0.45
 ```
-
-<!-- format: placement -->
-### Placement footprints
-
-| Files | Version | Read and written by | Fields |
-| --- | --- | --- | --- |
-| Any `.yaml` file the game loads, such as `buildings.yaml` | `version: 1` | `placement.Parse`, `placement.Encode` | [placement](placement.md#footprints); schema `https://nsgo.games/schemas/placement.v1.json` |
-
-```yaml
-version: 1
-lattice: square
-footprints:
-  - name: farmhouse
-    mask:
-      - xx
-      - x.
-    rotations: [0, 1, 2, 3]
-    requires: [soil]
-    forbids: [water]
-    adjacent: [road]
-  - name: fence
-    mask:
-      - xxx
-    pivot: {x: 1, "y": 0}
-    rotations: [0, 1]
-```
-
-<!-- format: placement#layout -->
-### Placement layouts
-
-| Files | Version | Read and written by | Fields |
-| --- | --- | --- | --- |
-| A save's or a level's placed objects, such as `town.layout.yaml` | `version: 1` | `placement.ParseLayout`, `placement.EncodeLayout` | [placement](placement.md#saving) |
-
-```yaml
-version: 1
-objects:
-  - id: fence-1
-    footprint: fence
-    at: {x: 6, "y": 1}
-  - id: house-1
-    footprint: farmhouse
-    at: {x: 3, "y": 2}
-    rotation: 1
-```
-
 <!-- format: rpgdata -->
 ### RPG database
 

@@ -171,7 +171,7 @@ layers:
 同一棵树可以用三种方式加载：
 
 - `Build` 把每个 `BuiltObject` 与其 `Parent`、`Children` 关联起来，把 `World` 设为复合后的 2D 仿射变换、`WorldAlpha` 设为复合后的透明度、`WorldModulate` 设为复合后的 RGBA 着色（包含自身 `selfModulate`，但只向子对象传递 `modulate`）、`WorldVisible` 设为继承后的可见状态，并按它们绘制每个可见的精灵、骨骼和粒子发射器。复合变换带有切变（非等比缩放的父对象下有旋转的子对象）的精灵无法作为精灵绘制，`Validate` 会拒绝它，`Parse`、`Encode` 和 `Build` 因此也会拒绝；`CheckObjectTree` 对单棵树做同样的检查以及嵌套层数检查。父对象在某一轴上缩放为零（例如 `scaleX: 0`）不算切变：其子对象的精灵以零缩放绘制。没有精灵的对象则在 `World` 中保留精确矩阵。`BuiltLayer.Objects` 列出图层的顶层对象，`BuiltScene.Objects` 按 ID 索引所有对象，`BuiltScene.InGroup(group)` 按确定性构建顺序返回带有 `group` 的存活对象（稳态零分配，并随 `Instantiate` 与 `Free` 自动同步），`BuiltObject.Find(path)` 按相对斜杠路径（如 `"body/sprite"` 或 `"Body/Sprite"`）查找子节点（依次匹配精确 ID、实例化局部 ID 后缀与显示名称 `name`，并支持 `.` 与 `..`，零堆分配）。修改已构建对象的文档字段后，`BuiltObject.Sync` 会重新复合它及其后代的 `World`、`WorldAlpha`、`WorldModulate` 和 `WorldVisible` 并更新精灵、骨骼与粒子发射器，若修改会使精灵产生切变则返回 false。macOS 实机截图（图层着色与对象 `modulate`/`selfModulate`）：[染色前](../screenshots/scene-modulate/before.png)、[染色后](../screenshots/scene-modulate/after.png)。
-- `SpawnEntities(doc, world)` 为每个对象在 `entities.World` 中生成一个实体，按对象的嵌套关系在其 `Hierarchy2D` 中设置父子关系，并写入对象的局部 `Transform2D`、记录对象 ID 及所在图层的 `ObjectRef` 组件，以及在对象声明了 `groups` 时附加 `entities.Groups` 组件（自动同步到 `World` 的分组索引供 `InGroup`/`FirstInGroup` 查询）。隐藏图层的顶层对象生成时即为隐藏，因此其整棵子树在世界中不可见。通过 `SpawnEntitiesWith(doc, world, SpawnOptions{Components: reg})` 传入注册表时，会在生成前校验并解析所有组件默认值，并对每个实体调用对应组件类型的 `ComponentType.Spawn` 工厂（出错时回滚已创建的实体）。
+- `SpawnEntities(doc, world)` 为每个对象在 `entities.World` 中生成一个实体，按对象的嵌套关系在其 `Hierarchy2D` 中设置父子关系，并写入对象的局部 `Transform2D`、记录对象 ID、所在图层与实体的 `ObjectRef` 组件，以及在对象声明了 `groups` 时附加 `entities.Groups` 组件（自动同步到 `World` 的分组索引供 `InGroup`/`FirstInGroup` 查询）。隐藏图层的顶层对象生成时即为隐藏，因此其整棵子树在世界中不可见。通过 `SpawnEntitiesWith(doc, world, SpawnOptions{Components: reg})` 传入注册表时，会在生成前校验并解析所有组件默认值，先创建全部场景实体使 `FieldObject` 字段即使面对前向引用也能解析到目标对象的 `entities.Entity`，再按深度优先文档顺序对每个实体调用对应组件类型的 `ComponentType.Spawn` 工厂（任一出错都会回滚全部已创建的实体）。
 - `BuildNodes3D(doc, scene.Root())` 构建 `scene3d` 节点树：每个图层一个分组节点（带有图层的可见性），每个对象一个以其 ID 命名的节点，`UserData` 指向对应的 `ObjectDoc`，并将 `groups` 中的每一项通过 `AddTag` 写入节点标签（可直接用 `FindByTag` 查找）。`ObjectLocalTransform3D` 给出每个节点的局部变换；`rotX`、`rotY`、`rotZ` 按此顺序绕固定轴旋转，与编辑器 3D 视口使用的顺序相同。
 - `scenemodel.Build(doc, scene.Root(), assets)` 构建同样的节点树，并把每个对象 `mesh`、`model` 或 `gridMap` 的几何体和材质挂到它的节点上，用几何体设置节点的 `LocalBounds`，可直接交给 `render3d.Queue`（[scenemodel](scenemodel.md)）。
 
@@ -378,7 +378,16 @@ built.Draw(d)
 
 ### 组件类型
 
-`ComponentRegistry` 用 Go 代码显式声明场景文件可以使用的组件类型，运行时不依赖反射：每个类型的名称和说明，以及每个字段的名称、种类（`FieldBool`、`FieldInt`、`FieldFloat`、`FieldString`、`FieldStringList`、`FieldPointList`、`FieldPoint`、`FieldRect`、`FieldCircle`、`FieldPolygon` 或 `FieldBezierPoints`）、可选的允许取值 `Enum`（仅用于 `FieldString` 字段）、默认值、可选的闭区间范围、供检查器使用的可选 `Step`、说明，以及仅用于界面展示的可选 `Editor` 提示（形如 `"name"` 或 `"name:arg"`，例如 `"multiline"`、`"color"`、`"angle"`、`"angle:rad"`、`"asset:.png,.atlas.yaml"`、`"object"`、`"object:health"` 或插件绘制器 `"health.bar"`）。`Register` 会拒绝空名称或重复名称、非数值字段上的范围或步长、非 `FieldString` 字段上的 `Enum`、最小值大于最大值、`FieldInt` 上的小数范围或步长、负步长、含空白/控制字符或以 `:` 开头的 `Editor` 提示，以及种类不符或超出范围的默认值。`Field.Editor` 仅影响工具展示，不改变磁盘上的 YAML 值、运行时校验、`object_set_field` 或生成的场景 JSON Schema。
+`ComponentRegistry` 用 Go 代码显式声明场景文件可以使用的组件类型，运行时不依赖反射：每个类型的名称和说明，以及每个字段的名称、种类（`FieldBool`、`FieldInt`、`FieldFloat`、`FieldString`、`FieldStringList`、`FieldPointList`、`FieldPoint`、`FieldRect`、`FieldCircle`、`FieldPolygon`、`FieldBezierPoints`、`FieldObject`、`FieldScene`、`FieldResource` 或 `FieldColor`）、可选的允许取值 `Enum`（仅用于 `FieldString` 字段）、可选的 `ResourceKind`（仅用于 `FieldResource` 字段，例如 `"curve"`、`"material"`、`"sound"`、`"image"` 或插件资源种类 `"<plugin>.<name>"`）、默认值、可选的闭区间范围、供检查器使用的可选 `Step`、说明，以及仅用于界面展示的可选 `Editor` 提示（形如 `"name"` 或 `"name:arg"`，例如 `"multiline"`、`"color"`、`"angle"`、`"angle:rad"`、`"asset:.png,.atlas.yaml"`、`"object"`、`"object:health"` 或插件绘制器 `"health.bar"`）。`Register` 会拒绝空名称或重复名称、非数值字段上的范围或步长、非 `FieldString` 字段上的 `Enum`、非 `FieldResource` 字段上或含空白/控制字符的 `ResourceKind`、最小值大于最大值、`FieldInt` 上的小数范围或步长、负步长、含空白/控制字符或以 `:` 开头的 `Editor` 提示，以及种类不符或超出范围的默认值。`Field.Editor` 仅影响工具展示，不改变磁盘上的 YAML 值、运行时校验、`object_set_field` 或生成的场景 JSON Schema。
+
+四种引用与颜色种类为组件字段提供类型校验、工具自动重写、无需设置 `Field.Editor` 即可使用的检查器选择器以及解码后的运行时值：
+
+| 字段种类 | YAML 形式 | `Resolve` Go 类型 | 校验与工具行为 |
+| --- | --- | --- | --- |
+| `FieldObject` | 对象 ID 字符串（如 `switch_2`） | `sceneformat.ObjectRef`（`SpawnEntitiesWith` 与 `BuiltScene.Instantiate` 自动填充 `Entity` 与 `Layer`，支持前向引用） | 必须指向解析后场景中的对象；`ResolveWith` 与 `BuiltScene.Instantiate` 自动为实例内部相对 ID 加上实例前缀；`Editor.SetObjectID` 在同一步撤销中重写所有指向该对象的引用 |
+| `FieldScene` | 相对项目根的 `.scene.yaml` 路径 | `string` | 必须是以 `.scene.yaml`/`.scene.yml` 结尾的合法相对路径；`game check` 校验文件存在且可解析为场景；`refs.PlanMove`、`game mv`、`game index` 与 `Editor.MoveFile` 会自动重写路径 |
+| `FieldResource` | 相对项目根的资源文件路径 | `string` | 必须是合法相对路径；`game check` 校验文件存在且可按 `Field.ResourceKind`（若声明）解析；`refs.PlanMove`、`game mv`、`game index` 与 `Editor.MoveFile` 会自动重写路径 |
+| `FieldColor` | CSS 颜色字符串，例如 `"#ffcc00"`、`"#ffcc0080"` 或 `"rgba(255, 204, 0, 0.5)"` | `string`（未设置时为空） | 必须能被 `core.ParseColor` 解析，加载时与 `game check` 都会校验；检查器显示颜色选择框；动画 `colors` 轨道可为其打关键帧 |
 
 四种 2D 形状字段（`FieldKind.IsShape`）在对象局部坐标系下描述世界几何形状，并在 `scene.v1.json`、`scene.v2.json` 与 `scene.v3.json` 中以 `Point`、`Rect`、`Circle` 和 `Polygon` 定义发布：
 

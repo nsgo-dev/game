@@ -899,7 +899,7 @@ func (s *BuiltScene) stageUnprefixedObject(
 
 	var compPlan map[string][]resolvedSpawn
 	if world != nil && compReg != nil {
-		compPlan, err = planObjectComponentSpawns(&od, compReg)
+		compPlan, err = planObjectComponentSpawns(&od, compReg, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -1012,7 +1012,19 @@ func (s *BuiltScene) commitStagedObjects(
 			if st.parent != nil {
 				parentEntity = s.findEntity(st.parent.ID, world, signals)
 			}
-			sp, err := spawnSubtreeEntities(st.rootBO, st.layer, world, parentEntity, st.compPlan)
+			// A FieldObject naming an object outside this subtree binds to that object's entity when the scene has already spawned it.
+			fallback := func(id string) (entities.Entity, string) {
+				e := s.findEntity(id, world, signals)
+				if e == entities.Zero {
+					return entities.Zero, ""
+				}
+				layer := ""
+				if bo := s.Objects[id]; bo != nil {
+					layer = bo.Layer
+				}
+				return e, layer
+			}
+			sp, err := spawnSubtreeEntities(st.rootBO, st.layer, world, parentEntity, st.compPlan, fallback)
 			if err != nil {
 				for i := len(created) - 1; i >= 0; i-- {
 					world.Destroy(created[i])

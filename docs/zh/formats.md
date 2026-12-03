@@ -991,7 +991,7 @@ shots:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.scene.yaml`，如 `scenes/cave_room.scene.yaml` | `version: 1`、`version: 2`（实例化、继承、glTF 模型、粒子发射器、分层瓦片地图、LDtk 关卡）、`version: 3`（视差与重复图层、瓦片地图偏移）或 `version: 4`（带 `lightMask`/`shadowMask` 的 3D 光源、场景环境、3D 相机、反射探针、光照探针网格、局部雾体积、3D 地形、图层与对象 `lightMask`，以及逐对象 `castShadow`、`layers`、`visibilityRange`、`skipOcclusion`、`extraCullMargin`）；内置物理组件 `version: 1`；内置 2D 光照组件 `version: 2`（向后兼容 `version: 1`）；内置 2D 导航区域组件 `version: 1`；内置虚拟相机组件 `vcam` / `vcam_trigger` `version: 1` | `sceneformat.Parse`、`sceneformat.Encode` | [编辑器与场景格式](editor.md)；Schema 为 `https://nsgo.games/schemas/scene.v1.json`、`scene.v2.json`、`scene.v3.json` 和 `scene.v4.json` |
+| `*.scene.yaml`，如 `scenes/cave_room.scene.yaml` | `version: 1`、`version: 2`（实例化、继承、glTF 模型、粒子发射器、分层瓦片地图、LDtk 关卡）、`version: 3`（视差与重复图层、瓦片地图偏移）或 `version: 4`（带 `lightMask`/`shadowMask` 的 3D 光源、场景环境、3D 相机、反射探针、光照探针网格、局部雾体积、3D 地形，以及逐对象 `castShadow`、`layers`、`visibilityRange`、`skipOcclusion`、`extraCullMargin`）；内置物理组件 `version: 1`；内置 2D 光照组件 `version: 1`；内置 2D 导航区域组件 `version: 1`；内置虚拟相机组件 `vcam` / `vcam_trigger` `version: 1`；类型化组件字段包含 `FieldObject`、`FieldScene`、`FieldResource`（带 `ResourceKind`）与 `FieldColor`（CSS 颜色） | `sceneformat.Parse`、`sceneformat.Encode` | [编辑器与场景格式](editor.md)；Schema 为 `https://nsgo.games/schemas/scene.v1.json`、`scene.v2.json`、`scene.v3.json` 和 `scene.v4.json`（包含 `ObjectRef`、`SceneRef` 与 `ResourceRef` 定义） |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/scene.v1.json
@@ -1049,8 +1049,6 @@ nodes:
         sizeMode: fit_text
         height: 16
         textKey: hud.coins
-        bind:
-          visible: hud.showScore
   - id: touch
     type: container
     deviceClasses:
@@ -1068,8 +1066,6 @@ nodes:
         textKey: hud.jump
         touchHitSize: 64
 ```
-
-`bind` 将节点支持的属性映射到已注册的点号分隔游戏值路径。所有节点都支持 `visible`；`label`、`button` 和 `touch_button` 支持 `text`；`button`、`touch_button`、`slider`、`toggle` 和 `text_field` 支持 `enabled`；`sprite_row` 支持 `count`；`image_progress`、`progress_bar` 和 `slider` 支持 `value`；`toggle` 支持 `state`。同一节点不能同时设置 `textKey` 和 `bind.text`。`BuildScreen` 使用 `ScreenBuildOptions.Bindings` 校验路径，应用初始值并订阅后续的 `Bindings.Set`。`BuiltScreen.Dispose` 会移除这些订阅。
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
@@ -2782,52 +2778,6 @@ stops:
     intensity: 1.35
     ambientIntensity: 0.45
 ```
-
-<!-- format: placement -->
-### 建造足迹
-
-| 文件 | 版本 | 读写函数 | 字段 |
-| --- | --- | --- | --- |
-| 游戏加载的任意 `.yaml` 文件，如 `buildings.yaml` | `version: 1` | `placement.Parse`、`placement.Encode` | [placement](placement.md#足迹)；schema `https://nsgo.games/schemas/placement.v1.json` |
-
-```yaml
-version: 1
-lattice: square
-footprints:
-  - name: farmhouse
-    mask:
-      - xx
-      - x.
-    rotations: [0, 1, 2, 3]
-    requires: [soil]
-    forbids: [water]
-    adjacent: [road]
-  - name: fence
-    mask:
-      - xxx
-    pivot: {x: 1, "y": 0}
-    rotations: [0, 1]
-```
-
-<!-- format: placement#layout -->
-### 建造布局
-
-| 文件 | 版本 | 读写函数 | 字段 |
-| --- | --- | --- | --- |
-| 存档或关卡里已放置的物体，如 `town.layout.yaml` | `version: 1` | `placement.ParseLayout`、`placement.EncodeLayout` | [placement](placement.md#保存) |
-
-```yaml
-version: 1
-objects:
-  - id: fence-1
-    footprint: fence
-    at: {x: 6, "y": 1}
-  - id: house-1
-    footprint: farmhouse
-    at: {x: 3, "y": 2}
-    rotation: 1
-```
-
 <!-- format: rpgdata -->
 ### RPG 数据库
 

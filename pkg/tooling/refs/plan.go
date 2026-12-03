@@ -14,6 +14,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/resource"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -405,6 +406,11 @@ func sortedValues(m map[string]IndexEntry) []IndexEntry {
 
 // PlanMove plans moving the file or directory from to to, both slash-separated paths in fsys such as os.DirFS of a game's directory, and rewriting every reference Scan finds to what it moves: references from other files, installed pack folders in game.yaml, and the references a moved Tiled or LDtk file makes relative to itself. It also brings the project index at the root up to date. It refuses a move that would leave a reference it cannot rewrite: one out of the project root, one written in a way it cannot rewrite in place, one in a file that should name from but does not parse, or moving a tracked file or subfolder inside an installed pack without moving the pack's folder. It refuses to move game.yaml, an index, or a directory holding a project root of its own.
 func PlanMove(fsys fs.FS, from, to string) (*Plan, error) {
+	return PlanMoveWith(fsys, from, to, ScanOptions{})
+}
+
+// PlanMoveWith is PlanMove with ScanOptions (such as ScanOptions.Components to scan registered FieldScene and FieldResource component fields).
+func PlanMoveWith(fsys fs.FS, from, to string, opts ScanOptions) (*Plan, error) {
 	for _, s := range []string{from, to} {
 		if !validPath(s) {
 			return nil, fmt.Errorf("refs: %q must be a slash-separated path inside the project", s)
@@ -428,7 +434,7 @@ func PlanMove(fsys fs.FS, from, to string) (*Plan, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("refs: %w", err)
 	}
-	p, err := Scan(fsys)
+	p, err := ScanWith(fsys, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -516,11 +522,13 @@ type IndexOptions struct {
 	// Rebuild treats any unparsable game.index.yaml (such as one containing Git conflict markers)
 	// as absent and rebuilds it from the project tree instead of failing.
 	Rebuild bool
+	// Components declares registered scene component types so FieldScene and FieldResource component fields are scanned and repaired when their target moves.
+	Components *sceneformat.ComponentRegistry
 }
 
 // PlanIndex plans what game index does to the project in fsys: rewrite every reference to a file that is gone and that Project.Moved finds, give each scene and resource file without a uid a new one, give a new uid to each file sharing its uid with the file the index lists for it (or, when the index lists neither, with the first in path order), and bring the index at every project root up to date. A file that holds a uid that is not valid is refused, since its uid cannot be kept. When opts.Rebuild is true, an unparsable game.index.yaml is treated as absent and rebuilt from the project tree.
 func PlanIndex(fsys fs.FS, opts IndexOptions) (*Plan, error) {
-	p, err := Scan(fsys)
+	p, err := ScanWith(fsys, ScanOptions{Components: opts.Components})
 	if err != nil {
 		return nil, err
 	}

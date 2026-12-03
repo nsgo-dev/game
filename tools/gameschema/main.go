@@ -1051,6 +1051,21 @@ func generate(root string) ([]schemaFile, error) {
 			}
 		}
 		if f.url == sceneformat.SchemaURL || f.url == sceneformat.SchemaURLV2 || f.url == sceneformat.SchemaURLV3 || f.url == sceneformat.SchemaURLV4 {
+			if s.Definitions == nil {
+				s.Definitions = make(map[string]*jsonschema.Schema)
+			}
+			s.Definitions["ObjectRef"] = &jsonschema.Schema{
+				Description: "Object ID in the same scene (relative ID inside an instanced scene), used by FieldObject component fields.",
+				Types:       []jsonschema.Type{jsonschema.TypeString},
+			}
+			s.Definitions["SceneRef"] = &jsonschema.Schema{
+				Description: "Project-relative path to a .scene.yaml file, used by FieldScene component fields.",
+				Types:       []jsonschema.Type{jsonschema.TypeString},
+			}
+			s.Definitions["ResourceRef"] = &jsonschema.Schema{
+				Description: "Project-relative path to a resource file, used by FieldResource component fields.",
+				Types:       []jsonschema.Type{jsonschema.TypeString},
+			}
 			if obj := s.Definitions["ObjectDoc"]; obj != nil {
 				if comps := obj.Property("components"); comps != nil {
 					if s.Definitions == nil {

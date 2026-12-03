@@ -645,7 +645,7 @@ func (m aff3) decompose(mirrored [3]bool) (pos, rot, scale [3]float64, ok bool) 
 	return pos, rot, scale, true
 }
 
-// SetObjectID changes the ID of the object oldID to newID as one undoable command, rewriting in the same step every connection (sceneformat.ConnectionDoc) and scene override (sceneformat.SceneDoc.Overrides) that names it, and, when the object instances a scene, the objects that scene adds ("enemy_1/body" becomes "boss/body"). The selection, the open clip's target and the targets of its tracks, and the object's hidden and locked toggles follow it. It refuses an empty ID and one any object of the scene already has, including one an instanced or inherited scene adds, and an ID under which the scene would no longer resolve.
+// SetObjectID changes the ID of the object oldID to newID as one undoable command, rewriting in the same step every connection (sceneformat.ConnectionDoc), scene override (sceneformat.SceneDoc.Overrides), and registered FieldObject component field that names it, and, when the object instances a scene, the objects that scene adds ("enemy_1/body" becomes "boss/body"). The selection, the open clip's target and the targets of its tracks, and the object's hidden and locked toggles follow it. It refuses an empty ID and one any object of the scene already has, including one an instanced or inherited scene adds, and an ID under which the scene would no longer resolve.
 func (e *Editor) SetObjectID(oldID, newID string) error {
 	if e.playing {
 		return ErrPlaying
@@ -698,6 +698,9 @@ func (e *Editor) SetObjectID(oldID, newID string) error {
 			}
 		}
 	}
+	if e.components != nil {
+		cmd.compObjRefs = collectCompObjRefRenames(e.Doc, e.components, oldID, newID, cmd.instancing)
+	}
 	candidate := e.Doc.Clone()
 	cmd.apply(candidate, false)
 	if err := sceneformat.Validate(candidate); err != nil {
@@ -739,6 +742,100 @@ type paramBindRename struct {
 	oldObject, newObject string
 }
 
+// compObjRefRename records one FieldObject component value rewritten by SetObjectID.
+// When overrideID == "", it updates objectID's own component; when objectID == "" and overrideID != "", it updates Doc.Overrides[overrideID]; when both are non-empty, it updates objectID.Overrides[overrideID].
+type compObjRefRename struct {
+	objectID   string
+	overrideID string
+	component  string
+	field      string
+	oldVal     string
+	newVal     string
+}
+
+func collectCompObjRefRenames(doc *sceneformat.SceneDoc, reg *sceneformat.ComponentRegistry, oldID, newID string, instancing bool) []compObjRefRename {
+	if doc == nil || reg == nil {
+		return nil
+	}
+	var out []compObjRefRename
+	scanComps := func(objectID, overrideID string, comps map[string]any) {
+		for _, compName := range slices.Sorted(maps.Keys(comps)) {
+			ct, ok := reg.Lookup(compName)
+			if !ok {
+				continue
+			}
+			m, ok := comps[compName].(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, f := range ct.Fields {
+				if f.Kind != sceneformat.FieldObject {
+					continue
+				}
+				val, ok := m[f.Name].(string)
+				if !ok || val == "" {
+					continue
+				}
+				if renamed, changed := renameRef(val, oldID, newID, instancing); changed {
+					out = append(out, compObjRefRename{
+						objectID:   objectID,
+						overrideID: overrideID,
+						component:  compName,
+						field:      f.Name,
+						oldVal:     val,
+						newVal:     renamed,
+					})
+				}
+			}
+		}
+	}
+	for _, ovID := range slices.Sorted(maps.Keys(doc.Overrides)) {
+		scanComps("", ovID, doc.Overrides[ovID].Components)
+	}
+	for li := range doc.Layers {
+		sceneformat.WalkObjects(doc.Layers[li].Objects, func(o, _ *sceneformat.ObjectDoc) bool {
+			scanComps(o.ID, "", o.Components)
+			for _, ovID := range slices.Sorted(maps.Keys(o.Overrides)) {
+				scanComps(o.ID, ovID, o.Overrides[ovID].Components)
+			}
+			return true
+		})
+	}
+	return out
+}
+
+func applyCompObjRefRenames(doc *sceneformat.SceneDoc, renames []compObjRefRename, undo bool) {
+	for _, r := range renames {
+		val := r.newVal
+		if undo {
+			val = r.oldVal
+		}
+		var comps map[string]any
+		switch {
+		case r.objectID == "" && r.overrideID != "":
+			if ov, ok := doc.Overrides[r.overrideID]; ok {
+				comps = ov.Components
+			}
+		case r.objectID != "" && r.overrideID != "":
+			if loc := locateObject(doc, r.objectID); loc.obj != nil {
+				if ov, ok := loc.obj.Overrides[r.overrideID]; ok {
+					comps = ov.Components
+				}
+			}
+		default:
+			if loc := locateObject(doc, r.objectID); loc.obj != nil {
+				comps = loc.obj.Components
+			}
+		}
+		if comps == nil {
+			continue
+		}
+		if m, ok := comps[r.component].(map[string]any); ok {
+			m[r.field] = val
+		}
+	}
+}
+
 type objectIDCmd struct {
 	ed           *Editor
 	oldID, newID string
@@ -748,6 +845,8 @@ type objectIDCmd struct {
 	overrides [][2]string
 	// paramBinds are the parameter bindings whose object ID the change rewrites.
 	paramBinds []paramBindRename
+	// compObjRefs are the FieldObject component values the change rewrites.
+	compObjRefs []compObjRefRename
 	// tracks are the indexes of the open clip's tracks whose target names the object; History being linear, the clip holds the same tracks whenever the command is done or undone.
 	tracks []int
 }
@@ -756,6 +855,9 @@ func (c *objectIDCmd) Label() string { return "Change ID " + c.oldID + " to " + 
 
 // apply makes the change in doc, or reverts it when undo is set.
 func (c *objectIDCmd) apply(doc *sceneformat.SceneDoc, undo bool) {
+	if !undo {
+		applyCompObjRefRenames(doc, c.compObjRefs, false)
+	}
 	from, to := c.oldID, c.newID
 	if undo {
 		from, to = to, from
@@ -793,6 +895,9 @@ func (c *objectIDCmd) apply(doc *sceneformat.SceneDoc, undo bool) {
 		} else {
 			doc.Parameters[pb.param].Bind[pb.bind].Object = pb.newObject
 		}
+	}
+	if undo {
+		applyCompObjRefRenames(doc, c.compObjRefs, true)
 	}
 }
 

@@ -84,7 +84,7 @@ var builtinFieldDrawers = []FieldDrawer{
 	},
 	{
 		Name:  "color",
-		Kinds: []sceneformat.FieldKind{sceneformat.FieldString},
+		Kinds: []sceneformat.FieldKind{sceneformat.FieldString, sceneformat.FieldColor},
 		View:  colorFieldDrawer,
 	},
 	{
@@ -94,12 +94,12 @@ var builtinFieldDrawers = []FieldDrawer{
 	},
 	{
 		Name:  "asset",
-		Kinds: []sceneformat.FieldKind{sceneformat.FieldString},
+		Kinds: []sceneformat.FieldKind{sceneformat.FieldString, sceneformat.FieldScene, sceneformat.FieldResource},
 		View:  assetFieldDrawer,
 	},
 	{
 		Name:  "object",
-		Kinds: []sceneformat.FieldKind{sceneformat.FieldString},
+		Kinds: []sceneformat.FieldKind{sceneformat.FieldString, sceneformat.FieldObject},
 		View:  objectFieldDrawer,
 	},
 }
@@ -170,17 +170,101 @@ func (e *Editor) fieldDrawerSchemaTag(hint string, kind sceneformat.FieldKind) s
 	}
 }
 
-// fieldDrawerControl resolves opts.field.Editor against built-in and active plugin drawers.
+// defaultFieldDrawerHint returns the built-in drawer hint used automatically when a typed
+// reference or color field does not specify an explicit Field.Editor override.
+func defaultFieldDrawerHint(f sceneformat.Field) string {
+	switch f.Kind {
+	case sceneformat.FieldObject:
+		return "object"
+	case sceneformat.FieldScene:
+		return "asset:.scene.yaml,.scene.yml"
+	case sceneformat.FieldResource:
+		if exts := resourceKindExtensions(f.ResourceKind); exts != "" {
+			return "asset:" + exts
+		}
+		return "asset"
+	case sceneformat.FieldColor:
+		return "color"
+	default:
+		return ""
+	}
+}
+
+func resourceKindExtensions(kind string) string {
+	switch kind {
+	case "material":
+		return ".material.yaml,.material.yml"
+	case "curve":
+		return ".curve.yaml,.curve.yml"
+	case "gradient":
+		return ".gradient.yaml,.gradient.yml"
+	case "animation":
+		return ".animation.yaml,.animation.yml"
+	case "theme":
+		return ".theme.yaml,.theme.yml"
+	case "busLayout":
+		return ".buslayout.yaml,.buslayout.yml"
+	case "physicsMaterial":
+		return ".physicsmaterial.yaml,.physicsmaterial.yml"
+	case "animgraph":
+		return ".animgraph.yaml,.animgraph.yml"
+	case "sound":
+		return ".sound.yaml,.sound.yml"
+	case "music":
+		return ".music.yaml,.music.yml"
+	case "labelStyle":
+		return ".labelstyle.yaml,.labelstyle.yml"
+	case "image":
+		return ".png,.jpg,.jpeg,.gif,.webp,.hdr"
+	case "atlas":
+		return ".json"
+	case "particles":
+		return ".particles.yaml,.particles.yml"
+	case "effect":
+		return ".effect.yaml,.effect.yml"
+	case "model":
+		return ".gltf,.glb"
+	case "tileset":
+		return ".tileset.yaml,.tileset.yml"
+	case "tilemap":
+		return ".tmj,.tmx,.ldtk"
+	case "states":
+		return ".states.yaml,.states.yml"
+	case "screen":
+		return ".screen.yaml,.screen.yml"
+	case "cutscene":
+		return ".cutscene.yaml,.cutscene.yml"
+	case "skeleton":
+		return ".skel.yaml,.skel.yml"
+	case "gridmap":
+		return ".gridmap.yaml,.gridmap.yml"
+	case "terrain":
+		return ".terrain.yaml,.terrain.yml"
+	case "foliage":
+		return ".foliage.yaml,.foliage.yml"
+	default:
+		return ""
+	}
+}
+
+// fieldDrawerControl resolves opts.field.Editor against built-in and active plugin drawers, or falls back to the built-in typed drawer for FieldObject, FieldScene, FieldResource and FieldColor when Field.Editor is empty.
 // When a matching drawer accepts opts.field.Kind, it renders and returns it with true.
 // When opts.field.Editor is unknown or mismatches the field kind, it records a deduplicated
 // problem for the Problems panel and returns (nil, false) so the caller falls back to the default control.
 func (e *Editor) fieldDrawerControl(cx *core.Scope, rev *core.Signal[uint64], opts fieldDrawerCallOpts) (core.Node, bool) {
-	if opts.field.Editor == "" {
-		return nil, false
+	hint := opts.field.Editor
+	explicit := hint != ""
+	if !explicit {
+		hint = defaultFieldDrawerHint(opts.field)
+		if hint == "" {
+			return nil, false
+		}
 	}
-	drawer, _, arg, status := e.lookupFieldDrawer(opts.field.Editor, opts.field.Kind)
+	drawer, _, arg, status := e.lookupFieldDrawer(hint, opts.field.Kind)
 	if status != fieldDrawerOK {
-		e.recordFieldDrawerProblem(cx, opts, drawer, status)
+		if explicit {
+			e.recordFieldDrawerProblem(cx, opts, drawer, status)
+		}
 		return nil, false
 	}
 	disabled := opts.disabled

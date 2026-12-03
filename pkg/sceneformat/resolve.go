@@ -61,31 +61,52 @@ func (doc *SceneDoc) RefersToScenes() bool {
 	return false
 }
 
+// ResolveOptions configures ResolveWith.
+type ResolveOptions struct {
+	// Components, when non-nil, identifies FieldObject fields so that relative object IDs inside instanced scenes are rewritten with the instance's ID prefix (before any instance overrides are applied), and validates every component of the resolved scene (including checking that every non-empty FieldObject names an object of the resolved scene).
+	Components *ComponentRegistry
+}
+
 // Resolve validates doc and returns a copy of it with every scene it instances or inherits loaded through scenes and merged in, so that the copy refers to no other scene file. An instance object gets the instanced scene's objects, with its overrides applied, as its first children, their IDs prefixed by its own ID and a slash ("enemy_1/body"). A scene that inherits another becomes a copy of its base with its own fields, overrides, layer overrides and layers applied, as SceneDoc.Inherits describes. Connections come along: an instanced scene's connections, with the objects they name prefixed like its objects' IDs, in the order the instances appear, then the scene's own; an inheriting scene keeps its base's connections and adds its own after them. Scenes referred to in turn are resolved the same way, each file loaded once per call.
 //
 // Resolve refuses a cycle of scenes that instance or inherit each other, a chain deeper than MaxSceneNesting files, a result of more than MaxResolvedObjects objects, a scene file that fails to load or validate, an instanced scene with a tilemap, an override that names no object or layer of the scene it changes, a layer that extends a base layer and sets more than its objects, and a result that does not validate, such as one whose instanced IDs collide with others. It never modifies doc or the documents scenes returns, and scenes may be nil when doc refers to no other scene. The result has doc's version.
 func Resolve(doc *SceneDoc, scenes SceneResolver) (*SceneDoc, error) {
-	return resolveWithSource(doc, scenes, "")
+	return resolveWithSource(doc, scenes, "", ResolveOptions{})
 }
 
-// resolveWithSource is Resolve with an optional source path seeded onto the cycle stack so a scene file that instances or inherits itself is caught immediately.
-func resolveWithSource(doc *SceneDoc, scenes SceneResolver, source string) (*SceneDoc, error) {
+// ResolveWith is Resolve with options. When opts.Components is non-nil, every non-empty FieldObject field on an instanced scene's objects is rewritten with the instance's ID prefix before instance overrides are applied, and the resolved scene's components are validated with ValidateComponents.
+func ResolveWith(doc *SceneDoc, scenes SceneResolver, opts ResolveOptions) (*SceneDoc, error) {
+	return resolveWithSource(doc, scenes, "", opts)
+}
+
+// resolveWithSource is ResolveWith with an optional source path seeded onto the cycle stack so a scene file that instances or inherits itself is caught immediately.
+func resolveWithSource(doc *SceneDoc, scenes SceneResolver, source string, opts ResolveOptions) (*SceneDoc, error) {
 	if err := Validate(doc); err != nil {
 		return nil, err
 	}
-	r := &sceneResolver{scenes: scenes, done: make(map[string]*SceneDoc)}
+	r := &sceneResolver{scenes: scenes, components: opts.Components, done: make(map[string]*SceneDoc)}
 	if source != "" {
 		r.stack = []string{source}
 	}
-	return r.resolve(doc, source)
+	out, err := r.resolve(doc, source)
+	if err != nil {
+		return nil, err
+	}
+	if opts.Components != nil {
+		if err := ValidateComponents(out, opts.Components); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // sceneResolver carries one Resolve call's state: the files resolved so far, the chain of files being resolved, and the objects created.
 type sceneResolver struct {
-	scenes  SceneResolver
-	done    map[string]*SceneDoc
-	stack   []string
-	objects int
+	scenes     SceneResolver
+	components *ComponentRegistry
+	done       map[string]*SceneDoc
+	stack      []string
+	objects    int
 }
 
 // file returns the resolved scene at path, loading and resolving it on first use. The result is shared by every later use and must be cloned before it is changed.
@@ -363,6 +384,9 @@ func (r *sceneResolver) expandObject(o *ObjectDoc, objPath []string, conns *[]Co
 			for j := range inst.Layers[li].Objects {
 				kids = append(kids, inst.Layers[li].Objects[j].Clone())
 			}
+		}
+		if r.components != nil {
+			prefixObjectFieldRefs(kids, o.ID, r.components, nil)
 		}
 		if len(inst.Parameters) > 0 || len(o.Parameters) > 0 || len(o.Overrides) > 0 {
 			byID := make(map[string]*ObjectDoc, n)

@@ -15,12 +15,14 @@ import (
 // errUnresolved refuses a scene that still refers to other scene files where only a self-contained one can be used.
 var errUnresolved = errors.New("sceneformat: the scene instances or inherits other scene files; Resolve it first")
 
-// ObjectRef is the component SpawnEntities attaches to every entity it spawns, naming the scene object the entity came from.
+// ObjectRef identifies a scene object: SpawnEntities attaches it as an ECS component naming the scene object an entity came from, and ComponentRegistry.Resolve / ComponentType.Spawn pass it for FieldObject component fields (with Entity and Layer populated during SpawnEntitiesWith and BuiltScene.Instantiate).
 type ObjectRef struct {
 	// ID is the object's unique scene ID.
 	ID string
-	// Layer is the name of the layer the object belongs to.
+	// Layer is the name of the layer the object belongs to (empty for unresolved FieldObject references).
 	Layer string
+	// Entity is the spawned entity for ID when resolved during SpawnEntitiesWith or BuiltScene.Instantiate, or entities.Zero otherwise.
+	Entity entities.Entity `json:"-"`
 }
 
 // SpawnOptions configures SpawnEntitiesWith.
@@ -37,9 +39,10 @@ type SpawnOptions struct {
 
 // resolvedSpawn pairs a registered component's Spawn factory with its resolved fields for one scene object.
 type resolvedSpawn struct {
-	name   string
-	spawn  func(w *entities.World, e entities.Entity, fields map[string]any) error
-	fields map[string]any
+	name      string
+	spawn     func(w *entities.World, e entities.Entity, fields map[string]any) error
+	fields    map[string]any
+	objFields []string
 }
 
 // SpawnEntities validates doc and spawns one entity per object into w, children included, linked into w's 2D transform hierarchy (entities.Hierarchy2D) the way the objects nest in the document. Each entity's local entities.Transform2D holds the object's X, Y, Rotation, ScaleX and ScaleY, and each carries an ObjectRef component. The top-level objects of a hidden layer are spawned hidden, so their subtrees are not world-visible. Entities are spawned in depth-first document order, each parent before its children, and the result maps every object ID to its entity.
@@ -49,9 +52,9 @@ func SpawnEntities(doc *SceneDoc, w *entities.World) (map[string]entities.Entity
 	return SpawnEntitiesWith(doc, w, SpawnOptions{})
 }
 
-// SpawnEntitiesWith spawns doc's objects into w as SpawnEntities does, and when opts.Components is non-nil validates and resolves every object's components against opts.Components before the first entity is spawned, then runs each registered ComponentType.Spawn factory on its entity. Objects are spawned in depth-first document order (each parent before its children), and within each object its components run in ascending component-name order.
+// SpawnEntitiesWith spawns doc's objects into w as SpawnEntities does, and when opts.Components is non-nil validates and resolves every object's components against opts.Components before the first entity is spawned, then runs each registered ComponentType.Spawn factory on its entity. All scene entities are created and linked into Hierarchy2D before any ComponentType.Spawn runs, so FieldObject references resolve to their target's entities.Entity regardless of object declaration order (including forward references). Objects' ComponentType.Spawn factories then run in depth-first document order (each parent before its children), and within each object its components run in ascending component-name order.
 //
-// If any ComponentType.Spawn returns an error, SpawnEntitiesWith destroys every entity it created so far (leaving pre-existing entities in w untouched) and returns the error naming the layer, object ID and component.
+// If any ComponentType.Spawn returns an error, SpawnEntitiesWith destroys every entity it created (leaving pre-existing entities in w untouched) and returns the error naming the layer, object ID and component.
 func SpawnEntitiesWith(doc *SceneDoc, w *entities.World, opts SpawnOptions) (map[string]entities.Entity, error) {
 	if err := Validate(doc); err != nil {
 		return nil, err
@@ -79,6 +82,7 @@ func SpawnEntitiesWith(doc *SceneDoc, w *entities.World, opts SpawnOptions) (map
 	h := w.Hierarchy2D()
 	refs := entities.Component[ObjectRef](w)
 	spawned := make(map[string]entities.Entity)
+	layerByID := make(map[string]string)
 	var created []entities.Entity
 	rollback := func() {
 		for i := len(created) - 1; i >= 0; i-- {
@@ -86,6 +90,7 @@ func SpawnEntitiesWith(doc *SceneDoc, w *entities.World, opts SpawnOptions) (map
 		}
 	}
 	var spawnErr error
+	// Pass 1: spawn every entity and build the 2D hierarchy so FieldObject references can resolve forward references.
 	for li := range doc.Layers {
 		l := &doc.Layers[li]
 		hidden := !l.IsVisible()
@@ -96,6 +101,7 @@ func SpawnEntitiesWith(doc *SceneDoc, w *entities.World, opts SpawnOptions) (map
 				return false
 			}
 			spawned[o.ID] = e
+			layerByID[o.ID] = l.Name
 			created = append(created, e)
 			h.SetLocal(e, entities.Transform2D{
 				X:        o.X,
@@ -105,20 +111,13 @@ func SpawnEntitiesWith(doc *SceneDoc, w *entities.World, opts SpawnOptions) (map
 				ScaleY:   o.EffectiveScaleY(),
 				Hidden:   (hidden && parent == nil) || !o.IsVisible(),
 			})
-			refs.Set(e, ObjectRef{ID: o.ID, Layer: l.Name})
+			refs.Set(e, ObjectRef{ID: o.ID, Layer: l.Name, Entity: e})
 			if len(o.Groups) > 0 {
 				entities.Set(w, e, entities.Groups{Names: o.Groups})
 			}
 			if parent != nil {
-				// Both entities were just spawned alive and the child is new, so SetParent cannot fail unless a ComponentType.Spawn destroyed the parent or disposed w.
 				if err := h.SetParent(e, spawned[parent.ID], false); err != nil {
 					spawnErr = fmt.Errorf("sceneformat: layer %q object %q: parent %q: %w", l.Name, o.ID, parent.ID, err)
-					return false
-				}
-			}
-			for _, task := range plan[o.ID] {
-				if err := task.spawn(w, e, task.fields); err != nil {
-					spawnErr = fmt.Errorf("sceneformat: layer %q object %q component %q: %w", l.Name, o.ID, task.name, err)
 					return false
 				}
 			}
@@ -129,11 +128,73 @@ func SpawnEntitiesWith(doc *SceneDoc, w *entities.World, opts SpawnOptions) (map
 			return nil, spawnErr
 		}
 	}
+	// Pass 2: bind FieldObject entities and invoke ComponentType.Spawn in deterministic depth-first order.
+	if len(plan) > 0 {
+		for li := range doc.Layers {
+			l := &doc.Layers[li]
+			WalkObjects(l.Objects, func(o, _ *ObjectDoc) bool {
+				e := spawned[o.ID]
+				for _, task := range plan[o.ID] {
+					bindObjectRefFields(task.fields, task.objFields, spawned, layerByID, nil)
+					if err := task.spawn(w, e, task.fields); err != nil {
+						spawnErr = fmt.Errorf("sceneformat: layer %q object %q component %q: %w", l.Name, o.ID, task.name, err)
+						return false
+					}
+				}
+				return true
+			})
+			if spawnErr != nil {
+				rollback()
+				return nil, spawnErr
+			}
+		}
+	}
 	return spawned, nil
+}
+
+func objectFieldNames(t *ComponentType) []string {
+	var names []string
+	for _, f := range t.Fields {
+		if f.Kind == FieldObject {
+			names = append(names, f.Name)
+		}
+	}
+	return names
+}
+
+func bindObjectRefFields(
+	fields map[string]any,
+	objFields []string,
+	spawned map[string]entities.Entity,
+	layerByID map[string]string,
+	fallback func(id string) (entities.Entity, string),
+) {
+	for _, fname := range objFields {
+		ref, ok := fields[fname].(ObjectRef)
+		if !ok || ref.ID == "" {
+			continue
+		}
+		if target, exists := spawned[ref.ID]; exists {
+			ref.Entity = target
+			if layerByID != nil {
+				ref.Layer = layerByID[ref.ID]
+			}
+			fields[fname] = ref
+			continue
+		}
+		if fallback != nil {
+			if target, layer := fallback(ref.ID); target != entities.Zero {
+				ref.Entity = target
+				ref.Layer = layer
+				fields[fname] = ref
+			}
+		}
+	}
 }
 
 // planComponentSpawns checks and resolves every component on every object of doc against reg in depth-first document order with component names sorted per object, returning the Spawn tasks to run once entities are created.
 func planComponentSpawns(doc *SceneDoc, reg *ComponentRegistry) (map[string][]resolvedSpawn, error) {
+	objIDs := collectObjectIDSet(doc)
 	var plan map[string][]resolvedSpawn
 	var firstErr error
 	for li := range doc.Layers {
@@ -148,6 +209,10 @@ func planComponentSpawns(doc *SceneDoc, reg *ComponentRegistry) (map[string][]re
 					if errors.As(err, &ce) {
 						ce.Object = o.ID
 					}
+					firstErr = err
+					return false
+				}
+				if err := validateComponentObjectRefs(o.ID, name, raw, reg, objIDs); err != nil {
 					firstErr = err
 					return false
 				}
@@ -169,9 +234,10 @@ func planComponentSpawns(doc *SceneDoc, reg *ComponentRegistry) (map[string][]re
 					plan = make(map[string][]resolvedSpawn)
 				}
 				plan[o.ID] = append(plan[o.ID], resolvedSpawn{
-					name:   name,
-					spawn:  ct.Spawn,
-					fields: fields,
+					name:      name,
+					spawn:     ct.Spawn,
+					fields:    fields,
+					objFields: objectFieldNames(ct),
 				})
 			}
 			return true

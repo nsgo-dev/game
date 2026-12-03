@@ -71,6 +71,8 @@ type Schema struct {
 	ExclusiveMinimum, ExclusiveMaximum *float64
 	// MinLength is the fewest characters (Unicode code points) a string may have.
 	MinLength *int
+	// Pattern is a regular expression a string must match.
+	Pattern string
 	// MinItems is the fewest elements an array may have.
 	MinItems *int
 	// MaxItems is the most elements an array may have.
@@ -192,6 +194,7 @@ func (s *Schema) write(buf *bytes.Buffer) error {
 	if s.MinLength != nil {
 		w.value("minLength", *s.MinLength)
 	}
+	w.str("pattern", s.Pattern)
 	if s.MinItems != nil {
 		w.value("minItems", *s.MinItems)
 	}

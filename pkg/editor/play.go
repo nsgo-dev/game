@@ -318,9 +318,16 @@ func (e *Editor) startPlaySession(cx *core.Scope, playback *replay.Recording, st
 	// A scene that instances or inherits other files is resolved first, so that the play document and the built scene share the same objects and runtime changes made through BuiltObject.Doc show in e.Doc; Stop restores the snapshot, which keeps the references.
 	if playDoc.RefersToScenes() {
 		scenes, _ := e.Resolver.(sceneformat.SceneResolver)
-		if playDoc, err = sceneformat.Resolve(playDoc, scenes); err != nil {
-			return fmt.Errorf("editor: resolve play scene: %w", err)
+		resolved, rerr := sceneformat.ResolveWith(playDoc, scenes, sceneformat.ResolveOptions{Components: e.components})
+		if _, isComp := errors.AsType[*sceneformat.ComponentError](rerr); isComp && e.components != nil {
+			// The registry refused a component of the resolved scene, such as a FieldObject naming no object. Play still starts as it did before the registry took part, on the scene resolved without it, and the refusal is shown instead of being dropped.
+			e.report(fmt.Errorf("editor: play scene components: %w", rerr))
+			resolved, rerr = sceneformat.Resolve(playDoc, scenes)
 		}
+		if rerr != nil {
+			return fmt.Errorf("editor: resolve play scene: %w", rerr)
+		}
+		playDoc = resolved
 	}
 	playBuilt, err := sceneformat.Build(playDoc, e.liveResolver())
 	if err != nil {

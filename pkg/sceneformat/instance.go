@@ -203,7 +203,12 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 		}
 	}()
 
-	resolved, err := resolveInstancedDoc(doc, resolver, opts.Source)
+	compReg := opts.Components
+	if compReg == nil && opts.Signals != nil {
+		compReg = opts.Signals.reg
+	}
+
+	resolved, err := resolveInstancedDoc(doc, resolver, opts.Source, compReg)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +223,7 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 		return nil, err
 	}
 
-	rootDoc, conns := buildPrefixedInstanceDoc(resolved, prefix, opts.X, opts.Y, origIDs)
+	rootDoc, conns := buildPrefixedInstanceDoc(resolved, prefix, opts.X, opts.Y, origIDs, compReg)
 
 	// Build and validate every runtime piece into temporary state before mutating s.
 	getters := makeAssetGetters(resolver)
@@ -426,13 +431,16 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 		return nil, err
 	}
 	// Pre-plan ECS component spawns.
-	compReg := opts.Components
-	if compReg == nil && opts.Signals != nil {
-		compReg = opts.Signals.reg
-	}
 	var compPlan map[string][]resolvedSpawn
 	if world != nil && compReg != nil {
-		compPlan, err = planObjectComponentSpawns(&rootDoc, compReg)
+		validIDs := make(map[string]struct{}, len(s.Objects)+len(localObjs))
+		for id := range s.Objects {
+			validIDs[id] = struct{}{}
+		}
+		for id := range localObjs {
+			validIDs[id] = struct{}{}
+		}
+		compPlan, err = planObjectComponentSpawns(&rootDoc, compReg, validIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -477,7 +485,18 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 		if parent != nil {
 			parentEntity = s.findEntity(parent.ID, world, opts.Signals)
 		}
-		spawned, err = spawnSubtreeEntities(rootBO, bl, world, parentEntity, compPlan)
+		fallbackEntity := func(id string) (entities.Entity, string) {
+			e := s.findEntity(id, world, opts.Signals)
+			if e == entities.Zero {
+				return entities.Zero, ""
+			}
+			layer := ""
+			if bo := s.Objects[id]; bo != nil {
+				layer = bo.Layer
+			}
+			return e, layer
+		}
+		spawned, err = spawnSubtreeEntities(rootBO, bl, world, parentEntity, compPlan, fallbackEntity)
 		if err != nil {
 			rollbackPhysics()
 			return nil, err
@@ -1219,7 +1238,7 @@ func (l *BuiltLayer) removeObjectDrawables(bo *BuiltObject) {
 
 // --- Shared helpers for Instantiate & InstancePool ---
 
-func resolveInstancedDoc(doc *SceneDoc, resolver AssetResolver, source string) (*SceneDoc, error) {
+func resolveInstancedDoc(doc *SceneDoc, resolver AssetResolver, source string, reg *ComponentRegistry) (*SceneDoc, error) {
 	if err := Validate(doc); err != nil {
 		return nil, err
 	}
@@ -1227,7 +1246,7 @@ func resolveInstancedDoc(doc *SceneDoc, resolver AssetResolver, source string) (
 	if doc.RefersToScenes() {
 		scenes, _ := resolver.(SceneResolver)
 		var err error
-		resolved, err = resolveWithSource(doc, scenes, source)
+		resolved, err = resolveWithSource(doc, scenes, source, ResolveOptions{Components: reg})
 		if err != nil {
 			return nil, err
 		}
@@ -1323,7 +1342,7 @@ func (s *BuiltScene) chooseInstancePrefix(explicit, source string, doc *SceneDoc
 	}
 }
 
-func buildPrefixedInstanceDoc(doc *SceneDoc, prefix string, x, y float32, origIDs []string) (ObjectDoc, []ConnectionDoc) {
+func buildPrefixedInstanceDoc(doc *SceneDoc, prefix string, x, y float32, origIDs []string, reg *ComponentRegistry) (ObjectDoc, []ConnectionDoc) {
 	var origSet map[string]struct{}
 	if len(origIDs) > 0 {
 		origSet = make(map[string]struct{}, len(origIDs))
@@ -1337,6 +1356,7 @@ func buildPrefixedInstanceDoc(doc *SceneDoc, prefix string, x, y float32, origID
 			kids = append(kids, doc.Layers[li].Objects[j].Clone())
 		}
 	}
+	prefixObjectFieldRefs(kids, prefix, reg, origSet)
 	WalkObjects(kids, func(c, _ *ObjectDoc) bool {
 		c.ID = prefix + "/" + c.ID
 		// If an orbit behavior targets another object inside the same instanced scene, prefix the target ID too.
@@ -1578,7 +1598,7 @@ func buildSubtreeObject(
 	return bo, nil
 }
 
-func planObjectComponentSpawns(root *ObjectDoc, reg *ComponentRegistry) (map[string][]resolvedSpawn, error) {
+func planObjectComponentSpawns(root *ObjectDoc, reg *ComponentRegistry, validIDs map[string]struct{}) (map[string][]resolvedSpawn, error) {
 	var plan map[string][]resolvedSpawn
 	var firstErr error
 	var visit func(o *ObjectDoc) bool
@@ -1593,6 +1613,12 @@ func planObjectComponentSpawns(root *ObjectDoc, reg *ComponentRegistry) (map[str
 					}
 					firstErr = err
 					return false
+				}
+				if validIDs != nil {
+					if err := validateComponentObjectRefs(o.ID, name, raw, reg, validIDs); err != nil {
+						firstErr = err
+						return false
+					}
 				}
 				ct := reg.lookup(name)
 				if ct == nil || ct.Spawn == nil {
@@ -1612,9 +1638,10 @@ func planObjectComponentSpawns(root *ObjectDoc, reg *ComponentRegistry) (map[str
 					plan = make(map[string][]resolvedSpawn)
 				}
 				plan[o.ID] = append(plan[o.ID], resolvedSpawn{
-					name:   name,
-					spawn:  ct.Spawn,
-					fields: fields,
+					name:      name,
+					spawn:     ct.Spawn,
+					fields:    fields,
+					objFields: objectFieldNames(ct),
 				})
 			}
 		}
@@ -1638,10 +1665,12 @@ func spawnSubtreeEntities(
 	w *entities.World,
 	parentEntity entities.Entity,
 	plan map[string][]resolvedSpawn,
+	fallback func(id string) (entities.Entity, string),
 ) (map[string]entities.Entity, error) {
 	h := w.Hierarchy2D()
 	refs := entities.Component[ObjectRef](w)
 	spawned := make(map[string]entities.Entity)
+	layerByID := make(map[string]string)
 	var created []entities.Entity
 	rollback := func() {
 		for i := len(created) - 1; i >= 0; i-- {
@@ -1650,8 +1679,9 @@ func spawnSubtreeEntities(
 	}
 	hidden := !bl.Visible
 	var spawnErr error
-	var walk func(bo *BuiltObject, pEnt entities.Entity) bool
-	walk = func(bo *BuiltObject, pEnt entities.Entity) bool {
+	// Pass 1: spawn all subtree entities and link Hierarchy2D so FieldObject references resolve forward references.
+	var walkCreate func(bo *BuiltObject, pEnt entities.Entity) bool
+	walkCreate = func(bo *BuiltObject, pEnt entities.Entity) bool {
 		o := bo.Doc
 		e := w.Spawn()
 		if e == entities.Zero {
@@ -1659,6 +1689,7 @@ func spawnSubtreeEntities(
 			return false
 		}
 		spawned[o.ID] = e
+		layerByID[o.ID] = bl.Name
 		created = append(created, e)
 		h.SetLocal(e, entities.Transform2D{
 			X:        o.X,
@@ -1668,7 +1699,7 @@ func spawnSubtreeEntities(
 			ScaleY:   o.EffectiveScaleY(),
 			Hidden:   hidden && bo == root && pEnt == entities.Zero,
 		})
-		refs.Set(e, ObjectRef{ID: o.ID, Layer: bl.Name})
+		refs.Set(e, ObjectRef{ID: o.ID, Layer: bl.Name, Entity: e})
 		if len(o.Groups) > 0 {
 			entities.Set(w, e, entities.Groups{Names: o.Groups})
 		}
@@ -1678,22 +1709,41 @@ func spawnSubtreeEntities(
 				return false
 			}
 		}
-		for _, task := range plan[o.ID] {
-			if err := task.spawn(w, e, task.fields); err != nil {
-				spawnErr = fmt.Errorf("sceneformat: layer %q object %q component %q: %w", bl.Name, o.ID, task.name, err)
-				return false
-			}
-		}
 		for _, child := range bo.Children {
-			if !walk(child, e) {
+			if !walkCreate(child, e) {
 				return false
 			}
 		}
 		return true
 	}
-	if !walk(root, parentEntity) {
+	if !walkCreate(root, parentEntity) {
 		rollback()
 		return nil, spawnErr
+	}
+	// Pass 2: bind FieldObject entities and run ComponentType.Spawn in depth-first order.
+	if len(plan) > 0 {
+		var walkSpawn func(bo *BuiltObject) bool
+		walkSpawn = func(bo *BuiltObject) bool {
+			o := bo.Doc
+			e := spawned[o.ID]
+			for _, task := range plan[o.ID] {
+				bindObjectRefFields(task.fields, task.objFields, spawned, layerByID, fallback)
+				if err := task.spawn(w, e, task.fields); err != nil {
+					spawnErr = fmt.Errorf("sceneformat: layer %q object %q component %q: %w", bl.Name, o.ID, task.name, err)
+					return false
+				}
+			}
+			for _, child := range bo.Children {
+				if !walkSpawn(child) {
+					return false
+				}
+			}
+			return true
+		}
+		if !walkSpawn(root) {
+			rollback()
+			return nil, spawnErr
+		}
 	}
 	return spawned, nil
 }
@@ -1904,7 +1954,12 @@ func (s *BuiltScene) NewInstancePool(doc *SceneDoc, resolver AssetResolver, opts
 		return nil, fmt.Errorf("sceneformat: NewInstancePool: %w", entities.ErrWorldDisposed)
 	}
 
-	resolved, err := resolveInstancedDoc(doc, resolver, opts.Source)
+	compReg := opts.Components
+	if compReg == nil && opts.Signals != nil {
+		compReg = opts.Signals.reg
+	}
+
+	resolved, err := resolveInstancedDoc(doc, resolver, opts.Source, compReg)
 	if err != nil {
 		return nil, err
 	}
@@ -1914,11 +1969,6 @@ func (s *BuiltScene) NewInstancePool(doc *SceneDoc, resolver AssetResolver, opts
 		base = instancePrefixBase(opts.Source, resolved)
 	}
 	origIDs := collectDocObjectIDs(resolved)
-
-	compReg := opts.Components
-	if compReg == nil && opts.Signals != nil {
-		compReg = opts.Signals.reg
-	}
 
 	getters := makeAssetGetters(resolver)
 
@@ -1932,6 +1982,17 @@ func (s *BuiltScene) NewInstancePool(doc *SceneDoc, resolver AssetResolver, opts
 		signals:  opts.Signals,
 		compReg:  compReg,
 		origIDs:  origIDs,
+	}
+
+	var validPoolIDs map[string]struct{}
+	if compReg != nil {
+		validPoolIDs = make(map[string]struct{}, len(s.Objects)+len(origIDs))
+		for id := range s.Objects {
+			validPoolIDs[id] = struct{}{}
+		}
+		for _, id := range origIDs {
+			validPoolIDs[id] = struct{}{}
+		}
 	}
 
 	// Node 0 is the instance root container.
@@ -2000,6 +2061,9 @@ func (s *BuiltScene) NewInstancePool(doc *SceneDoc, resolver AssetResolver, opts
 					}
 					return err
 				}
+				if err := validateComponentObjectRefs(od.ID, name, raw, compReg, validPoolIDs); err != nil {
+					return err
+				}
 				ct := compReg.lookup(name)
 				if ct != nil && ct.Spawn != nil {
 					data, _ := raw.(map[string]any)
@@ -2012,9 +2076,10 @@ func (s *BuiltScene) NewInstancePool(doc *SceneDoc, resolver AssetResolver, opts
 						return err
 					}
 					node.spawns = append(node.spawns, resolvedSpawn{
-						name:   name,
-						spawn:  ct.Spawn,
-						fields: fields,
+						name:      name,
+						spawn:     ct.Spawn,
+						fields:    fields,
+						objFields: objectFieldNames(ct),
 					})
 				}
 			}
@@ -2689,7 +2754,7 @@ func (p *InstancePool) Spawn(x, y float32) (*Instance, error) {
 				ScaleY:   o.EffectiveScaleY(),
 				Hidden:   hidden && i == 0 && pEnt == entities.Zero,
 			})
-			refs.Set(e, ObjectRef{ID: o.ID, Layer: bl.Name})
+			refs.Set(e, ObjectRef{ID: o.ID, Layer: bl.Name, Entity: e})
 			if len(o.Groups) > 0 {
 				entities.Set(p.world, e, entities.Groups{Names: o.Groups})
 			}
@@ -2700,8 +2765,36 @@ func (p *InstancePool) Spawn(x, y float32) (*Instance, error) {
 					return nil, fmt.Errorf("sceneformat: layer %q object %q: parent entity: %w", bl.Name, o.ID, err)
 				}
 			}
+		}
+		for i := 0; i < nNodes; i++ {
+			if len(p.nodes[i].spawns) == 0 {
+				continue
+			}
+			bo := slot.bos[i]
+			o := bo.Doc
+			e := slot.entityVals[i]
 			for _, task := range p.nodes[i].spawns {
-				if err := task.spawn(p.world, e, task.fields); err != nil {
+				fields := task.fields
+				if len(task.objFields) > 0 {
+					fields = maps.Clone(task.fields)
+					for _, fname := range task.objFields {
+						ref, ok := fields[fname].(ObjectRef)
+						if !ok || ref.ID == "" {
+							continue
+						}
+						prefixedID := slot.prefix + "/" + ref.ID
+						if target, exists := slot.instance.Entities[prefixedID]; exists {
+							fields[fname] = ObjectRef{ID: prefixedID, Layer: bl.Name, Entity: target}
+						} else if target := s.findEntity(ref.ID, p.world, p.signals); target != entities.Zero {
+							layer := ""
+							if tbo := s.Objects[ref.ID]; tbo != nil {
+								layer = tbo.Layer
+							}
+							fields[fname] = ObjectRef{ID: ref.ID, Layer: layer, Entity: target}
+						}
+					}
+				}
+				if err := task.spawn(p.world, e, fields); err != nil {
 					p.active++
 					s.freeNow(rootBO.ID)
 					return nil, fmt.Errorf("sceneformat: layer %q object %q component %q: %w", bl.Name, o.ID, task.name, err)

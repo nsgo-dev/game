@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -243,8 +244,24 @@ func scalar(n *yaml.Node) (any, error) {
 }
 
 type validator struct {
-	root   *Schema
-	issues []Issue
+	root     *Schema
+	issues   []Issue
+	patterns map[string]*regexp.Regexp
+}
+
+func (val *validator) compilePattern(pattern string) (*regexp.Regexp, error) {
+	if re, ok := val.patterns[pattern]; ok {
+		return re, nil
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+	if val.patterns == nil {
+		val.patterns = make(map[string]*regexp.Regexp)
+	}
+	val.patterns[pattern] = re
+	return re, nil
 }
 
 func (val *validator) fail(path, format string, args ...any) {
@@ -323,6 +340,14 @@ func (val *validator) check(s *Schema, v any, path string, depth int) {
 	case string:
 		if s.MinLength != nil && utf8.RuneCountInString(v) < *s.MinLength {
 			val.fail(path, "string is shorter than %d characters", *s.MinLength)
+		}
+		if s.Pattern != "" {
+			re, err := val.compilePattern(s.Pattern)
+			if err != nil {
+				val.fail(path, "invalid schema pattern %q: %v", s.Pattern, err)
+			} else if !re.MatchString(v) {
+				val.fail(path, "string %q does not match pattern %q", v, s.Pattern)
+			}
 		}
 	case []any:
 		if s.MinItems != nil && len(v) < *s.MinItems {

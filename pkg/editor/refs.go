@@ -66,7 +66,8 @@ func (c *moveFileCmd) Undo() { c.ed.report(c.undo()) }
 
 func (c *moveFileCmd) do() error {
 	fsys := os.DirFS(c.root)
-	plan, err := refs.PlanMove(fsys, c.from, c.to)
+	scanOpts := refs.ScanOptions{Components: c.ed.components}
+	plan, err := refs.PlanMoveWith(fsys, c.from, c.to, scanOpts)
 	if err != nil {
 		return err
 	}
@@ -87,7 +88,7 @@ func (c *moveFileCmd) do() error {
 	}
 	// A file that already names to, a reference to nothing until the move, is one the move leaves alone and its undo must too.
 	untouched := make(map[string][]byte)
-	if p, err := refs.Scan(fsys); err == nil {
+	if p, err := refs.ScanWith(fsys, scanOpts); err == nil {
 		forth := movedPath(c.from, c.to)
 		for _, r := range p.Refs {
 			if wrote[r.File] || (r.Target != c.to && !strings.HasPrefix(r.Target, c.to+"/")) {
@@ -120,7 +121,7 @@ func (c *moveFileCmd) do() error {
 
 func (c *moveFileCmd) undo() error {
 	fsys := os.DirFS(c.root)
-	plan, err := refs.PlanMove(fsys, c.to, c.from)
+	plan, err := refs.PlanMoveWith(fsys, c.to, c.from, refs.ScanOptions{Components: c.ed.components})
 	if err != nil {
 		return err
 	}
@@ -224,12 +225,12 @@ func (e *Editor) followMove(root, from, to string, written []refs.Write, skipDoc
 		moveFile(&t.filePath)
 		rel, hasRel := e.projectRel(t.filePath)
 		if !hasRel || !skipDocs[rel] {
-			moveScenePaths(t.doc, movePath)
+			moveScenePaths(t.doc, e.components, movePath)
 		}
 		// When the move rewrote an open scene's file, the saved scene changed on disk as the open one did, so the move leaves it as clean or dirty as it was. A file the move did not write, such as one refs does not read as a scene, or a scene kept through OnSave or outside the project, still holds the old paths, so the scene is left dirty for the author to save.
 		if hasRel && slices.ContainsFunc(written, func(w refs.Write) bool { return w.Path == rel }) {
 			if saved, err := sceneformat.Parse(t.sceneSaved); err == nil {
-				moveScenePaths(saved, movePath)
+				moveScenePaths(saved, e.components, movePath)
 				if data, err := sceneformat.Encode(saved); err == nil {
 					t.sceneSaved = data
 				}
@@ -305,8 +306,8 @@ func moveProjectPaths(f *project.File, move func(*string)) {
 	f.EachPath(func(_ string, p *string) { move(p) })
 }
 
-// moveScenePaths applies move to every file path doc holds: the scene it inherits, its navigation mesh file, environment sky HDR, tilemap sources and tileset files, and the scenes, prefabs, materials, models, grid maps, particles, reflection probes, light probe grids, and skeletal rigs of objects and overrides.
-func moveScenePaths(doc *sceneformat.SceneDoc, move func(*string)) {
+// moveScenePaths applies move to every file path doc holds: the scene it inherits, its navigation mesh file, environment sky HDR, tilemap sources and tileset files, and the scenes, prefabs, materials, models, grid maps, particles, reflection probes, light probe grids, skeletal rigs, and component FieldScene/FieldResource fields of objects and overrides.
+func moveScenePaths(doc *sceneformat.SceneDoc, reg *sceneformat.ComponentRegistry, move func(*string)) {
 	if doc == nil {
 		return
 	}
@@ -328,7 +329,7 @@ func moveScenePaths(doc *sceneformat.SceneDoc, move func(*string)) {
 			doc.LayerOverrides[name] = lo
 		}
 	}
-	moveOverrides(doc.Overrides, move)
+	moveOverrides(doc.Overrides, reg, move)
 	for i := range doc.Layers {
 		l := &doc.Layers[i]
 		if l.Tilemap != nil {
@@ -351,14 +352,14 @@ func moveScenePaths(doc *sceneformat.SceneDoc, move func(*string)) {
 			if o.LightProbeGrid != nil {
 				move(&o.LightProbeGrid.Data)
 			}
-			moveSkeletalComponentPath(o.Components, move)
-			moveOverrides(o.Overrides, move)
+			moveComponentPaths(o.Components, reg, move)
+			moveOverrides(o.Overrides, reg, move)
 			return true
 		})
 	}
 }
 
-func moveSkeletalComponentPath(comps map[string]any, move func(*string)) {
+func moveComponentPaths(comps map[string]any, reg *sceneformat.ComponentRegistry, move func(*string)) {
 	if comps == nil {
 		return
 	}
@@ -368,10 +369,41 @@ func moveSkeletalComponentPath(comps map[string]any, move func(*string)) {
 			m["rig"] = rig
 		}
 	}
+	if m, ok := comps[sceneformat.AnimatorComponentName].(map[string]any); ok {
+		if states, ok := m["states"].(string); ok && states != "" {
+			move(&states)
+			m["states"] = states
+		}
+	}
+	if reg == nil {
+		return
+	}
+	for compName, raw := range comps {
+		ct, ok := reg.Lookup(compName)
+		if !ok {
+			continue
+		}
+		m, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, f := range ct.Fields {
+			if f.Kind != sceneformat.FieldScene && f.Kind != sceneformat.FieldResource {
+				continue
+			}
+			if (compName == sceneformat.SkeletalComponentName && f.Name == "rig") || (compName == sceneformat.AnimatorComponentName && f.Name == "states") {
+				continue
+			}
+			if v, ok := m[f.Name].(string); ok && v != "" {
+				move(&v)
+				m[f.Name] = v
+			}
+		}
+	}
 }
 
-// moveOverrides applies move to the prefab, material, model, gridMap, particles, reflectionProbe, lightProbeGrid, and skeletal rig paths of every override in ovs.
-func moveOverrides(ovs map[string]sceneformat.ObjectOverride, move func(*string)) {
+// moveOverrides applies move to the prefab, material, model, gridMap, particles, reflectionProbe, lightProbeGrid, skeletal rig, and component FieldScene/FieldResource paths of every override in ovs.
+func moveOverrides(ovs map[string]sceneformat.ObjectOverride, reg *sceneformat.ComponentRegistry, move func(*string)) {
 	for id, ov := range ovs {
 		for _, p := range []**string{&ov.Prefab, &ov.Material, &ov.Model, &ov.GridMap, &ov.Terrain} {
 			if *p != nil {
@@ -395,7 +427,7 @@ func moveOverrides(ovs map[string]sceneformat.ObjectOverride, move func(*string)
 			move(&cp.Data)
 			ov.LightProbeGrid = cp
 		}
-		moveSkeletalComponentPath(ov.Components, move)
+		moveComponentPaths(ov.Components, reg, move)
 		ovs[id] = ov
 	}
 }

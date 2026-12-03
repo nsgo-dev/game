@@ -12,7 +12,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/animclip"
+	"github.com/nsgo-dev/game/pkg/cutscene"
 	"github.com/nsgo-dev/game/pkg/flow"
+	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/lfs"
 	"github.com/nsgo-dev/game/pkg/loaderr"
@@ -21,8 +24,10 @@ import (
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/skeletal"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/game/pkg/tooling/refs"
+	"github.com/nsgo-dev/game/pkg/world3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"go.yaml.in/yaml/v3"
 )
@@ -99,6 +104,17 @@ func (c *checker) checkScene(p string) {
 			s.located(err)
 			registry = nil
 		}
+		var ownIDs map[string]bool
+		if !doc.RefersToScenes() {
+			ownIDs = make(map[string]bool)
+			for i := range doc.Layers {
+				sceneformat.WalkObjects(doc.Layers[i].Objects, func(o, _ *sceneformat.ObjectDoc) bool {
+					ownIDs[o.ID] = true
+					return true
+				})
+			}
+		}
+		s.checkSceneTypedComponentFields(doc, c.components, ownIDs)
 	}
 	if visLayers := c.projectVisibilityLayers(s.project); visLayers != nil {
 		if _, err := sceneformat.ParseWith(data, sceneformat.ParseOptions{VisibilityLayers: visLayers}); err != nil {
@@ -152,6 +168,348 @@ func (s *sceneCheck) located(err error) {
 		return
 	}
 	s.problem(s.path, 0, "%v", err)
+}
+
+// checkSceneTypedComponentFields validates FieldObject (when objIDs is non-nil), FieldScene, FieldResource and FieldColor component fields across every object of doc with exact file, line and column diagnostics.
+func (s *sceneCheck) checkSceneTypedComponentFields(doc *sceneformat.SceneDoc, reg *sceneformat.ComponentRegistry, objIDs map[string]bool) {
+	if reg == nil {
+		return
+	}
+	var walk func(objs []sceneformat.ObjectDoc, steps []string)
+	walk = func(objs []sceneformat.ObjectDoc, steps []string) {
+		for j := range objs {
+			o := &objs[j]
+			op := append(slices.Clip(steps), strconv.Itoa(j))
+			if len(o.Components) > 0 {
+				s.checkComponentMapTypedFields(o.ID, o.Components, reg, objIDs, append(slices.Clip(op), "components"))
+			}
+			walk(o.Children, append(slices.Clip(op), "children"))
+		}
+	}
+	for li := range doc.Layers {
+		walk(doc.Layers[li].Objects, []string{"layers", strconv.Itoa(li), "objects"})
+	}
+}
+
+// checkSceneObjectFieldRefs validates FieldObject component fields on doc's own objects against objIDs (the resolved scene's full object set).
+func (s *sceneCheck) checkSceneObjectFieldRefs(doc *sceneformat.SceneDoc, reg *sceneformat.ComponentRegistry, objIDs map[string]bool) {
+	if reg == nil || objIDs == nil {
+		return
+	}
+	var walk func(objs []sceneformat.ObjectDoc, steps []string)
+	walk = func(objs []sceneformat.ObjectDoc, steps []string) {
+		for j := range objs {
+			o := &objs[j]
+			op := append(slices.Clip(steps), strconv.Itoa(j))
+			if len(o.Components) > 0 {
+				s.checkComponentMapObjectFields(o.ID, o.Components, reg, objIDs, append(slices.Clip(op), "components"))
+			}
+			walk(o.Children, append(slices.Clip(op), "children"))
+		}
+	}
+	for li := range doc.Layers {
+		walk(doc.Layers[li].Objects, []string{"layers", strconv.Itoa(li), "objects"})
+	}
+}
+
+func (s *sceneCheck) checkComponentMapObjectFields(objID string, comps map[string]any, reg *sceneformat.ComponentRegistry, objIDs map[string]bool, compSteps []string) {
+	for _, compName := range slices.Sorted(maps.Keys(comps)) {
+		ct, ok := reg.Lookup(compName)
+		if !ok {
+			continue
+		}
+		m, ok := comps[compName].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, f := range ct.Fields {
+			if f.Kind != sceneformat.FieldObject {
+				continue
+			}
+			raw, present := m[f.Name]
+			var target string
+			steps := append(slices.Clip(compSteps), compName)
+			if present {
+				norm, err := reg.CheckField(compName, f.Name, raw)
+				if err != nil {
+					continue
+				}
+				target, _ = norm.(string)
+				steps = append(steps, f.Name)
+			} else {
+				target, _ = f.Default.(string)
+			}
+			if target != "" && !objIDs[target] {
+				line, col := s.pos(steps...)
+				s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: unknown object %q in scene", objID, compName, f.Name, target)
+			}
+		}
+	}
+}
+
+func (s *sceneCheck) checkComponentMapTypedFields(objID string, comps map[string]any, reg *sceneformat.ComponentRegistry, objIDs map[string]bool, compSteps []string) {
+	for _, compName := range slices.Sorted(maps.Keys(comps)) {
+		ct, ok := reg.Lookup(compName)
+		if !ok {
+			continue
+		}
+		m, ok := comps[compName].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, f := range ct.Fields {
+			switch f.Kind {
+			case sceneformat.FieldObject, sceneformat.FieldScene, sceneformat.FieldResource, sceneformat.FieldColor:
+			default:
+				continue
+			}
+			raw, present := m[f.Name]
+			var val string
+			steps := append(slices.Clip(compSteps), compName)
+			if present {
+				steps = append(steps, f.Name)
+				norm, err := reg.CheckField(compName, f.Name, raw)
+				if err != nil {
+					line, col := s.pos(steps...)
+					if ce, ok := errors.AsType[*sceneformat.ComponentError](err); ok {
+						e := *ce
+						e.File, e.Line, e.Column, e.Object = "", 0, 0, objID
+						s.problemOnObject(s.path, line, col, objID, "%v", &e)
+					} else {
+						s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: %v", objID, compName, f.Name, err)
+					}
+					continue
+				}
+				val, _ = norm.(string)
+			} else {
+				val, _ = f.Default.(string)
+			}
+			if val == "" {
+				continue
+			}
+			switch f.Kind {
+			case sceneformat.FieldObject:
+				if objIDs != nil && !objIDs[val] {
+					line, col := s.pos(steps...)
+					s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: unknown object %q in scene", objID, compName, f.Name, val)
+				}
+			case sceneformat.FieldScene:
+				s.componentSceneField(objID, compName, f.Name, val, steps...)
+			case sceneformat.FieldResource:
+				s.componentResourceField(objID, compName, f.Name, f.ResourceKind, val, steps...)
+			}
+		}
+	}
+}
+
+func (s *sceneCheck) componentSceneField(objID, compName, fieldName, ref string, steps ...string) {
+	line, col := s.pos(steps...)
+	p, err := resolve(s.project, ref)
+	if err != nil {
+		s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: scene %v", objID, compName, fieldName, err)
+		return
+	}
+	if err := s.fileMissing(p); err != nil {
+		s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: scene %q: %v%s", objID, compName, fieldName, ref, err, s.movedHint(s.project, p, err))
+		return
+	}
+	data, err := fs.ReadFile(s.fsys, p)
+	if err != nil {
+		s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: scene %q: %v", objID, compName, fieldName, ref, unwrapPathError(err))
+		return
+	}
+	if _, err := sceneformat.Parse(data); err != nil {
+		s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: scene %q does not parse as a scene: %v", objID, compName, fieldName, ref, err)
+	}
+}
+
+func (s *sceneCheck) componentResourceField(objID, compName, fieldName, resourceKind, ref string, steps ...string) {
+	line, col := s.pos(steps...)
+	p, err := resolve(s.project, ref)
+	if err != nil {
+		s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %v", objID, compName, fieldName, err)
+		return
+	}
+	if err := s.fileMissing(p); err != nil {
+		s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v%s", objID, compName, fieldName, ref, err, s.movedHint(s.project, p, err))
+		return
+	}
+	switch resourceKind {
+	case "":
+		lower := strings.ToLower(p)
+		switch {
+		case strings.HasSuffix(lower, ".png"), strings.HasSuffix(lower, ".jpg"), strings.HasSuffix(lower, ".jpeg"), strings.HasSuffix(lower, ".gif"):
+			if img := s.image(p); img.err != nil {
+				s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v", objID, compName, fieldName, ref, img.err)
+			}
+		case strings.HasSuffix(lower, ".yaml"), strings.HasSuffix(lower, ".yml"):
+			if isNonResourceYAMLFile(lower) {
+				return
+			}
+			data, err := fs.ReadFile(s.fsys, p)
+			if err != nil {
+				s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v", objID, compName, fieldName, ref, unwrapPathError(err))
+				return
+			}
+			if _, err := resource.Parse(data); err != nil {
+				s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v", objID, compName, fieldName, ref, err)
+			}
+		}
+	case "image":
+		ext := strings.ToLower(path.Ext(p))
+		switch ext {
+		case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".hdr", ".svg", ".bmp", ".tga", ".ktx2", ".dds", ".exr":
+			if img := s.image(p); img.err != nil {
+				s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v", objID, compName, fieldName, ref, img.err)
+			}
+		default:
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q is not an image (want image)", objID, compName, fieldName, ref)
+		}
+	case "atlas":
+		if _, ok := s.atlases[p]; !ok {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q is not a sprite atlas (want atlas)", objID, compName, fieldName, ref)
+		}
+	case "particles":
+		data, err := fs.ReadFile(s.fsys, p)
+		if err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v", objID, compName, fieldName, ref, unwrapPathError(err))
+			return
+		}
+		if _, err := particles.UnmarshalConfigYAML(data); err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q does not parse as particles: %v", objID, compName, fieldName, ref, err)
+		}
+	case "effect":
+		data, err := fs.ReadFile(s.fsys, p)
+		if err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v", objID, compName, fieldName, ref, unwrapPathError(err))
+			return
+		}
+		if _, err := particles.UnmarshalEffectYAML(data); err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q does not parse as effect: %v", objID, compName, fieldName, ref, err)
+		}
+	case "skeleton":
+		data, err := fs.ReadFile(s.fsys, p)
+		if err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v", objID, compName, fieldName, ref, unwrapPathError(err))
+			return
+		}
+		if _, err := skeletal.Load(data); err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q does not parse as skeleton: %v", objID, compName, fieldName, ref, err)
+		}
+	case "model":
+		ext := strings.ToLower(path.Ext(p))
+		if ext != ".gltf" && ext != ".glb" {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q is not a glTF/GLB model (want model)", objID, compName, fieldName, ref)
+			return
+		}
+		if _, err := gltf.LoadFS(s.fsys, p); err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q does not parse as model: %v", objID, compName, fieldName, ref, err)
+		}
+	case "tileset":
+		data, err := fs.ReadFile(s.fsys, p)
+		if err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v", objID, compName, fieldName, ref, unwrapPathError(err))
+			return
+		}
+		if _, err := tilemap.ParseTileset(data); err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q does not parse as tileset: %v", objID, compName, fieldName, ref, err)
+		}
+	case "tilemap":
+		ext := strings.ToLower(path.Ext(p))
+		if ext != ".tmj" && ext != ".tmx" && ext != ".ldtk" {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q is not a tilemap (.tmj, .tmx, .ldtk)", objID, compName, fieldName, ref)
+		}
+	case "states":
+		data, err := fs.ReadFile(s.fsys, p)
+		if err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v", objID, compName, fieldName, ref, unwrapPathError(err))
+			return
+		}
+		if _, err := animclip.ParseStateMachine(data); err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q does not parse as states: %v", objID, compName, fieldName, ref, err)
+		}
+	case "cutscene":
+		data, err := fs.ReadFile(s.fsys, p)
+		if err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v", objID, compName, fieldName, ref, unwrapPathError(err))
+			return
+		}
+		if _, err := cutscene.Parse(data); err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q does not parse as cutscene: %v", objID, compName, fieldName, ref, err)
+		}
+	case "screen":
+		data, err := fs.ReadFile(s.fsys, p)
+		if err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v", objID, compName, fieldName, ref, unwrapPathError(err))
+			return
+		}
+		if _, err := gameui.ParseScreen(data); err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q does not parse as screen: %v", objID, compName, fieldName, ref, err)
+		}
+	case "gridmap":
+		data, err := fs.ReadFile(s.fsys, p)
+		if err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v", objID, compName, fieldName, ref, unwrapPathError(err))
+			return
+		}
+		if _, err := world3d.ParseGridMap(data); err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q does not parse as gridmap: %v", objID, compName, fieldName, ref, err)
+		}
+	case "terrain":
+		data, err := fs.ReadFile(s.fsys, p)
+		if err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v", objID, compName, fieldName, ref, unwrapPathError(err))
+			return
+		}
+		if _, err := world3d.ParseTerrain(data); err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q does not parse as terrain: %v", objID, compName, fieldName, ref, err)
+		}
+	case "foliage":
+		data, err := fs.ReadFile(s.fsys, p)
+		if err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v", objID, compName, fieldName, ref, unwrapPathError(err))
+			return
+		}
+		if _, err := world3d.ParseFoliage(data); err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q does not parse as foliage: %v", objID, compName, fieldName, ref, err)
+		}
+	default:
+		data, err := fs.ReadFile(s.fsys, p)
+		if err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q: %v", objID, compName, fieldName, ref, unwrapPathError(err))
+			return
+		}
+		r, err := resource.Parse(data)
+		if err != nil {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q does not parse as %s: %v", objID, compName, fieldName, ref, resourceKind, err)
+			return
+		}
+		if r.Kind() != resource.Kind(resourceKind) {
+			s.problemOnObject(s.path, line, col, objID, "sceneformat: object %q component %q field %q: resource %q is a %s, want %s", objID, compName, fieldName, ref, r.Kind(), resourceKind)
+		}
+	}
+}
+
+func isNonResourceYAMLFile(lower string) bool {
+	for _, suf := range []string{
+		".scene.yaml", ".scene.yml",
+		".particles.yaml", ".particles.yml",
+		".effect.yaml", ".effect.yml",
+		".states.yaml", ".states.yml",
+		".tileset.yaml", ".tileset.yml",
+		".cutscene.yaml", ".cutscene.yml",
+		".screen.yaml", ".screen.yml",
+		".gridmap.yaml", ".gridmap.yml",
+		".terrain.yaml", ".terrain.yml",
+		".foliage.yaml", ".foliage.yml",
+		".skel.yaml", ".skel.yml",
+		".prefab.yaml", ".prefab.yml",
+	} {
+		if strings.HasSuffix(lower, suf) {
+			return true
+		}
+	}
+	return false
 }
 
 func connectionErrorObject(ce *sceneformat.ConnectionError) string {
@@ -265,6 +623,18 @@ func (s *sceneCheck) sceneRefs(doc *sceneformat.SceneDoc, reg *sceneformat.Compo
 				}
 				s.problemOnObject(s.path, line, col, liveObj, "sceneformat: connection %d (%q %s -> %q %s): the scene has no object %q, counting those of the scenes it instances and inherits", i, c.From, c.Event, c.To, c.Handler, end.id)
 			}
+		}
+	}
+	if s.components != nil {
+		resolvedIDs := make(map[string]bool, len(byID))
+		for id := range byID {
+			resolvedIDs[id] = true
+		}
+		// Check own objects' FieldObject values against the resolved scene's full object set.
+		s.checkSceneObjectFieldRefs(doc, s.components, resolvedIDs)
+		// Check every override's FieldObject, FieldScene, FieldResource, and FieldColor fields at the override's line.
+		for _, ov := range overrides {
+			s.checkComponentMapTypedFields(ov.id, ov.components, s.components, resolvedIDs, append(slices.Clip(ov.steps), "components"))
 		}
 	}
 	if missing {
