@@ -357,6 +357,19 @@
           "minimum": 0,
           "maximum": 9223372036854776000
         },
+        "pointerFilter": {
+          "description": "PointerFilter controls pointer propagation for pointer-aware custom and panel nodes. stop (the default) consumes a hit, pass reports it without consuming it, and ignore skips the node.",
+          "type": "string",
+          "enum": [
+            "stop",
+            "pass",
+            "ignore"
+          ]
+        },
+        "tooltipKey": {
+          "description": "TooltipKey names a localized tooltip for a game's tooltip controller.",
+          "type": "string"
+        },
         "touchHitSize": {
           "description": "TouchHitSize is the touch target diameter in virtual points for touch_stick, touch_button, or touch-interactive button, slider, and toggle nodes.",
           "type": "number",
