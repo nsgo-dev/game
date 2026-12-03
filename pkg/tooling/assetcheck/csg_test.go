@@ -47,7 +47,7 @@ layers:
 		}
 	})
 
-	// A primitive outside a combiner is evaluated on its own by scenemodel.Build (with op ignored), so game check, sceneformat.Validate and Build must all accept it.
+	// A primitive outside a combiner is evaluated on its own by scenemodel.Build (with op ignored), so game check, sceneformat.Validate and Build must all accept it; an op on it has no effect, which TestCSGIgnoredOps covers.
 	for _, tc := range []struct {
 		name, scene, id string
 	}{
@@ -59,7 +59,7 @@ layers:
   - name: world
     objects:
       - id: stray
-        csg: {shape: box, size: [1, 1, 1], op: subtract}
+        csg: {shape: box, size: [1, 1, 1]}
 `,
 		},
 		{
@@ -131,6 +131,90 @@ layers:
 		}
 		if !found {
 			t.Fatalf("want missing path problem at scenes/road.scene.yaml:13, got:\n%s", problems(r))
+		}
+	})
+}
+
+// TestCSGIgnoredOps reports an op scenemodel.Build would ignore: any value but union on a combiner outside another combiner, and on the first CSG child of a combiner.
+func TestCSGIgnoredOps(t *testing.T) {
+	t.Run("combiner without op and ops that apply are accepted", func(t *testing.T) {
+		fsys := project(t)
+		fsys["scenes/ok.scene.yaml"] = &fstest.MapFile{Data: []byte(`version: 4
+layers:
+  - name: world
+    objects:
+      - id: room
+        csg: {collision: true}
+        children:
+          - id: label
+          - id: shell
+            csg: {shape: box, size: [4, 4, 4], op: union}
+          - id: cut
+            csg: {op: subtract}
+            children:
+              - id: core
+                csg: {shape: box, size: [2, 2, 2]}
+              - id: keep
+                csg: {shape: sphere, radius: 1.2, op: intersection}
+`)}
+		r := mustCheck(t, fsys)
+		if !r.OK() {
+			t.Fatalf("valid CSG scene reported problems:\n%s", problems(r))
+		}
+	})
+
+	t.Run("ignored ops report file and line", func(t *testing.T) {
+		fsys := project(t)
+		fsys["scenes/ops.scene.yaml"] = &fstest.MapFile{Data: []byte(`version: 4
+layers:
+  - name: world
+    objects:
+      - id: root
+        csg:
+          op: subtract
+        children:
+          - id: label
+          - id: first
+            csg: {shape: box, size: [4, 4, 4], op: subtract}
+          - id: nested
+            csg: {op: union}
+            children:
+              - id: inner
+                csg:
+                  shape: box
+                  size: [1, 1, 1]
+                  op: intersection
+              - id: later
+                csg: {shape: box, size: [1, 1, 1]}
+`)}
+		r := mustCheck(t, fsys)
+		want := []struct {
+			line int
+			msg  string
+		}{
+			{7, `CSG op "subtract" has no effect on a CSG node outside a combiner`},
+			{11, `CSG op "subtract" has no effect on the first CSG child of a combiner`},
+			{19, `CSG op "intersection" has no effect on the first CSG child of a combiner`},
+		}
+		var got int
+		for _, p := range r.Problems {
+			if p.File == "scenes/ops.scene.yaml" && strings.HasPrefix(p.Message, "CSG op ") {
+				got++
+			}
+		}
+		if got != len(want) {
+			t.Fatalf("got %d CSG op problems, want %d:\n%s", got, len(want), problems(r))
+		}
+		for _, w := range want {
+			var found bool
+			for _, p := range r.Problems {
+				if p.File == "scenes/ops.scene.yaml" && p.Line == w.line && strings.Contains(p.Message, w.msg) {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("want problem %q at scenes/ops.scene.yaml:%d, got:\n%s", w.msg, w.line, problems(r))
+			}
 		}
 	})
 }

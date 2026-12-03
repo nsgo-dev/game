@@ -785,9 +785,9 @@ func (t *TilemapDoc) TileLayer(name string) *TileLayerDoc {
 	return nil
 }
 
-// CSGDoc describes one constructive-solid-geometry node or primitive (ObjectDoc.CSG). A combiner sets Op and no Shape and combines its children; a primitive sets Shape and has no children. A primitive whose parent is not a combiner is valid and is evaluated on its own as a root CSG object, with its Op ignored. Package scenemodel evaluates CSG subtrees with pkg/world3d/csg into meshes and optional physics3d.TriMeshCollider colliders.
+// CSGDoc describes one constructive-solid-geometry node or primitive (ObjectDoc.CSG). A combiner sets no Shape and combines its CSG children in order, starting from the first and applying each later child with that child's Op; a primitive sets Shape and has no children. A primitive whose parent is not a combiner is valid and is evaluated on its own as a root CSG object, with its Op ignored. Package scenemodel evaluates CSG subtrees with pkg/world3d/csg into meshes and optional physics3d.TriMeshCollider colliders.
 type CSGDoc struct {
-	// Op is how this node combines with the nodes before it: "union", "intersection" or "subtract". Required on a combiner, optional on a primitive (defaults to "union").
+	// Op is how this node combines with the CSG siblings before it in its parent combiner: "union", "intersection" or "subtract", default "union", on a combiner and a primitive alike. It has no effect on a CSG node that is not inside a combiner, nor on the first CSG child of a combiner, which starts the result; game check reports a value other than "union" in either place.
 	Op string `yaml:"op,omitempty" schema:"enum=union|intersection|subtract"`
 	// Shape is the primitive's shape: "box", "sphere", "cylinder", "cone", "capsule", "plane", "torus", "polygon" or "mesh"; empty makes the node a combiner.
 	Shape string `yaml:"shape,omitempty" schema:"enum=box|sphere|cylinder|cone|capsule|plane|torus|polygon|mesh"`
@@ -2432,9 +2432,6 @@ func validateCSG(p []string, where string, o *ObjectDoc) error {
 		}
 	}
 	if c.Shape == "" {
-		if c.Op == "" {
-			return fieldErr(at(p, "csg", "op"), "sceneformat: %s CSG combiners require an op", where)
-		}
 		return nil
 	}
 	switch c.Shape {

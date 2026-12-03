@@ -249,6 +249,17 @@ func TestCSGValidationRejectsInvalidMetadata(t *testing.T) {
 	}
 }
 
+// TestCSGCombinerOpIsOptional accepts a combiner without an op, which scenemodel.Build combines the same way whatever op a root combiner names.
+func TestCSGCombinerOpIsOptional(t *testing.T) {
+	doc, err := sceneformat.Parse([]byte("version: 4\nlayers: [{name: world, objects: [{id: room, csg: {collision: true}, children: [{id: shell, csg: {shape: box, size: [1, 1, 1]}}]}]}]"))
+	if err != nil {
+		t.Fatalf("CSG combiner without an op rejected: %v", err)
+	}
+	if c := doc.Layers[0].Objects[0].CSG; c == nil || c.Op != "" || c.Shape != "" {
+		t.Fatalf("combiner decoded as %+v, want a combiner with no op", c)
+	}
+}
+
 // TestCSGOverrideReplacesCombinerWithoutChildren overrides an inherited CSG combiner's op: an override carries no children, so the combiner-needs-children rule must not reject it.
 func TestCSGOverrideReplacesCombinerWithoutChildren(t *testing.T) {
 	if _, err := sceneformat.Parse([]byte("version: 4\ninherits: base.scene.yaml\noverrides:\n  room:\n    csg: {op: subtract}\n")); err != nil {

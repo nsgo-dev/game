@@ -1038,6 +1038,12 @@ func (s *sceneCheck) checkResolvedSceneLights(doc, resolved *sceneformat.SceneDo
 
 // objects checks the sprites and materials of objs, found at steps in the scene, and of their descendants.
 func (s *sceneCheck) objects(objs []sceneformat.ObjectDoc, steps ...string) {
+	s.objectsInCSG(objs, false, steps...)
+}
+
+// objectsInCSG is objects for objs whose parent is a CSG combiner when inCSGCombiner is set, so csgOp can tell which ops Build ignores.
+func (s *sceneCheck) objectsInCSG(objs []sceneformat.ObjectDoc, inCSGCombiner bool, steps ...string) {
+	firstCSG := true
 	for j := range objs {
 		o := &objs[j]
 		op := append(slices.Clip(steps), strconv.Itoa(j))
@@ -1069,6 +1075,8 @@ func (s *sceneCheck) objects(objs []sceneformat.ObjectDoc, steps ...string) {
 			}
 			if o.CSG != nil {
 				s.csgObject(o, op)
+				s.csgOp(o, inCSGCombiner, firstCSG, op)
+				firstCSG = false
 			}
 			_, hasSoundComp := o.Components[sceneformat.SoundComponentName]
 			if o.Sound != nil || hasSoundComp {
@@ -1079,7 +1087,8 @@ func (s *sceneCheck) objects(objs []sceneformat.ObjectDoc, steps ...string) {
 				s.mapEvent(o, op)
 			}
 		})
-		s.objects(o.Children, append(slices.Clip(op), "children")...)
+		childInCombiner := o.CSG != nil && o.CSG.Shape == ""
+		s.objectsInCSG(o.Children, childInCombiner, append(slices.Clip(op), "children")...)
 	}
 }
 
@@ -1095,6 +1104,24 @@ func (s *sceneCheck) csgObject(o *sceneformat.ObjectDoc, op []string) {
 			s.problemOnObject(s.path, line, col, o.ID, "CSG polygon path %q does not name a Path3D object in this scene", c.Path)
 		}
 	}
+}
+
+// csgOp reports an op on o, a CSG node found at op, that scenemodel.Build ignores: a combiner starts its result from its first CSG child and applies only the later ones with their op, so a value other than union on a node outside a combiner or on a combiner's first CSG child would silently do nothing.
+func (s *sceneCheck) csgOp(o *sceneformat.ObjectDoc, inCSGCombiner, firstCSG bool, op []string) {
+	if o.CSG.Op == "" || o.CSG.Op == "union" {
+		return
+	}
+	var msg string
+	switch {
+	case !inCSGCombiner:
+		msg = "CSG op %q has no effect on a CSG node outside a combiner, which is not combined with anything; remove it"
+	case firstCSG:
+		msg = "CSG op %q has no effect on the first CSG child of a combiner, which starts the result; move this child after the one it applies to, or remove the op"
+	default:
+		return
+	}
+	line, col := s.pos(append(slices.Clip(op), "csg", "op")...)
+	s.problemOnObject(s.path, line, col, o.ID, msg, o.CSG.Op)
 }
 
 // gridMap checks that ref, a 3D grid map file named from the project root, exists and checks it if not already checked.

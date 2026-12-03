@@ -210,11 +210,11 @@ _, _, _ = err, res, collider
 
 内置形状生成器包含 `Box`、`Sphere`、`Cylinder`、`Cone`、`CylinderCone`、`Capsule`、`Torus`、任意网格（`FromMesh`），以及 `Polygon` 挤出（沿 Z 轴的 `PolygonDepth`、绕 Y 轴旋转的 `PolygonSpin` 及其 `SpinDegrees`/`SpinSides`、沿任意 `math3d.Curve3D` 扫掠的 `PolygonPath` 及其 `Interval`、`PathRotationPath`/`PathRotationPathFollow`/`PathRotationPolygon` 与封闭首尾的 `Joined`）。
 
-在场景文件中，组合节点设置 `csg: {op: union|intersection|subtract, collision: true, collisionLayer, collisionMask}` 并组合其 CSG 子对象（`shape: box|sphere|cylinder|cone|capsule|plane|torus|polygon|mesh`，可各自指定 `op`、变换和 `material`）：
+在场景文件中，组合节点设置 `csg: {collision: true, collisionLayer, collisionMask}` 且不设 `shape`，并按顺序组合其 CSG 子对象（`shape: box|sphere|cylinder|cone|capsule|plane|torus|polygon|mesh`，或嵌套的组合节点，可各自指定变换和 `material`）：第一个 CSG 子对象作为结果的起点，之后的每个子对象按自身的 `op`（`union`、`intersection` 或 `subtract`，默认 `union`）作用到结果上。因此 `op` 对组合节点的第一个 CSG 子对象、以及不在其他组合节点之内的组合节点都不起作用，`game check` 会按文件和行号报告这两处取值不是 `union` 的 `op`：
 
 ```yaml
 - id: room
-  csg: {op: union, collision: true}
+  csg: {collision: true}
   children:
     - {id: shell, csg: {shape: box, size: [10, 4, 8]}, material: materials/plaster.material.yaml}
     - {id: hollow, csg: {shape: box, size: [9.6, 3.8, 7.6], op: subtract}}

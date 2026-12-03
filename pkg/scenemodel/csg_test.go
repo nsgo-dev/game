@@ -250,3 +250,46 @@ layers:
 		t.Fatalf("baked GLB meshes = %d primitives = %d", len(loaded.Meshes), len(loaded.Meshes[0].Primitives))
 	}
 }
+
+// csgCollider builds a scene whose only object is the CSG combiner "c" written by objectYAML and returns its collider.
+func csgCollider(t *testing.T, objectYAML string) *physics3d.TriMeshCollider {
+	t.Helper()
+	scenemodel.ClearCSGCache()
+	doc, err := sceneformat.Parse([]byte("version: 4\nlayers:\n  - name: world\n    objects:\n" + objectYAML))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	built, err := scenemodel.Build(doc, scene3d.NewNode("root"), csgTestAssets())
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	tm := built.CSGColliders["c"]
+	if tm == nil || len(tm.Triangles) == 0 {
+		t.Fatal("missing CSG collider for c")
+	}
+	return tm
+}
+
+// TestCSGOpOnRootAndFirstChild pins the rule CSGDoc.Op documents: a root combiner needs no op and combines its children the same whatever op it names, and the first CSG child starts the result whatever its op.
+func TestCSGOpOnRootAndFirstChild(t *testing.T) {
+	const children = `        children:
+          - {id: a, csg: {shape: box, size: [4, 4, 4]}}
+          - {id: b, csg: {shape: box, size: [2, 2, 2]}, x: 2}
+`
+	want := csgCollider(t, "      - id: c\n        csg: {collision: true}\n"+children)
+	if maxX := want.Bounds.Center.X + want.Bounds.HalfExtents.X; maxX < 2.9 {
+		t.Fatalf("root combiner without op: bounds %v, want the union reaching x = 3", want.Bounds)
+	}
+	for _, op := range []string{"union", "subtract", "intersection"} {
+		got := csgCollider(t, "      - id: c\n        csg: {op: "+op+", collision: true}\n"+children)
+		if len(got.Triangles) != len(want.Triangles) || got.Bounds != want.Bounds {
+			t.Errorf("root combiner op %s: %d triangles in %v, want %d in %v as without op", op, len(got.Triangles), got.Bounds, len(want.Triangles), want.Bounds)
+		}
+	}
+
+	plain := csgCollider(t, "      - id: c\n        csg: {collision: true}\n        children:\n          - {id: a, csg: {shape: box, size: [4, 4, 4]}}\n")
+	first := csgCollider(t, "      - id: c\n        csg: {collision: true}\n        children:\n          - {id: a, csg: {shape: box, size: [4, 4, 4], op: subtract}}\n")
+	if len(first.Triangles) != len(plain.Triangles) || first.Bounds != plain.Bounds {
+		t.Errorf("first child op subtract: %d triangles in %v, want %d in %v as without op", len(first.Triangles), first.Bounds, len(plain.Triangles), plain.Bounds)
+	}
+}

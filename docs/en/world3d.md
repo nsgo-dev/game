@@ -210,11 +210,11 @@ _, _, _ = err, res, collider
 
 Shape generators include `Box`, `Sphere`, `Cylinder`, `Cone`, `CylinderCone`, `Capsule`, `Torus`, arbitrary meshes (`FromMesh`), and `Polygon` extrusion (`PolygonDepth` along Z, `PolygonSpin` lathe around Y with `SpinDegrees` and `SpinSides`, and `PolygonPath` swept along any `math3d.Curve3D` with `Interval`, `PathRotationPath` / `PathRotationPathFollow` / `PathRotationPolygon`, and `Joined` closed loops).
 
-In scene files, a combiner sets `csg: {op: union|intersection|subtract, collision: true, collisionLayer, collisionMask}` and combines its CSG children (`shape: box|sphere|cylinder|cone|capsule|plane|torus|polygon|mesh`, each with its own `op`, transform and optional `material`):
+In scene files, a combiner sets `csg: {collision: true, collisionLayer, collisionMask}` and no `shape`, and combines its CSG children (`shape: box|sphere|cylinder|cone|capsule|plane|torus|polygon|mesh`, or nested combiners, each with its own transform and optional `material`) in order: the first CSG child starts the result, and each later one is applied to it with its own `op` (`union`, `intersection` or `subtract`, default `union`). `op` therefore has no effect on the first CSG child of a combiner, nor on a combiner that is not inside another combiner, and `game check` reports a value other than `union` in either place with file and line:
 
 ```yaml
 - id: room
-  csg: {op: union, collision: true}
+  csg: {collision: true}
   children:
     - {id: shell, csg: {shape: box, size: [10, 4, 8]}, material: materials/plaster.material.yaml}
     - {id: hollow, csg: {shape: box, size: [9.6, 3.8, 7.6], op: subtract}}
