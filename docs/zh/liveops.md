@@ -626,7 +626,29 @@ _ = shop
 
 调用 `Deliver` 之前，`Handle` 会以 `ErrInvalid` 拒绝缺少 `OpenId`、`OutTradeNo` 不符合上述规则、缺少 `GoodsInfo.ProductId`、`GoodsInfo.Quantity` 小于 1 或价格为负的负载，因此格式错误的推送永远不会发货；`Delivery.Validate` 执行同样的检查。负载属于线上传输数据，平台新增的字段仍会被接受；[`delivery.v1.json`](../../pkg/online/storeverify/wechatpay/schema/delivery.v1.json) 是处理器所读字段的 JSON Schema。
 
-`MemoryStore` 在重启后会忘记已发货的订单；不使用持久存储的服务器，以及共用同一存储的多个进程，必须让 `Deliver` 自身对 `OutTradeNo` 幂等，例如在记录订单的同一个数据库事务中发放道具。HTTP 端点仍由游戏的服务器负责：推送 URL 的 token 校验和安全模式的 AES 解密尚未纳入本包，SQLite 与 Postgres 存储、用于对账的订单查询、客户端的 `Purchases` 模式以及未成年人保护错误 `-15009` 的映射也尚未提供（[#1740](https://github.com/nsgo-dev/game/issues/1740)）。
+`Endpoint` 是消息推送设置中所填推送 URL（数据格式为 JSON）的 `http.Handler`。设置 `Token`；安全模式下还要设置 `EncodingAESKey` 和 `AppID`；`EncodingAESKey` 留空即为明文模式。
+
+- GET 是平台的 URL 校验：当 `signature` 等于 token、`timestamp`、`nonce` 排序拼接后的 SHA-1 时，`Endpoint` 原样返回 `echostr`，否则返回 403。
+- 明文模式的 POST 必须带上这个 `signature`。安全模式的 POST 必须带上 `encrypt_type=aes` 以及对 token、`timestamp`、`nonce` 和请求体中 `Encrypt` 计算的 `msg_signature`；消息以解码后的 `EncodingAESKey` 做 AES-256-CBC 加密，消息之后的 AppID 必须等于 `AppID`。任一检查不通过的推送都返回 403，且不会到达 `Handler`；安全模式的端点拒绝明文推送。
+- 道具发货推送交给 `Handler.Handle`，应答 `{"ErrCode":0,"ErrMsg":"Success"}`；`Handle` 拒绝或发货失败时应答 `{"ErrCode":99999,...}`，平台会重试。安全模式下应答按平台要求加密并签名。同一 URL 上的其他推送以解密后的 JSON 交给 `Other`，并应答 `success`。
+- `OnError` 接收每一个被拒绝或失败的推送，用于记录日志。
+
+```go
+http.Handle("/wechat/push", &wechatpay.Endpoint{
+	Token:          cfg.PushToken,
+	EncodingAESKey: cfg.PushAESKey,
+	AppID:          cfg.AppID,
+	Handler: &wechatpay.Handler{
+		AppKey:  cfg.PayAppKey,
+		Env:     wechatpay.EnvProduction,
+		Store:   store,
+		Deliver: grant,
+	},
+	OnError: func(err error) { log.Print(err) },
+})
+```
+
+`MemoryStore` 在重启后会忘记已发货的订单；不使用持久存储的服务器，以及共用同一存储的多个进程，必须让 `Deliver` 自身对 `OutTradeNo` 幂等，例如在记录订单的同一个数据库事务中发放道具。SQLite 与 Postgres 存储、用于对账的订单查询、客户端的 `Purchases` 模式以及未成年人保护错误 `-15009` 的映射尚未提供（[#1740](https://github.com/nsgo-dev/game/issues/1740)）。
 
 ## 本地提醒
 

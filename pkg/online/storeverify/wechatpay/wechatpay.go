@@ -2,7 +2,7 @@
 //
 // Package wechatpay is the server side of WeChat mini game virtual payments (道具直购): it signs the order a client passes to wx.requestMidasPaymentGameItem and verifies the platform's goods delivery notifications, delivering each order exactly once however often the platform retries it.
 //
-// The package has no NSGo dependency, so it runs in a game's backend. It does not receive the HTTP push itself: the push URL's token check and the safe-mode AES decryption stay with the server that hosts it, which passes the decoded event, Payload and PayEventSig to Handler.Handle and answers {"ErrCode":0,"ErrMsg":"Success"} when Handle returns nil.
+// The package has no NSGo dependency, so it runs in a game's backend. Endpoint is the http.Handler for the push URL: it answers the URL verification, checks the token signature, decrypts safe-mode pushes and answers each delivery as the platform expects. A server that receives pushes another way passes the decoded event, Payload and PayEventSig to Handler.Handle itself and answers {"ErrCode":0,"ErrMsg":"Success"} when Handle returns nil.
 package wechatpay
 
 import (

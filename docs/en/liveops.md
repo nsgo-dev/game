@@ -628,7 +628,29 @@ WeChat mini games sell items through virtual payments (`wx.requestMidasPaymentGa
 
 Before calling `Deliver`, `Handle` refuses with `ErrInvalid` a payload without an `OpenId`, with an `OutTradeNo` outside the grammar above, without a `GoodsInfo.ProductId`, with a `GoodsInfo.Quantity` below 1 or with a negative price, so a malformed push never grants goods; `Delivery.Validate` runs the same check. The payload is data on the wire and keeps accepting fields the platform adds; [`delivery.v1.json`](../../pkg/online/storeverify/wechatpay/schema/delivery.v1.json) is the JSON Schema of the fields the handler reads.
 
-`MemoryStore` forgets deliveries on restart; a server without a durable store, and several processes behind one store must make `Deliver` itself idempotent on `OutTradeNo`, for example by granting in the database transaction that records the order. The HTTP endpoint stays with the game's server: the push URL's token check and the safe-mode AES decryption are not in the package yet, nor are SQLite and Postgres stores, an order query for reconciliation, a client-side `Purchases` mode or the mapping of the minor-protection error `-15009` ([#1740](https://github.com/nsgo-dev/game/issues/1740)).
+`Endpoint` is the `http.Handler` for the push URL set in the message push settings (消息推送) with the JSON data format. Set `Token`, and in safe mode (安全模式) also `EncodingAESKey` and `AppID`; leaving `EncodingAESKey` empty serves plaintext mode.
+
+- A GET is the platform's URL verification: `Endpoint` answers `echostr` when `signature` is the SHA-1 of the sorted token, `timestamp` and `nonce`, and 403 otherwise.
+- A plaintext POST must carry that `signature`. A safe-mode POST must carry `encrypt_type=aes` and a `msg_signature` over the token, `timestamp`, `nonce` and the body's `Encrypt`; its message is AES-256-CBC with the decoded `EncodingAESKey`, and the AppID after the message must be `AppID`. A push that fails any of these checks is answered 403 and never reaches `Handler`, and a safe-mode endpoint refuses plaintext pushes.
+- A goods delivery goes to `Handler.Handle` and is answered `{"ErrCode":0,"ErrMsg":"Success"}`, or `{"ErrCode":99999,...}` when `Handle` refuses or fails it, so the platform retries; in safe mode the answer is encrypted and signed as the platform requires. Any other push on the same URL goes to `Other` with its decrypted JSON and is answered `success`.
+- `OnError` receives every refused or failed push for logging.
+
+```go
+http.Handle("/wechat/push", &wechatpay.Endpoint{
+	Token:          cfg.PushToken,
+	EncodingAESKey: cfg.PushAESKey,
+	AppID:          cfg.AppID,
+	Handler: &wechatpay.Handler{
+		AppKey:  cfg.PayAppKey,
+		Env:     wechatpay.EnvProduction,
+		Store:   store,
+		Deliver: grant,
+	},
+	OnError: func(err error) { log.Print(err) },
+})
+```
+
+`MemoryStore` forgets deliveries on restart; a server without a durable store, and several processes behind one store must make `Deliver` itself idempotent on `OutTradeNo`, for example by granting in the database transaction that records the order. SQLite and Postgres stores, an order query for reconciliation, a client-side `Purchases` mode and the mapping of the minor-protection error `-15009` are not in the package yet ([#1740](https://github.com/nsgo-dev/game/issues/1740)).
 
 ## Local reminders
 

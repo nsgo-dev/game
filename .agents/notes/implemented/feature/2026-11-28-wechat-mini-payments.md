@@ -32,4 +32,4 @@ Strongest argument: simpler. Rejected: `Deliver` writes to the game's database w
 
 ## Consequences
 
-Games plug the boundary into their own HTTP endpoint and store. The lock only covers one process: several processes behind one durable store must make `Deliver` idempotent on `OutTradeNo` (grant in the transaction that records the order), which the docs state. Still open in #1740: the push URL's token check and safe-mode AES decryption, SQLite and Postgres stores with a `storetest` suite, an order query for reconciliation, a client-side `Purchases` mode, and mapping `-15009` to the spending-limit error.
+Games plug the boundary into their own HTTP endpoint and store. The lock only covers one process: several processes behind one durable store must make `Deliver` idempotent on `OutTradeNo` (grant in the transaction that records the order), which the docs state. The push URL itself is served by [the push endpoint](2026-12-03-wechatpay-push-endpoint.md). Still open in #1740: SQLite and Postgres stores with a `storetest` suite, an order query for reconciliation, a client-side `Purchases` mode, and mapping `-15009` to the spending-limit error.
