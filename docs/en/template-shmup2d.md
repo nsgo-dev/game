@@ -9,3 +9,5 @@
 - The tests play the stage through `nsgotest`: a pilot that dodges and shoots clears it with a controller, and a ship left idle is shot down through the keyboard. Other tests cover touch, the mouse, pausing, every system of the world and the data files. `playtest.yaml` and `playtest_test.go` wire the `shooter` bot profile so `go tool game playtest` runs seeded stage playtests and reports clear rate, hits per wave and power-up pickup rate.
 
 Its `README.md` lists the controls and where to change the stage, the patterns, the paths, the items, the art and the sound.
+
+When the active controller disconnects during play and no other controller is connected, the template pauses the fixed-step simulation and sound and shows a localized reconnect alert. Reconnect the original controller, press a button on another controller, press a key, or tap the alert to continue; starting a new run from a menu also clears a pending alert. A manual pause stays active after the alert closes. The reconnect copy is in `strings/`.

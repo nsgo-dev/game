@@ -72,18 +72,19 @@ type shooter struct {
 	bombSpr    sprite.Sprite
 
 	// What the native HUD and menus show.
-	phase          *core.Signal[phase]
-	paused         *core.Signal[bool]
-	result         *core.Signal[outcome]
-	score          *core.Signal[int]
-	lives          *core.Signal[int]
-	bombs          *core.Signal[int]
-	boss           *core.Signal[string]
-	bossHP         *core.Signal[float32]
-	frame          *core.Signal[uint64]
-	quality        *quality.Selector
-	canvasScale    *core.Signal[float32]
-	canvasSampling *core.Signal[core.ImageSampling]
+	phase             *core.Signal[phase]
+	paused            *core.Signal[bool]
+	controllerWaiting *core.Signal[bool]
+	result            *core.Signal[outcome]
+	score             *core.Signal[int]
+	lives             *core.Signal[int]
+	bombs             *core.Signal[int]
+	boss              *core.Signal[string]
+	bossHP            *core.Signal[float32]
+	frame             *core.Signal[uint64]
+	quality           *quality.Selector
+	canvasScale       *core.Signal[float32]
+	canvasSampling    *core.Signal[core.ImageSampling]
 }
 
 // newShooter loads the game's data, binds its controls and starts its loop on the title screen.
@@ -99,22 +100,23 @@ func newShooter(cx *core.Scope) (*shooter, error) {
 		return nil, err
 	}
 	g := &shooter{
-		cx:             cx,
-		data:           data,
-		scenes:         scene.NewManager(cx),
-		actions:        input.NewActions(),
-		phase:          core.NewSignal(cx, phaseTitle),
-		paused:         core.NewSignal(cx, false),
-		result:         core.NewSignal(cx, running),
-		score:          core.NewSignal(cx, 0),
-		lives:          core.NewSignal(cx, 0),
-		bombs:          core.NewSignal(cx, 0),
-		boss:           core.NewSignal(cx, ""),
-		bossHP:         core.NewSignal(cx, float32(0)),
-		frame:          core.NewSignal(cx, uint64(0)),
-		quality:        qual,
-		canvasScale:    core.NewSignal(cx, qual.CanvasScale()),
-		canvasSampling: core.NewSignal(cx, qual.CanvasSampling()),
+		cx:                cx,
+		data:              data,
+		scenes:            scene.NewManager(cx),
+		actions:           input.NewActions(),
+		phase:             core.NewSignal(cx, phaseTitle),
+		paused:            core.NewSignal(cx, false),
+		controllerWaiting: core.NewSignal(cx, false),
+		result:            core.NewSignal(cx, running),
+		score:             core.NewSignal(cx, 0),
+		lives:             core.NewSignal(cx, 0),
+		bombs:             core.NewSignal(cx, 0),
+		boss:              core.NewSignal(cx, ""),
+		bossHP:            core.NewSignal(cx, float32(0)),
+		frame:             core.NewSignal(cx, uint64(0)),
+		quality:           qual,
+		canvasScale:       core.NewSignal(cx, qual.CanvasScale()),
+		canvasSampling:    core.NewSignal(cx, qual.CanvasSampling()),
 	}
 	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
 		g.canvasScale.Set(scale)
@@ -131,6 +133,7 @@ func newShooter(cx *core.Scope) (*shooter, error) {
 	// Keys count wherever the keyboard focus is, such as on a menu button, and every connected controller plays.
 	g.actions.WatchKeys(cx)
 	g.actions.WatchGamepads(cx)
+	g.actions.SetControllerLossPolicy(controllerLossPolicy)
 	g.actions.WatchLifecycle(cx)
 	g.bombSpr = sprite.NewSprite(data.atlas.Frames["item_"+itemBomb])
 	g.bombSpr.ScaleX, g.bombSpr.ScaleY = 2.5, 2.5
@@ -144,7 +147,7 @@ func newShooter(cx *core.Scope) (*shooter, error) {
 		OnLeave: func(bool) { g.setPaused(true) },
 		Update:  g.update,
 		FrameTime: func(dt time.Duration) {
-			if g.phase.GetUntracked() == phasePlaying && !g.paused.GetUntracked() {
+			if g.phase.GetUntracked() == phasePlaying && !g.paused.GetUntracked() && !g.controllerWaiting.GetUntracked() {
 				g.quality.Observe(dt)
 			}
 		},
@@ -179,7 +182,17 @@ func (g *shooter) newRun() error {
 
 // update runs one fixed step: it samples the controls once and moves the current screen on.
 func (g *shooter) update(dt time.Duration) {
+	wasWaiting := g.controllerWaiting.GetUntracked()
 	g.actions.Step()
+	waiting := g.phase.GetUntracked() == phasePlaying && g.actions.PausedByControllerLoss()
+	if wasWaiting != waiting {
+		g.controllerWaiting.Set(waiting)
+		g.sounds.pause(waiting || g.paused.GetUntracked())
+	}
+	// The input that clears the reconnect alert also ends this step.
+	if waiting || wasWaiting {
+		return
+	}
 	g.scenes.Update(dt)
 }
 
@@ -203,6 +216,15 @@ func (g *shooter) syncHUD() {
 	}
 }
 
+// controllerLossPolicy pauses a run when its controller disconnects, until it reconnects, another controller's button or a key is pressed, or the alert is tapped (resumeFromControllerLoss).
+var controllerLossPolicy = input.ControllerLossPolicy{Pause: true, AcceptOtherController: true, AcceptKeyboard: true}
+
+// resumeFromControllerLoss drops a pending controller loss, for input the policy cannot accept itself: a tap or click on the reconnect alert, or a run started from a menu by touch or mouse. The next step clears the alert and ends there, as the policy's own recovery does.
+func (g *shooter) resumeFromControllerLoss() {
+	g.actions.SetControllerLossPolicy(input.ControllerLossPolicy{})
+	g.actions.SetControllerLossPolicy(controllerLossPolicy)
+}
+
 // clearInput lets go of every held key, button and pointer, so nothing held on one screen acts on the next.
 func (g *shooter) clearInput() {
 	g.actions.Reset()
@@ -215,6 +237,8 @@ func (g *shooter) start() {
 		return
 	}
 	g.clearInput()
+	// A loss left pending on the title or end screen does not greet the new run with the alert.
+	g.resumeFromControllerLoss()
 	// A restart from the pause menu ends the pause the way setPaused would, so the new run is heard.
 	g.paused.Set(false)
 	g.sounds.pause(false)
@@ -350,6 +374,7 @@ func (g *shooter) view() core.Node {
 			gameView,
 			g.hud(),
 			g.menus(),
+			reconnectPanel(g.cx, g.controllerWaiting, g.resumeFromControllerLoss),
 		},
 	}
 }

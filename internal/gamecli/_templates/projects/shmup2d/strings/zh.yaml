@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
+version: 1
+locale: zh
+strings:
+  controller.disconnected: 手柄已断开
+  controller.reconnect: 请重新连接手柄，按下另一个手柄上的按钮、按键盘或轻触屏幕继续。

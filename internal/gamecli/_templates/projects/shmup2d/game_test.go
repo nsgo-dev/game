@@ -17,12 +17,12 @@ func TestMain(m *testing.M) { nsgotest.Main(m) }
 const stageLimit = 3 * time.Minute
 
 // startGame starts the game on its title screen and returns the app and the game.
-func startGame(t *testing.T) (*nsgotest.App, *shooter) {
+func startGame(t *testing.T, opts ...nsgotest.Option) (*nsgotest.App, *shooter) {
 	t.Helper()
 	var g *shooter
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		return root(cx, func(s *shooter) { g = s })
-	})
+	}, opts...)
 	if g == nil {
 		t.Fatal("the game did not start")
 	}
@@ -93,6 +93,136 @@ func TestGamepadPlaythroughClearsTheStage(t *testing.T) {
 	}
 	if !app.Exists("text:Score " + strconv.Itoa(g.run.score)) {
 		t.Fatalf("the end screen does not show the score %d", g.run.score)
+	}
+}
+
+// TestControllerReconnectPausesPlay keeps the fixed-step run paused while its active controller is disconnected and resumes after reconnect or permitted recovery input without leaking that input into gameplay or manual pause.
+func TestControllerReconnectPausesPlay(t *testing.T) {
+	app, g := startGame(t, nsgotest.Environment(core.Environment{Locale: "zh-CN"}))
+	const alert = "id:controller-reconnect-panel"
+	useController := func(id int) {
+		app.ConnectGamepad(id, "Xbox Wireless Controller")
+		app.Advance(2 * step)
+		app.SetGamepadButton(id, gamepad.ButtonSouth, 1)
+		app.Advance(2 * step)
+		app.SetGamepadButton(id, gamepad.ButtonSouth, 0)
+		app.Advance(2 * step)
+	}
+	disconnect := func(id int) {
+		app.DisconnectGamepad(id)
+		app.Advance(2 * step)
+	}
+
+	app.ConnectGamepad(1, "Xbox Wireless Controller")
+	pressPad(app, gamepad.ButtonStart)
+	app.Advance(2 * fadeTime)
+	if g.phase.GetUntracked() != phasePlaying {
+		t.Fatal("Start did not enter the playing phase")
+	}
+
+	// Switching to keyboard before disconnecting does not trigger controller loss.
+	app.Key("right")
+	app.Advance(2 * step)
+	disconnect(1)
+	if app.Exists(alert) {
+		t.Fatal("disconnect paused a player who switched to keyboard")
+	}
+
+	useController(1)
+	elapsed := g.run.elapsed
+	disconnect(1)
+	panel := app.Find(alert)
+	if panel.Props.Role != core.RoleAlert || panel.Props.Label != "手柄已断开" {
+		t.Fatalf("unexpected reconnect alert: %+v", panel.Props)
+	}
+	if glyph := app.Find("id:controller-reconnect-glyph").Text; glyph != "🎮" {
+		t.Fatalf("reconnect glyph = %q, want controller", glyph)
+	}
+	if !g.actions.PausedByControllerLoss() || !g.controllerWaiting.GetUntracked() || !g.sounds.mixer.Paused() {
+		t.Fatal("controller loss did not pause the run and its sound")
+	}
+	app.Advance(20 * step)
+	if g.run.elapsed != elapsed {
+		t.Fatalf("run advanced while waiting for reconnect: elapsed %v, want %v", g.run.elapsed, elapsed)
+	}
+	app.ConnectGamepad(1, "Xbox Wireless Controller")
+	app.Advance(2 * step)
+	if g.actions.PausedByControllerLoss() || g.controllerWaiting.GetUntracked() || app.Exists(alert) || g.sounds.mixer.Paused() || g.run.elapsed <= elapsed {
+		t.Fatal("reconnecting the controller did not resume the run")
+	}
+
+	// Recovering with Start on a replacement controller does not toggle manual pause.
+	disconnect(1)
+	app.Find(alert)
+	app.ConnectGamepad(2, "Another Xbox Controller")
+	app.Advance(2 * step)
+	app.Find(alert)
+	app.SetGamepadButton(2, gamepad.ButtonStart, 1)
+	app.Advance(2 * step)
+	if app.Exists(alert) || g.paused.GetUntracked() || app.Exists("id:pause-menu") || g.sounds.mixer.Paused() {
+		t.Fatal("replacement controller did not resume, or its Start press opened manual pause")
+	}
+	app.SetGamepadButton(2, gamepad.ButtonStart, 0)
+	app.Advance(2 * step)
+
+	// Recovering with Escape while manually paused preserves the manual pause.
+	app.Key("escape")
+	app.Advance(2 * step)
+	app.Find("id:pause-menu")
+	useController(2)
+	disconnect(2)
+	app.Find(alert)
+	app.Key("escape")
+	app.Advance(2 * step)
+	if app.Exists(alert) || !g.paused.GetUntracked() || !g.sounds.mixer.Paused() {
+		t.Fatal("keyboard recovery did not clear the alert while preserving manual pause")
+	}
+	app.Find("id:pause-menu")
+}
+
+// TestControllerLossResumesByTouch lets a player without a keyboard or another controller tap the reconnect alert away, and keeps a loss left pending on the title screen from greeting a run started with a tap.
+func TestControllerLossResumesByTouch(t *testing.T) {
+	app, g := startGame(t)
+	const alert = "id:controller-reconnect-panel"
+
+	// The controller is used on the title screen and drops there, and the player taps Start.
+	app.ConnectGamepad(1, "Xbox Wireless Controller")
+	app.Advance(2 * step)
+	pressPad(app, gamepad.ButtonNorth)
+	if g.phase.GetUntracked() != phaseTitle {
+		t.Fatal("North on the title screen left the title screen")
+	}
+	app.DisconnectGamepad(1)
+	app.Advance(2 * step)
+	if !g.actions.PausedByControllerLoss() {
+		t.Fatal("the controller dropping on the title screen left no pending loss")
+	}
+	app.Press("id:start")
+	app.Advance(2 * fadeTime)
+	if g.phase.GetUntracked() != phasePlaying || app.Exists(alert) || g.controllerWaiting.GetUntracked() {
+		t.Fatal("a loss pending on the title screen showed the reconnect alert on the new run")
+	}
+
+	// The controller drops mid-run, and a tap on the alert resumes.
+	app.ConnectGamepad(1, "Xbox Wireless Controller")
+	app.Advance(2 * step)
+	pressPad(app, gamepad.ButtonSouth)
+	app.DisconnectGamepad(1)
+	app.Advance(2 * step)
+	app.Find(alert)
+	elapsed := g.run.elapsed
+	app.Advance(10 * step)
+	if g.run.elapsed != elapsed || !g.sounds.mixer.Paused() {
+		t.Fatal("the run or its sound went on behind the reconnect alert")
+	}
+	app.Press("id:controller-reconnect-resume")
+	app.Advance(2 * step)
+	if app.Exists(alert) || g.actions.PausedByControllerLoss() || g.controllerWaiting.GetUntracked() || g.paused.GetUntracked() || g.sounds.mixer.Paused() {
+		t.Fatal("a tap on the reconnect alert did not resume the run")
+	}
+	app.Advance(4 * step)
+	if g.run.elapsed <= elapsed {
+		t.Fatal("the run did not advance after the tap resumed it")
 	}
 }
 
