@@ -130,7 +130,8 @@ func TestUDPServerRefusesACookieIssuedToAnotherAddress(t *testing.T) {
 
 func TestUDPServerRefusesAHelloReplayedFromAnotherAddress(t *testing.T) {
 	var calls atomic.Int32
-	srv := listenUDPServer(t, Auth{Verify: countingVerify(&calls)})
+	// A fake clock keeps both cookie requests in one window; on the wall clock a window boundary between them changes the cookie.
+	srv := listenUDPServer(t, Auth{Verify: countingVerify(&calls), Now: newFakeClock().Now})
 	victim, attacker := dialRawUDP(t, srv), dialRawUDP(t, srv)
 	h, _ := newHello([]byte("tok"), resumeState{}, "")
 	captured, init := cookieHello(t, victim, srv, h)
