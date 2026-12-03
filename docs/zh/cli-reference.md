@@ -581,11 +581,11 @@ go tool game merge [flags] <base> <ours> <theirs> [path] | -setup [dir] | -check
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `-check` |  | verify that every NSGo merge driver and diff driver named in .gitattributes is configured in Git |
+| `-check` |  | verify that every NSGo merge driver named in .gitattributes is configured in Git |
 | `-conflict-out string` |  | file to write the YAML conflict report to instead of overwriting the output file on conflict |
 | `-driver string` | `auto` | merge driver mode: auto (pick from \[path\]), scene (nsgo-scene), index (nsgo-index), or yaml (nsgo-yaml) |
 | `-out string` |  | file to write the merged YAML or conflict report to (default: overwrite \<ours> in place, as Git expects) |
-| `-setup` |  | register the nsgo-scene, nsgo-index, and nsgo-yaml merge drivers plus the nsgo-scene diff driver in local Git config and ensure .gitattributes has LF, binary media, merge, and diff rules |
+| `-setup` |  | register the nsgo-scene, nsgo-index, and nsgo-yaml merge drivers in local Git config and ensure .gitattributes has LF, binary media, and merge rules |
 
 ## game schema
 

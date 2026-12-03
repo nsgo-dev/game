@@ -51,7 +51,6 @@ go tool game help
 | `credits` | 写出 `release` 随发布附带的署名文件：每个资源的作者和许可证，取自它旁边的导入设置附属文件，有资源缺少署名时失败 |
 | `pixelfx` | 把 pixelfx 特效或其表演版本渲染为 PNG 精灵表和供 `sprite.LoadAtlas` 读取的 Aseprite JSON |
 | `navmesh` | 把场景的 glTF 关卡几何体为 `game.yaml` 声明的每种代理类型烘焙成导航网格，写入场景的 `navMesh` 指定的文件 |
-| `bake` | 把场景的 CSG 子树烘焙为 `.glb` 模型（`bake csg`），或将静态场景光照贴图与光照探针烘焙为 `*.lightmaps.yaml` 附属文件（`bake lightmaps`） |
 | `merge` | 为 Git 结构化合并场景、项目索引与键值 YAML 文件，或在项目中配置与检查 `nsgo-scene`、`nsgo-index` 与 `nsgo-yaml` Git 合并驱动 |
 | `schema` | 输出项目的场景 JSON Schema（含项目注册的组件与插件），项目没有自己的编辑器命令时输出内置场景 Schema |
 | `admin` | 向服务的运维人员文件添加运维人员、设置其密码、为其启用 TOTP 登录，或吊销其持有者令牌 |
@@ -772,9 +771,9 @@ go tool game merge -out merged.scene.yaml base.scene.yaml ours.scene.yaml theirs
 
 Git 用 `<base> <ours> <theirs> [path]` 调用驱动时，无冲突合并会用规范 YAML 覆盖 `<ours>`（或写入 `-out`）并以 0 退出。空的 `<base>` 文件（Git 的双侧新增冲突）会以空祖先为基准合并 `<ours>` 与 `<theirs>`。当 `nsgo-scene` 或 `nsgo-yaml` 遇到真正冲突（双方把同一字段改为不同值、删除/修改冲突、双侧新增不同内容、重设父节点冲突或形成环，或合并后校验失败）时，驱动会写出带版本号、确定性的[合并冲突报告](formats.md#场景合并冲突报告)（`version: 1` YAML，列出每个冲突的作用域、目标/对象、字段以及 `base`、`ours` 和 `theirs` 三个值）到 `<ours>`（或 `-conflict-out` / `-out`），并以 1 退出，让 Git 将该路径标记为未合并。
 
-`-setup [dir]` 在仓库的本地 Git 配置中注册 `merge.nsgo-scene`、`merge.nsgo-index`、`merge.nsgo-yaml` 以及 `diff.nsgo-scene.command`（对象级 diff 驱动），并确保 `.gitattributes` 设置 `* text=auto eol=lf`、将二进制媒体扩展名标记为 `binary`、将场景文件、`game.index.yaml` 与各类键值 YAML 文件指向对应合并驱动，并将场景、预制体与数据表文件指向 `diff=nsgo-scene`。由于 Git 从不共享 `.git/config`，且当 `.gitattributes` 指定的驱动未配置时会静默回退到按行文本合并，每个克隆都需运行一次 `go tool game merge -setup`。用 `game new` 创建的新项目已包含 `.gitattributes`，只要位于已有 Git 仓库内（包括上级目录）就会自动完成全部驱动的本地配置；否则会打印在 `git init` 后运行的配置命令。
+`-setup [dir]` 在仓库的本地 Git 配置中注册 `merge.nsgo-scene`、`merge.nsgo-index` 与 `merge.nsgo-yaml`，并确保 `.gitattributes` 设置 `* text=auto eol=lf`、将二进制媒体扩展名标记为 `binary`，以及将场景文件、`game.index.yaml` 和各类键值 YAML 文件指向对应驱动。由于 Git 从不共享 `.git/config`，且当 `.gitattributes` 指定的驱动未配置时会静默回退到按行文本合并，每个克隆都需运行一次 `go tool game merge -setup`。用 `game new` 创建的新项目已包含 `.gitattributes`，只要位于已有 Git 仓库内（包括上级目录）就会自动完成全部三个驱动的本地配置；否则会打印在 `git init` 后运行的配置命令。
 
-`-check [dir]` 检查 `.gitattributes`（或 Git 生效的属性）中引用的每一个 NSGo 合并驱动（`nsgo-scene`、`nsgo-index`、`nsgo-yaml`）是否都已配置 `merge.<name>.driver`，以及将文件路由到 `diff=nsgo-scene` 时是否已配置 `diff.nsgo-scene.command`：缺少任一驱动（或目录不在 Git 仓库内）时以 1 退出并打印修复命令，否则以 0 退出。场景编辑器在打开位于 Git 仓库中的项目时也会运行同样的检查，并在工具栏下方通过横幅提供一键配置。
+`-check [dir]` 检查 `.gitattributes`（或 Git 生效的属性）中引用的每一个 NSGo 合并驱动（`nsgo-scene`、`nsgo-index`、`nsgo-yaml`）是否都已在 Git 中配置：缺少任一驱动（或目录不在 Git 仓库内）时以 1 退出并打印修复命令，否则以 0 退出。场景编辑器在打开位于 Git 仓库中的项目时也会运行同样的检查，并在工具栏下方通过横幅提供一键配置。
 
 ### schema
 

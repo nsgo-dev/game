@@ -12,10 +12,18 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/game/internal/yamlmerge"
-	_ "github.com/nsgo-dev/game/internal/yamlmerge/allformats"
+	_ "github.com/nsgo-dev/game/internal/yamlmerge/formats"
+	_ "github.com/nsgo-dev/game/pkg/animclip"
+	_ "github.com/nsgo-dev/game/pkg/cutscene"
+	_ "github.com/nsgo-dev/game/pkg/datatable"
+	_ "github.com/nsgo-dev/game/pkg/gameui"
+	_ "github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/project"
+	_ "github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	_ "github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/game/pkg/tooling/assetcheck"
+	_ "github.com/nsgo-dev/game/pkg/tooling/hotreload"
 	"github.com/nsgo-dev/game/pkg/tooling/refs"
 )
 

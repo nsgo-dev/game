@@ -1,8 +1,7 @@
 // Package yamlmerge provides a generic keyed three-way merge engine for canonical YAML formats
 // (prefabs, screens, state machines, cutscenes, materials, tilesets, data tables, string tables,
-// project files, and other keyed YAML documents). Built-in format descriptors are registered by
-// internal/yamlmerge/allformats (imported only by tooling packages such as internal/gamecli and
-// pkg/editor) so runtime game binaries do not link merge-driver code or unused YAML encoders.
+// project files, and other keyed YAML documents). Format packages register their path patterns,
+// content matchers, list identity keys, and canonical validators/encoders via Register.
 package yamlmerge
 
 import (
@@ -69,8 +68,7 @@ var (
 	formats []Format
 )
 
-// Register registers or replaces a Format by Name. Built-in formats are registered by
-// internal/yamlmerge/allformats rather than runtime packages' init functions.
+// Register registers or replaces a Format by Name. Format packages typically call Register from init.
 func Register(f Format) {
 	if f.Name == "" {
 		panic("yamlmerge: Register called with empty Format.Name")

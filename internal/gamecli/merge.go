@@ -15,7 +15,7 @@ import (
 
 	"github.com/nsgo-dev/game/internal/scenemerge"
 	"github.com/nsgo-dev/game/internal/yamlmerge"
-	_ "github.com/nsgo-dev/game/internal/yamlmerge/allformats"
+	_ "github.com/nsgo-dev/game/internal/yamlmerge/formats"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/tooling/refs"
 )
@@ -62,8 +62,8 @@ func defineMerge(a *app, fs *flag.FlagSet) func() error {
 	driver := fs.String("driver", "auto", "merge driver mode: auto (pick from [path]), scene (nsgo-scene), index (nsgo-index), or yaml (nsgo-yaml)")
 	out := outFlag(fs, "", "file to write the merged YAML or conflict report to (default: overwrite <ours> in place, as Git expects)")
 	conflictOut := fs.String("conflict-out", "", "file to write the YAML conflict report to instead of overwriting the output file on conflict")
-	setup := fs.Bool("setup", false, "register the nsgo-scene, nsgo-index, and nsgo-yaml merge drivers plus the nsgo-scene diff driver in local Git config and ensure .gitattributes has LF, binary media, merge, and diff rules")
-	check := fs.Bool("check", false, "verify that every NSGo merge driver and diff driver named in .gitattributes is configured in Git")
+	setup := fs.Bool("setup", false, "register the nsgo-scene, nsgo-index, and nsgo-yaml merge drivers in local Git config and ensure .gitattributes has LF, binary media, and merge rules")
+	check := fs.Bool("check", false, "verify that every NSGo merge driver named in .gitattributes is configured in Git")
 
 	return func() error {
 		if *setup && *check {
@@ -352,36 +352,20 @@ func checkSceneMergeDriver(dir string, stdout io.Writer) error {
 		}
 		return fmt.Errorf("%s names merge=%s, but git config %s are not set; run: %s", source, strings.Join(missing, ", "), strings.Join(keys, ", "), fixCmd)
 	}
-	if status.NeedsDiffSetup() {
-		fixCmd := "go tool game merge -setup"
-		if dir != "." && dir != "" {
-			fixCmd += " " + shellWord(dir, runtime.GOOS)
-		}
-		source := ".gitattributes"
-		if status.DiffAttributesPath != "" {
-			source = status.DiffAttributesPath
-		}
-		return fmt.Errorf("%s names diff=%s, but git config diff.%s.command is not set; run: %s", source, sceneMergeDriverName, sceneMergeDriverName, fixCmd)
-	}
 	if status.DriverConfigured {
 		for _, drv := range scenemerge.AllDrivers {
 			if cmd, ok := status.ConfiguredDrivers[drv.Name]; ok {
 				fmt.Fprintf(stdout, "git merge.%s.driver is configured: %s\n", drv.Name, cmd)
 			}
 		}
+		return nil
 	}
-	if status.DiffConfigured {
-		fmt.Fprintf(stdout, "git diff.%s.command is configured: %s\n", sceneMergeDriverName, status.DiffCommand)
-	}
-	if !status.DriverConfigured && !status.DiffConfigured {
-		fmt.Fprintf(stdout, "no .gitattributes rule names merge=%s, %s, or %s, or diff=%s\n", scenemerge.DriverName, scenemerge.IndexDriverName, scenemerge.YAMLDriverName, sceneMergeDriverName)
-	}
+	fmt.Fprintf(stdout, "no .gitattributes rule names merge=%s, %s, or %s\n", scenemerge.DriverName, scenemerge.IndexDriverName, scenemerge.YAMLDriverName)
 	return nil
 }
 
-// setupSceneMergeDriver registers merge.nsgo-scene, merge.nsgo-index, merge.nsgo-yaml,
-// and diff.nsgo-scene in the Git repository at dir and ensures .gitattributes routes
-// scene, index, and keyed YAML files to them.
+// setupSceneMergeDriver registers merge.nsgo-scene, merge.nsgo-index, and merge.nsgo-yaml
+// in the Git repository at dir and ensures .gitattributes routes scene, index, and keyed YAML files to them.
 func setupSceneMergeDriver(dir string, stdout io.Writer) error {
 	if err := configureGitMergeDriver(dir); err != nil {
 		return err
@@ -397,11 +381,10 @@ func setupSceneMergeDriver(dir string, stdout io.Writer) error {
 	for _, drv := range scenemerge.AllDrivers {
 		fmt.Fprintf(stdout, "configured git merge.%s.driver = %s\n", drv.Name, drv.Command)
 	}
-	fmt.Fprintf(stdout, "configured git diff.%s.command = %s\n", sceneMergeDriverName, scenemerge.DiffDriverCommand)
 	return nil
 }
 
-// configureGitMergeDriver writes the NSGo merge and diff drivers into the local Git repository containing dir.
+// configureGitMergeDriver writes the NSGo merge drivers into the local Git repository containing dir.
 func configureGitMergeDriver(dir string) error {
 	return scenemerge.ConfigureDriver(dir, runGit)
 }
