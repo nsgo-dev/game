@@ -42,4 +42,4 @@ The fixed-step loop is benchmarked without a renderer:
 go tool nsgo test -run '^$' -bench '^BenchmarkRunStep$' ./...
 ```
 
-The benchmark resets the run at game over, so it includes the same in-memory retry path used by a player. `TestRetryIsPlayableOnTheNextFixedFrame` advances exactly one 60 Hz step after a game-over tap and verifies that the next tap is playable without a loading screen. Keep the web build small by retaining the procedural art and the single gameplay asset group. Measure a release build with `go tool game size -kind wasm` before adding a dependency.
+The benchmark resets the run at game over, so it includes the same in-memory retry path used by a player. `TestRetryIsPlayableOnTheNextFixedFrame` advances exactly one 60 Hz step after a game-over tap and verifies that the next tap is playable without a loading screen. Keep the web build small by retaining the procedural art and the single gameplay asset group. Compare the release WebAssembly artifact's size before and after adding a dependency.

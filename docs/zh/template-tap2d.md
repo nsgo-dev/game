@@ -20,4 +20,4 @@ Tap2D 是面向手机、网页门户和小游戏容器的竖屏一触式无尽�
 
 ## 性能检查
 
-Tap2D 保持 gameplay 资源组很小，并使用程序化矩形，因此重试不会重新加载场景或再次下载资源。在模板模块中运行 `go tool nsgo test -run '^$' -bench '^BenchmarkRunStep$' ./...` 执行固定步基准。无头回归测试 `TestRetryIsPlayableOnTheNextFixedFrame` 会在游戏结束后推进一个 60 Hz 固定步，并验证再次点击立即得到一分。添加依赖前，使用 `go tool game size -kind wasm` 测量发布版 WebAssembly，并把结果记录到模板发布预算中。
+Tap2D 保持 gameplay 资源组很小，并使用程序化矩形，因此重试不会重新加载场景或再次下载资源。在模板模块中运行 `go tool nsgo test -run '^$' -bench '^BenchmarkRunStep$' ./...` 执行固定步基准。无头回归测试 `TestRetryIsPlayableOnTheNextFixedFrame` 会在游戏结束后推进一个 60 Hz 固定步，并验证再次点击立即得到一分。添加依赖前，比较改动前后发布版 WebAssembly 的大小。
