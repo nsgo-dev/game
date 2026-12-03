@@ -66,7 +66,7 @@ func TestGoToolchainExecSitesReceiveResolvedEnv(t *testing.T) {
 	t.Setenv("PATH", minimalBin)
 
 	projDir := t.TempDir()
-	gameYAML := "version: 1\nname: Test Game\nid: dev.example.testgame\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	gameYAML := "version: 2\nname: Test Game\nid: dev.example.testgame\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
 	if err := os.WriteFile(filepath.Join(projDir, project.FileName), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestGoToolchainExecSitesReceiveResolvedEnv(t *testing.T) {
 func TestStartScreenMissingGoNoticeAndDisabledActions(t *testing.T) {
 	parentDir := t.TempDir()
 	projDir := t.TempDir()
-	gameYAML := "version: 1\nname: Play Check\nid: dev.example.playcheck\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	gameYAML := "version: 2\nname: Play Check\nid: dev.example.playcheck\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
 	if err := os.WriteFile(filepath.Join(projDir, project.FileName), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -20,7 +20,7 @@ import (
 )
 
 // generateGameYAML is a project file in the form project.Encode writes.
-const generateGameYAML = "version: 1\nname: Rocks\nid: dev.nsgo.rocks\nappVersion: 0.1.0\nwindow:\n  width: 480\n  height: 640\n"
+const generateGameYAML = "version: 2\nname: Rocks\nid: dev.nsgo.rocks\nappVersion: 0.1.0\nwindow:\n  width: 480\n  height: 640\n"
 
 // generateProject returns a directory holding a game.yaml and a main package, as game new writes them, with files added.
 func generateProject(t *testing.T, files map[string]string) string {
@@ -497,7 +497,7 @@ func TestGenerateAutoloadRefusals(t *testing.T) {
 	}
 
 	// An invalid game.yaml.
-	dir = generateProject(t, map[string]string{project.FileName: "version: 1\nname: Rocks\ncolour: red\n"})
+	dir = generateProject(t, map[string]string{project.FileName: "version: 2\nname: Rocks\ncolour: red\n"})
 	if code, _, stderr := runGenerate(t, dir, "scene", "title"); code != 1 || !strings.Contains(stderr, project.FileName) {
 		t.Errorf("invalid game.yaml: exit %d, stderr %q", code, stderr)
 	}

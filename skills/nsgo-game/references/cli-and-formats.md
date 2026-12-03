@@ -14,6 +14,8 @@ go get -tool github.com/nsgo-dev/game/cmd/game@latest
 | --- | --- | --- |
 | `game new` | `game new [-list -name -module -template -from -version -ci] <dir>` | Scaffold a game project (`go.mod`, `game.yaml`, `nsgo.yaml`, `.github/workflows/ci.yml`, code and tests) from a template, `starter` by default (`-ci=none` omits the workflow); `-list` lists the templates |
 | `game project` | `game project [-check] check\|fmt\|sync\|targets [dir]` | Check `game.yaml` and its autoloads, rewrite it in canonical form (`fmt`), write the fields it owns into `nsgo.yaml` (`sync`), or print the export presets' build targets; `-check` makes `fmt` and `sync` fail instead of rewriting |
+| `game migrate` | `game migrate [-in -check] [dir \| game.yaml]` | Upgrade a version 1 `game.yaml` to version 2, moving `editor.plugins` into top-level `plugins:` and dropping the removed `editor` section; idempotent, with `-check` for CI |
+| `game plugin` | `game plugin [-project -check] add <module>[@version] \| remove <name> \| list \| sync` | Install, remove, inspect, or sync Go plugins declared in `game.yaml`, generating `plugins_gen.go` and `editor_plugins_gen.go` (`//go:build gameeditor`) |
 | `game dev` | `game dev [-assets -automation -fps -scene -target] [dir] [nsgo dev flags]` | Run `nsgo dev` with live asset hot reload (`hotreload.DevAssetsDir`) |
 | `game generate` | `game generate [-in -autoload -main] (component\|system\|scene\|prefab <name> \| screen <path> \| editor)` | Generate Go code, tests, `.scene.yaml` files and registrations, typed `.screen.yaml` bindings, or the project's component-aware editor command |
 | `game editor` | `game editor [-library] [project-dir \| game.yaml \| scene.yaml] [clip.animation.yaml [object-id]]` | Open the scene and animation clip editor |
@@ -78,7 +80,7 @@ Every file authored by a human or coding agent is plain-text YAML:
 
 | File / pattern | Package | Purpose |
 | --- | --- | --- |
-| `game.yaml` | `project` | Project name/ID, window, virtual resolution, input map, audio buses, autoloads, visibility layers, asset targets, export presets, navigation bake settings and agent types (`version: 1`) |
+| `game.yaml` | `project` | Project name/ID, window, virtual resolution, input map, audio buses, autoloads, visibility layers, enabled Go plugins (`plugins:`), asset targets, export presets, navigation bake settings and agent types (`version: 2`) |
 | `<asset>.import.yaml` | `importsettings` | Per-asset texture filter, slicing, audio settings and license/author credits (`version: 1`) |
 | `*.scene.yaml` | `sceneformat` | Scenes and prefabs (`version: 1`); version 2 adds scene instancing and inheritance, glTF models, particle emitters, layered tilemaps and LDtk levels; version 3 adds parallax and repeating layers and tilemap offsets; version 4 (current) adds 3D lights, cameras, reflection probes, light probe grids, scene environment settings, scene/object color modulate and `selfModulate`, per-object `visible`, layer `tint`/`opacity`/`scale`/`rotation`/`autoscrollX`/`autoscrollY`, and named `visibilityLayers` |
 | `*.screen.yaml` | `gameui` | HUD and menu screens (`version: 1`; `version: 2` adds reusable fragment `screen:` instances and `overrides:`), layouts (`vbox`, `hbox`, `grid`, `flow`, `aspect_box`, `scroll`, `tabs`, `list`), touch/prompt/value controls, animations, and schemas `screen.v1.json`/`screen.v2.json` |

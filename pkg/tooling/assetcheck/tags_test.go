@@ -114,7 +114,7 @@ items:
 	})
 
 	t.Run("game.yaml tags.file locates registry outside root", func(t *testing.T) {
-		gameYAML := `version: 1
+		gameYAML := `version: 2
 name: Tag Game
 id: dev.example.taggame
 appVersion: 0.1.0

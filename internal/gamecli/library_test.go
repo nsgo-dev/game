@@ -14,7 +14,7 @@ import (
 // repoLibrary is the shared library in this repository's library directory.
 var repoLibrary = filepath.Join("..", "..", "library")
 
-const libraryProject = "version: 1\nname: Cave Run\nid: dev.example.caverun\nappVersion: 0.1.0\nwindow:\n  width: 320\n  height: 180\n"
+const libraryProject = "version: 2\nname: Cave Run\nid: dev.example.caverun\nappVersion: 0.1.0\nwindow:\n  width: 320\n  height: 180\n"
 
 func TestLibraryInstallsListsAndRemovesAPack(t *testing.T) {
 	dir := t.TempDir()

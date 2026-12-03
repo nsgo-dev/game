@@ -59,7 +59,7 @@ connections:
 func TestProblemAndProposedFixMacOSScreenshots(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		project.FileName: `version: 1
+		project.FileName: `version: 2
 name: dungeon-run
 id: dev.example.dungeonrun
 appVersion: 1.0.0

@@ -2,11 +2,11 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://nsgo.games/schemas/game.v1.json",
   "title": "NSGo game project (version 1)",
-  "description": "File is the root of a versioned game.yaml project file.",
+  "description": "FileVersion1 is the version 1 project file that Parse reads and upgrades: version 2's fields except plugins, which version 1 refuses, plus the editor section that version 2 replaced with plugins.",
   "type": "object",
   "properties": {
     "version": {
-      "description": "Version is the schema version; it must equal CurrentVersion (1).",
+      "description": "Version is the schema version; it must equal CurrentVersion (2).",
       "type": "integer",
       "const": 1
     },
@@ -101,14 +101,6 @@
         }
       ]
     },
-    "editor": {
-      "description": "Editor holds the scene editor's settings for this project; nil uses its defaults.",
-      "allOf": [
-        {
-          "$ref": "#/definitions/Editor"
-        }
-      ]
-    },
     "assets": {
       "description": "Assets declares the atlases, textures, audio, fonts, models and asset manifest game assets builds; nil declares none.",
       "allOf": [
@@ -170,6 +162,14 @@
       "additionalProperties": {
         "$ref": "#/definitions/Override"
       }
+    },
+    "editor": {
+      "description": "Editor is the scene editor's settings, which version 2 removed.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/EditorVersion1"
+        }
+      ]
     }
   },
   "required": [
@@ -236,19 +236,13 @@
       "properties": {
         "main": {
           "description": "Main is the largest size of the main package in bytes.",
-          "type": [
-            "integer",
-            "string"
-          ],
+          "type": "integer",
           "minimum": 0,
           "maximum": 9223372036854776000
         },
         "total": {
           "description": "Total is the largest size of all packages together in bytes.",
-          "type": [
-            "integer",
-            "string"
-          ],
+          "type": "integer",
           "minimum": 0,
           "maximum": 9223372036854776000
         }
@@ -1254,12 +1248,12 @@
       ],
       "additionalProperties": false
     },
-    "Editor": {
-      "description": "Editor is the scene editor's settings for one project.",
+    "EditorVersion1": {
+      "description": "EditorVersion1 is version 1's editor section.",
       "type": "object",
       "properties": {
         "plugins": {
-          "description": "Plugins names the editor plugins the scene editor turns on for this project, in the order their panels and tools appear. A plugin is Go code built into the editor binary (editor.Plugin), so this list only turns plugins on; each name is unique and has no spaces or control characters.",
+          "description": "Plugins names the editor plugins the project turns on, in the order their panels and tools appear; each becomes a version 2 plugins entry. Each name is unique and has no spaces or control characters.",
           "type": "array",
           "items": {
             "type": "string"
@@ -2265,7 +2259,7 @@
       "additionalProperties": false
     },
     "Pack": {
-      "description": "Pack is one library pack installed into the project. Its files are Dir joined with each of Files, and Scenes, Resources and Plugins name the autoload entries and editor plugins the install added, which must still be in the file; an entry or plugin the project held before the install is not the pack's and is not listed.",
+      "description": "Pack is one library pack installed into the project. Its files are Dir joined with each of Files, Scenes and Resources name the autoload entries the install added (which must still be in the file; an entry the project held before the install is not the pack's and is not listed), and Plugins names the plugins from File.Plugins that the pack uses.",
       "type": "object",
       "properties": {
         "name": {
@@ -2315,7 +2309,7 @@
           }
         },
         "plugins": {
-          "description": "Plugins names the editor plugins the install turned on.",
+          "description": "Plugins names the plugins listed under File.Plugins that the pack uses.",
           "type": "array",
           "items": {
             "type": "string"

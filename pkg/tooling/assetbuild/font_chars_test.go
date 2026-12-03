@@ -11,7 +11,7 @@ import (
 	"golang.org/x/image/font/gofont/goregular"
 )
 
-const fontCharsProjectHead = `version: 1
+const fontCharsProjectHead = `version: 2
 name: Sample
 id: dev.example.sample
 appVersion: '1'

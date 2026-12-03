@@ -20,7 +20,7 @@ func writeMergeDriverFixtureProject(t *testing.T, dir string, withGitAttributes 
 	if err := os.MkdirAll(filepath.Join(dir, "scenes"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	gameYAML := "version: 1\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
+	gameYAML := "version: 2\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
 	projectPath := filepath.Join(dir, project.FileName)
 	if err := os.WriteFile(projectPath, []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)

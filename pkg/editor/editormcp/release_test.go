@@ -21,7 +21,7 @@ import (
 func TestReleaseMCPToolsDraftNotesAndNeverUploadWithoutConfirmation(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(`version: 1
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(`version: 2
 name: Dungeon Run
 id: dev.dungeonrun.game
 appVersion: 0.4.0

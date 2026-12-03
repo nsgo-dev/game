@@ -52,7 +52,7 @@ layers:
 
 	makeFS := func(sceneSrc string) fstest.MapFS {
 		mfs := fstest.MapFS{
-			"game.yaml":              {Data: []byte("version: 1\nname: LightmapCheck\nid: dev.example.lm\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\n")},
+			"game.yaml":              {Data: []byte("version: 2\nname: LightmapCheck\nid: dev.example.lm\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\n")},
 			"scenes/room.scene.yaml": {Data: []byte(sceneSrc)},
 		}
 		for k, data := range baked.Files {

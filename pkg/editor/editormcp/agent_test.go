@@ -28,7 +28,7 @@ func TestAskInPlaceDeliversSelectionSceneAndViewportImageOverMCP(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "scenes"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(`version: 1
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(`version: 2
 name: dungeon-run
 id: com.example.dungeonrun
 appVersion: 0.1.0

@@ -1,4 +1,4 @@
-version: 1
+version: 2
 name: Go System Eval
 id: dev.nsgo.agenteval.gosystem
 appVersion: 0.1.0

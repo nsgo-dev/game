@@ -533,7 +533,7 @@ layers:
         scaleZ: 2
 `
 	files := map[string]string{
-		project.FileName: `version: 1
+		project.FileName: `version: 2
 name: 3D Instance Test
 id: dev.nsgo.instance3d
 appVersion: 0.1.0

@@ -13,7 +13,7 @@ func openParameterProject(t *testing.T, mainScene string) (*editor.Editor, strin
 	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{
-		"game.yaml": `version: 1
+		"game.yaml": `version: 2
 name: Parameter Demo
 id: dev.nsgo.parameters
 appVersion: 0.1.0

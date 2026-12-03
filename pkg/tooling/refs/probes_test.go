@@ -9,7 +9,7 @@ import (
 
 func TestScanReflectionAndLightProbeRefs(t *testing.T) {
 	fsys := fstest.MapFS{
-		"game.yaml": {Data: []byte("version: 1\nname: ProbeRefs\nid: dev.example.probes\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\n")},
+		"game.yaml": {Data: []byte("version: 2\nname: ProbeRefs\nid: dev.example.probes\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\n")},
 		"scenes/base.scene.yaml": {Data: []byte(`version: 4
 layers:
   - name: world

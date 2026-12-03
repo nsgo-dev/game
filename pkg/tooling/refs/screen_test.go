@@ -41,7 +41,7 @@ strings:
   hud.hint.lever: 靠近拉杆时按下跳跃键即可拉动
 `
 	fsys := fstest.MapFS{
-		"game.yaml":               {Data: []byte("version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"game.yaml":               {Data: []byte("version: 2\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
 		"screens/hud.screen.yaml": {Data: []byte(hudYAML)},
 		"art/heart.png":           {Data: []byte("png")},
 		"locales/en.yaml":         {Data: []byte(enYAML)},
@@ -200,7 +200,7 @@ tracks:
         value: 1
 `
 	fsys := fstest.MapFS{
-		"game.yaml":                      {Data: []byte("version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"game.yaml":                      {Data: []byte("version: 2\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
 		"screens/reward.screen.yaml":     {Data: []byte(rewardScreen)},
 		"anims/reward_in.animation.yaml": {Data: []byte(clipYAML)},
 	}
@@ -284,7 +284,7 @@ strings:
 `
 	dir := t.TempDir()
 	files := map[string]string{
-		"game.yaml":                            "version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
+		"game.yaml":                            "version: 2\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
 		"screens/parts/big_button.screen.yaml": bigButtonYAML,
 		"screens/menu.screen.yaml":             menuYAML,
 		"art/ui/btn.png":                       "png",
@@ -401,7 +401,7 @@ strings:
 func TestScreenListItemFragmentRefsAndMove(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		"game.yaml": "version: 1\nname: ListDemo\nid: dev.nsgo.listdemo\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 480\n",
+		"game.yaml": "version: 2\nname: ListDemo\nid: dev.nsgo.listdemo\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 480\n",
 		"screens/parts/mail_item.screen.yaml": `version: 1
 name: mail_item
 designWidth: 380
@@ -472,7 +472,7 @@ nodes:
 func TestScanAndMoveRefsInsideScrollAspectBoxAndTabs(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		"game.yaml":       "version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
+		"game.yaml":       "version: 2\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
 		"art/old.png":     "png",
 		"locales/en.yaml": "version: 1\nlocale: en\nstrings:\n  tab.items: Items\n  item.title: Title\n",
 		"screens/bag.screen.yaml": `version: 2

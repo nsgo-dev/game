@@ -21,7 +21,7 @@ func setupImageOverlayProject(t *testing.T) (*editor.Editor, string) {
 	if err := os.MkdirAll(filepath.Join(dir, "art"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(`version: 1
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(`version: 2
 name: sprite-test
 id: com.example.spritetest
 appVersion: 0.1.0

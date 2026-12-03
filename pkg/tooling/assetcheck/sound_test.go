@@ -9,7 +9,7 @@ import (
 )
 
 func TestCheckSoundConcurrencyGroups(t *testing.T) {
-	const baseGame = `version: 1
+	const baseGame = `version: 2
 name: SoundCheck
 id: dev.nsgo.soundcheck
 appVersion: 0.1.0

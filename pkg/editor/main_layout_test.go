@@ -26,7 +26,7 @@ func setupMainLayoutProject(t *testing.T) (*editor.Editor, string) {
 			t.Fatal(err)
 		}
 	}
-	write("game.yaml", `version: 1
+	write("game.yaml", `version: 2
 name: Dungeon
 id: dev.example.dungeon
 appVersion: 1.0.0

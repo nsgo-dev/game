@@ -17,7 +17,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-const searchProjectYAML = `version: 1
+const searchProjectYAML = `version: 2
 name: SearchFixture
 id: dev.example.searchfixture
 appVersion: 1.0.0

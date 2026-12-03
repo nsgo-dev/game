@@ -159,7 +159,7 @@ func healthObjects(ed *editor.Editor) []string {
 	return ids
 }
 
-// writePluginProject writes the project writeEditorProject writes with plugins listed under editor.plugins, and a health component on the hero, and returns its directory.
+// writePluginProject writes the project writeEditorProject writes with plugins listed under plugins:, and a health component on the hero, and returns its directory.
 func writePluginProject(t *testing.T, plugins ...string) string {
 	t.Helper()
 	dir := writeEditorProject(t)
@@ -174,7 +174,10 @@ func writePluginProject(t *testing.T, plugins ...string) string {
 	}
 	data := projectYAML
 	if len(plugins) > 0 {
-		data += "editor:\n  plugins: [" + strings.Join(plugins, ", ") + "]\n"
+		data += "plugins:\n"
+		for _, p := range plugins {
+			data += "  - name: " + p + "\n    module: example.com/" + p + "\n"
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(data), 0o644); err != nil {
 		t.Fatal(err)
@@ -337,8 +340,8 @@ func TestPluginsFollowTheProjectsEditorPlugins(t *testing.T) {
 		}
 	})
 	app.Settle()
-	if !ed.PluginEnabled("health") || ed.Project.Editor == nil || !reflect.DeepEqual(ed.Project.Editor.Plugins, []string{"health"}) {
-		t.Fatalf("after turning it on: enabled %v, project editor %+v", ed.PluginEnabled("health"), ed.Project.Editor)
+	if !ed.PluginEnabled("health") || len(ed.Project.Plugins) != 1 || ed.Project.Plugins[0].Name != "health" {
+		t.Fatalf("after turning it on: enabled %v, project plugins %+v", ed.PluginEnabled("health"), ed.Project.Plugins)
 	}
 	if !app.Exists("id:plugin-panel-health-overview") || !app.Exists("id:inspector-plugin-health-health") {
 		t.Fatal("turning the plugin on did not bring in its panel and inspector")
@@ -355,8 +358,8 @@ func TestPluginsFollowTheProjectsEditorPlugins(t *testing.T) {
 
 	// Undo turns it off again, ends its tool and restores the generic fields.
 	undoInUI(app, ed)
-	if ed.PluginEnabled("health") || ed.Project.Editor != nil {
-		t.Fatalf("after Undo: enabled %v, project editor %+v", ed.PluginEnabled("health"), ed.Project.Editor)
+	if ed.PluginEnabled("health") || len(ed.Project.Plugins) != 0 {
+		t.Fatalf("after Undo: enabled %v, project plugins %+v", ed.PluginEnabled("health"), ed.Project.Plugins)
 	}
 	if ed.Tool != editor.ToolSelect {
 		t.Fatalf("Tool after its plugin turned off = %v, want ToolSelect", ed.Tool)
@@ -372,7 +375,7 @@ func TestPluginsFollowTheProjectsEditorPlugins(t *testing.T) {
 	redoInUI(app, ed)
 	saveInUI(app, ed)
 	f, err := project.Check(os.DirFS(dir))
-	if err != nil || f.Editor == nil || !reflect.DeepEqual(f.Editor.Plugins, []string{"health"}) {
+	if err != nil || len(f.Plugins) != 1 || f.Plugins[0].Name != "health" {
 		t.Fatalf("saved project: %+v, %v", f, err)
 	}
 	reopened := newPluginEditor(t, dir)
@@ -380,12 +383,12 @@ func TestPluginsFollowTheProjectsEditorPlugins(t *testing.T) {
 		t.Fatal("the saved plugin is off in a reopened project")
 	}
 
-	// Turning the last plugin off removes the editor section left empty.
+	// Turning the last plugin off clears plugins:.
 	if err := reopened.SetPluginEnabled("health", false); err != nil {
 		t.Fatal(err)
 	}
-	if reopened.Project.Editor != nil {
-		t.Fatalf("editor section after turning the last plugin off = %+v", reopened.Project.Editor)
+	if len(reopened.Project.Plugins) != 0 {
+		t.Fatalf("plugins after turning the last plugin off = %+v", reopened.Project.Plugins)
 	}
 }
 
@@ -407,8 +410,12 @@ func TestOpenProjectNamesPluginsTheEditorLacks(t *testing.T) {
 	if err := ed.SetPluginEnabled("terrain", false); err != nil {
 		t.Fatal(err)
 	}
-	if got := ed.Project.Editor.Plugins; !reflect.DeepEqual(got, []string{"health", "paths"}) {
-		t.Fatalf("plugins after turning terrain off = %v", got)
+	wantRemaining := []project.Plugin{
+		{Name: "health", Module: "example.com/health"},
+		{Name: "paths", Module: "example.com/paths"},
+	}
+	if got := ed.Project.Plugins; !reflect.DeepEqual(got, wantRemaining) {
+		t.Fatalf("plugins after turning terrain off = %+v, want %+v", got, wantRemaining)
 	}
 }
 

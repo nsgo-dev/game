@@ -489,7 +489,7 @@ async function loadSnippetsModule(ctx: Context): Promise<string> {
 
 const PLAYGROUND_EDITABLE_SCHEMAS: Record<string, PlaygroundSchemaId> = {
   'vars.yaml': 'vars.v1',
-  'game.yaml': 'game.v1',
+  'game.yaml': 'game.v2',
   'controls.touch.yaml': 'touchlayout.v1',
 }
 

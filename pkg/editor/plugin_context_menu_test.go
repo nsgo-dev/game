@@ -146,6 +146,7 @@ func TestRegisterPluginContextActionsValidation(t *testing.T) {
 			want: "cannot form a valid tool name",
 		},
 		{
+			// The plugin name rule (manifest.ValidateName) refuses a name that could not form a valid tool name before the tool name check runs.
 			name: "plugin name invalid for MCP tool",
 			plugin: editor.Plugin{
 				Name: "bad:plugin", API: gameplugin.APIVersion,
@@ -153,7 +154,7 @@ func TestRegisterPluginContextActionsValidation(t *testing.T) {
 					ID: "ok", Label: "OK", Target: editor.TargetObject, Action: editor.AgentRead, Run: noopCtx,
 				}},
 			},
-			want: "cannot form a valid tool name",
+			want: "must be 1 to 64 lower-case letters",
 		},
 		{
 			name: "full tool name exceeds 128 chars",
@@ -230,27 +231,28 @@ func TestRegisterPluginContextActionsValidation(t *testing.T) {
 		})
 	}
 
+	// A cross-plugin MCP tool name collision needs a plugin name with '.', which the plugin name rule refuses, so "plugin.a.b.c" can only come from plugin "a".
 	t.Run("cross-plugin MCP tool name collision", func(t *testing.T) {
 		ed, err := editor.New(nil, sceneformat.AtlasMap{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ed.RegisterPlugin(editor.Plugin{
+		err = ed.RegisterPlugin(editor.Plugin{
 			Name: "a.b", API: gameplugin.APIVersion,
 			ContextActions: []editor.ContextAction{{
 				ID: "c", Label: "One", Target: editor.TargetObject, Action: editor.AgentRead, Run: noopCtx,
 			}},
-		}); err != nil {
-			t.Fatal(err)
+		})
+		if err == nil || !strings.Contains(err.Error(), "must be 1 to 64 lower-case letters") {
+			t.Fatalf("RegisterPlugin dotted name = %v, want the plugin name rule", err)
 		}
-		err = ed.RegisterPlugin(editor.Plugin{
+		if err := ed.RegisterPlugin(editor.Plugin{
 			Name: "a", API: gameplugin.APIVersion,
 			ContextActions: []editor.ContextAction{{
 				ID: "b.c", Label: "Two", Target: editor.TargetLayer, Action: editor.AgentRead, Run: noopCtx,
 			}},
-		})
-		if err == nil || !strings.Contains(err.Error(), "already registered") {
-			t.Fatalf("RegisterPlugin cross-plugin collision = %v, want already registered", err)
+		}); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

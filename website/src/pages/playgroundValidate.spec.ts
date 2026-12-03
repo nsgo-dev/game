@@ -13,7 +13,7 @@ describe('playground YAML validator against published schemas', () => {
   test('accepts every real editable YAML file across all playground examples', () => {
     const schemaFiles: [string, PlaygroundSchemaId][] = [
       ['vars.yaml', 'vars.v1'],
-      ['game.yaml', 'game.v1'],
+      ['game.yaml', 'game.v2'],
       ['controls.touch.yaml', 'touchlayout.v1'],
     ]
     let checked = 0
@@ -37,7 +37,7 @@ describe('playground YAML validator against published schemas', () => {
     assert.equal(tabErrs[0]!.line, 2)
     assert.match(tabErrs[0]!.fix, /spaces/)
 
-    const quoteErrs = validatePlaygroundYAML('game.yaml', 'game.v1', 'version: 1\nname: "unterminated\n')
+    const quoteErrs = validatePlaygroundYAML('game.yaml', 'game.v2', 'version: 2\nname: "unterminated\n')
     assert.equal(quoteErrs.length, 1)
     assert.equal(quoteErrs[0]!.line, 2)
     assert.match(formatLoadError(quoteErrs[0]!), /^game\.yaml:2:\d+: .+; fix: .+/)

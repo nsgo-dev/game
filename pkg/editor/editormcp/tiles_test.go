@@ -79,7 +79,7 @@ func openTileFixture(t *testing.T, withPlaceholders bool) (*editor.Editor, strin
 			t.Fatal(err)
 		}
 	}
-	write("game.yaml", `version: 1
+	write("game.yaml", `version: 2
 name: dungeon-run
 id: dev.nsgo.dungeon
 appVersion: 1.0.0

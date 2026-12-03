@@ -24,7 +24,7 @@ import (
 )
 
 // sampleProject declares two atlases, a texture, an audio file and the manifest of the folder they are written to.
-const sampleProject = `version: 1
+const sampleProject = `version: 2
 name: Sample
 id: dev.example.sample
 appVersion: '1'
@@ -807,7 +807,7 @@ func TestResourcesDirRedirectsOutputsAndManifestToURIs(t *testing.T) {
 
 func TestBuildAtlasScalesDeterministicAndCleansRemovedVariants(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, project.FileName), []byte(`version: 1
+	writeFile(t, filepath.Join(dir, project.FileName), []byte(`version: 2
 name: Scaled
 id: dev.example.scaled
 appVersion: '1'
@@ -907,7 +907,7 @@ assets:
 	}
 
 	// Dropping 0.5 from scales makes Check report Stale (even without cache) and Build remove the stale variant.
-	writeFile(t, filepath.Join(dir, project.FileName), []byte(`version: 1
+	writeFile(t, filepath.Join(dir, project.FileName), []byte(`version: 2
 name: Scaled
 id: dev.example.scaled
 appVersion: '1'
@@ -940,7 +940,7 @@ func TestBuildAtlasScalesCleanupAndSiblingTargetOwnership(t *testing.T) {
 
 	// 1. Sibling atlas actors-0 (scales: [0.25]) and sibling texture actors@0.25x.png in the same output folder
 	// must NOT be treated as extra pages of actors (scales: [1, 0.5]).
-	writeFile(t, filepath.Join(dir, project.FileName), []byte(`version: 1
+	writeFile(t, filepath.Join(dir, project.FileName), []byte(`version: 2
 name: Siblings
 id: dev.example.siblings
 appVersion: '1'
@@ -988,7 +988,7 @@ assets:
 	}
 
 	// 2. Removing scales completely from actors (without cache) makes Check report Stale and Build remove @0.5x.
-	writeFile(t, filepath.Join(dir, project.FileName), []byte(`version: 1
+	writeFile(t, filepath.Join(dir, project.FileName), []byte(`version: 2
 name: Siblings
 id: dev.example.siblings
 appVersion: '1'

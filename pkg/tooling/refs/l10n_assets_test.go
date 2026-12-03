@@ -12,7 +12,7 @@ import (
 )
 
 func TestScanMoveAndIndexLocalizedAssetManifest(t *testing.T) {
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: Voice Game
 id: dev.example.voicegame
 appVersion: 0.1.0

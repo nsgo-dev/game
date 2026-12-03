@@ -237,7 +237,7 @@ func setupConflictedGitProject(t *testing.T) (repoDir, mineHeadSHA, theirsHeadSH
 		t.Fatal(err)
 	}
 
-	gameYAML := "version: 1\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
+	gameYAML := "version: 2\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
 	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -994,7 +994,7 @@ func TestMergeConflictPathTraversalSymlinkAndMonorepoCheckDir(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repo, "subgame", "scenes"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, "subgame", "game.yaml"), []byte("version: 1\nname: sub\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, "subgame", "game.yaml"), []byte("version: 2\nname: sub\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1103,7 +1103,7 @@ func initDivergedSceneRepo(t *testing.T) (repoDir, baseSHA, mineSHA, theirsSHA s
 	runTestGit(t, dir, "config", "user.email", "you@example.com")
 	runTestGit(t, dir, "config", "commit.gpgsign", "false")
 
-	gameYAML := "version: 1\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
+	gameYAML := "version: 2\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
 	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1358,7 +1358,7 @@ func TestSceneConflictPullRebaseEndToEnd(t *testing.T) {
 	runTestGit(t, seedDir, "config", "user.name", "you")
 	runTestGit(t, seedDir, "config", "user.email", "you@example.com")
 	runTestGit(t, seedDir, "config", "commit.gpgsign", "false")
-	gameYAML := "version: 1\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
+	gameYAML := "version: 2\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
 	if err := os.WriteFile(filepath.Join(seedDir, project.FileName), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1530,7 +1530,7 @@ func TestSceneConflictRevertEndToEndAndAbort(t *testing.T) {
 		runTestGit(t, dir, "config", "user.email", "you@example.com")
 		runTestGit(t, dir, "config", "commit.gpgsign", "false")
 
-		gameYAML := "version: 1\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
+		gameYAML := "version: 2\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
 		if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(gameYAML), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1646,7 +1646,7 @@ func TestSceneConflictStashPopEndToEndAndAbort(t *testing.T) {
 		runTestGit(t, dir, "config", "user.email", "you@example.com")
 		runTestGit(t, dir, "config", "commit.gpgsign", "false")
 
-		gameYAML := "version: 1\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
+		gameYAML := "version: 2\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
 		if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(gameYAML), 0o644); err != nil {
 			t.Fatal(err)
 		}

@@ -17,7 +17,7 @@ import (
 
 // assetsProject is a project with its own atlas, a main scene that draws it and another scene to instance.
 var assetsProject = map[string]string{
-	project.FileName:      "version: 1\nname: Assets\nid: dev.example.assets\nappVersion: 1.0.0\nwindow:\n  width: 320\n  height: 180\nautoload:\n  mainScene: main\n  scenes:\n    - name: main\n      path: scenes/main.scene.yaml\n",
+	project.FileName:      "version: 2\nname: Assets\nid: dev.example.assets\nappVersion: 1.0.0\nwindow:\n  width: 320\n  height: 180\nautoload:\n  mainScene: main\n  scenes:\n    - name: main\n      path: scenes/main.scene.yaml\n",
 	"sprites/actors.json": `{"frames": {"hero": {"frame": {"x": 0, "y": 0, "w": 16, "h": 16}}, "crate": {"frame": {"x": 16, "y": 0, "w": 16, "h": 16}}}, "meta": {"image": "actors.png"}}`,
 	"sprites/actors.png":  "the project's actors image",
 	"scenes/main.scene.yaml": `version: 2
@@ -195,7 +195,7 @@ func TestProjectAssetsDrawAnInstancedSceneFromTheAtlasNearestItsFile(t *testing.
 		return `{"frames": {"` + frame + `": {"frame": {"x": 0, "y": 0, "w": 16, "h": 16}}}, "meta": {"image": "actors.png"}}`
 	}
 	writeFiles(t, dir, map[string]string{
-		project.FileName:             "version: 1\nname: Levels\nid: dev.example.levels\nappVersion: 1.0.0\nwindow:\n  width: 320\n  height: 180\nautoload:\n  mainScene: forest\n  scenes:\n    - name: forest\n      path: levels/forest/a.scene.yaml\n",
+		project.FileName:             "version: 2\nname: Levels\nid: dev.example.levels\nappVersion: 1.0.0\nwindow:\n  width: 320\n  height: 180\nautoload:\n  mainScene: forest\n  scenes:\n    - name: forest\n      path: levels/forest/a.scene.yaml\n",
 		"prefabs/actors.json":        atlas("crate"),
 		"prefabs/actors.png":         "the prefab's actors",
 		"levels/forest/actors.json":  atlas("tree"),
@@ -243,7 +243,7 @@ func TestOpenProjectWithoutAMainSceneRebuildsTheOpenSceneAgainstIt(t *testing.T)
 	dir := t.TempDir()
 	writeFiles(t, dir, assetsProject)
 	other := t.TempDir()
-	writeFiles(t, other, map[string]string{project.FileName: "version: 1\nname: Other\nid: dev.example.other\nappVersion: 1.0.0\nwindow:\n  width: 320\n  height: 180\n"})
+	writeFiles(t, other, map[string]string{project.FileName: "version: 2\nname: Other\nid: dev.example.other\nappVersion: 1.0.0\nwindow:\n  width: 320\n  height: 180\n"})
 	ed := newAssetsEditor(t)
 	if err := ed.OpenProject(dir); err != nil {
 		t.Fatal(err)

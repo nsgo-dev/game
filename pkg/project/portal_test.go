@@ -8,7 +8,7 @@ import (
 )
 
 func TestPortalRoundTripAndDefaults(t *testing.T) {
-	input := `version: 1
+	input := `version: 2
 name: Portal Demo
 id: com.example.portaldemo
 appVersion: 0.1.0
@@ -53,7 +53,7 @@ portal:
 }
 
 func TestPortalValidation(t *testing.T) {
-	base := "version: 1\nname: Demo\nid: com.example.demo\nappVersion: 1.0.0\nwindow:\n  width: 800\n  height: 600\n"
+	base := "version: 2\nname: Demo\nid: com.example.demo\nappVersion: 1.0.0\nwindow:\n  width: 800\n  height: 600\n"
 	validCases := []string{
 		base + "portal:\n  provider: auto\n",
 		base + "portal:\n  provider: none\n",

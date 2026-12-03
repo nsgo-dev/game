@@ -9,13 +9,13 @@ import (
 
 func TestParseLoadErrors(t *testing.T) {
 	t.Run("project unknown field", func(t *testing.T) {
-		data := []byte("version: 1\nname: Demo\nextra: true\n")
+		data := []byte("version: 2\nname: Demo\nextra: true\n")
 		_, err := project.Parse(data)
 		loaderrtest.Expect(t, err, "", 3)
 	})
 
 	t.Run("project unsupported version", func(t *testing.T) {
-		data := []byte("version: 2\nname: Demo\n")
+		data := []byte("version: 3\nname: Demo\n")
 		_, err := project.Parse(data)
 		loaderrtest.ExpectField(t, err, "", data, "version")
 	})
@@ -26,7 +26,7 @@ func TestParseLoadErrors(t *testing.T) {
 		loaderrtest.ExpectField(t, err, "", data, "version")
 	})
 
-	const head = "version: 1\nname: Demo\nid: dev.nsgo.demo\nappVersion: 0.1.0\nwindow: {width: 320, height: 180}\n"
+	const head = "version: 2\nname: Demo\nid: dev.nsgo.demo\nappVersion: 0.1.0\nwindow: {width: 320, height: 180}\n"
 
 	t.Run("audio concurrency invalid resolve", func(t *testing.T) {
 		data := []byte(head + "audio:\n  concurrency:\n    - name: hits\n      resolve: random\n")
@@ -65,13 +65,13 @@ func TestParseLoadErrors(t *testing.T) {
 	})
 
 	t.Run("font invalid locale", func(t *testing.T) {
-		data := []byte("version: 1\nname: Demo\nid: dev.example.demo\nappVersion: '1'\nwindow: {width: 1, height: 1}\nassets:\n  fonts:\n    - in: a.ttf\n      out: a.fnt\n      locale: zh_hans\n")
+		data := []byte("version: 2\nname: Demo\nid: dev.example.demo\nappVersion: '1'\nwindow: {width: 1, height: 1}\nassets:\n  fonts:\n    - in: a.ttf\n      out: a.fnt\n      locale: zh_hans\n")
 		_, err := project.Parse(data)
 		loaderrtest.ExpectField(t, err, "", data, "assets.fonts[0].locale")
 	})
 
 	t.Run("font duplicate charsFrom", func(t *testing.T) {
-		data := []byte("version: 1\nname: Demo\nid: dev.example.demo\nappVersion: '1'\nwindow: {width: 1, height: 1}\nassets:\n  fonts:\n    - in: a.ttf\n      out: a.fnt\n      charsFrom:\n        - l10n/en.yaml\n        - l10n/en.yaml\n")
+		data := []byte("version: 2\nname: Demo\nid: dev.example.demo\nappVersion: '1'\nwindow: {width: 1, height: 1}\nassets:\n  fonts:\n    - in: a.ttf\n      out: a.fnt\n      charsFrom:\n        - l10n/en.yaml\n        - l10n/en.yaml\n")
 		_, err := project.Parse(data)
 		loaderrtest.ExpectField(t, err, "", data, "assets.fonts[0].charsFrom[1]")
 	})

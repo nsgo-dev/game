@@ -50,7 +50,7 @@ func openCourtyard(t *testing.T) *Editor {
 	if err := os.Rename(filepath.Join(dir, "crate.glb"), filepath.Join(dir, "models", "crate.glb")); err != nil {
 		t.Fatal(err)
 	}
-	game := "version: 1\nname: Courtyard\nid: dev.example.courtyard\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level\n  scenes:\n    - name: level\n      path: scenes/level.scene.yaml\n"
+	game := "version: 2\nname: Courtyard\nid: dev.example.courtyard\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level\n  scenes:\n    - name: level\n      path: scenes/level.scene.yaml\n"
 	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(game), 0o644); err != nil {
 		t.Fatal(err)
 	}

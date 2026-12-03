@@ -580,7 +580,7 @@ func TestPluginCommandShortcutClashRefused(t *testing.T) {
 	// Clashes with built-in Save ("mod+s") via mod+s, cmd+s, and ctrl+s.
 	for _, sc := range []string{"mod+s", "cmd+s", "ctrl+s", "CTRL + S", "delete", "backspace", "v", "f5"} {
 		err := ed.RegisterPlugin(editor.Plugin{
-			Name: "clash-" + strings.ReplaceAll(strings.ToLower(sc), " ", ""),
+			Name: "clash-" + strings.NewReplacer(" ", "", "+", "-").Replace(strings.ToLower(sc)),
 			API:  gameplugin.APIVersion,
 			Commands: []editor.PluginCommand{{
 				ID:       "bad",

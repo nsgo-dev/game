@@ -77,7 +77,7 @@ func TestSyncNSGoSetsOwnedFieldsAndKeepsTheRest(t *testing.T) {
 }
 
 func TestSyncNSGoRemovesFieldsTheProjectLeavesEmpty(t *testing.T) {
-	f := project.MustParse([]byte("version: 1\nname: Starter\nid: dev.example.starter\nappVersion: 1.0.0\nwindow: {width: 480, height: 640}\n"))
+	f := project.MustParse([]byte("version: 2\nname: Starter\nid: dev.example.starter\nappVersion: 1.0.0\nwindow: {width: 480, height: 640}\n"))
 	out, err := f.SyncNSGo([]byte("name: Old\nappearance: dark\nbuild:\n  output: dist\n  targets: [web]\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestSyncNSGoWritesANewFile(t *testing.T) {
 }
 
 func TestSyncNSGoKeepsAppleOnlyTargetsWhenNoPortableTargetsExist(t *testing.T) {
-	f := project.MustParse([]byte("version: 1\nname: Apple Only\nid: dev.example.appleonly\nappVersion: 1.0.0\nwindow: {width: 480, height: 640}\nexport:\n  output: dist\n  presets:\n    - platform: macos\n      targets: [macos_arm64]\n    - platform: ios\n      targets: [ios]\n"))
+	f := project.MustParse([]byte("version: 2\nname: Apple Only\nid: dev.example.appleonly\nappVersion: 1.0.0\nwindow: {width: 480, height: 640}\nexport:\n  output: dist\n  presets:\n    - platform: macos\n      targets: [macos_arm64]\n    - platform: ios\n      targets: [ios]\n"))
 	if got := f.PortableBuildTargets(); len(got) != 0 {
 		t.Fatalf("PortableBuildTargets = %v, want empty", got)
 	}
@@ -143,7 +143,7 @@ func TestSyncNSGoRefusesMalformedFiles(t *testing.T) {
 
 func TestSyncNSGoTreatsAnEmptyBuildAsMissing(t *testing.T) {
 	src := []byte("name: Old\nbuild:\n")
-	minimal := project.MustParse([]byte("version: 1\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\n"))
+	minimal := project.MustParse([]byte("version: 2\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\n"))
 	out, err := minimal.SyncNSGo(src)
 	if err != nil {
 		t.Fatalf("SyncNSGo without export: %v", err)

@@ -33,7 +33,7 @@ var (
 
 func TestResolverFindsAtlasesNearestTheScene(t *testing.T) {
 	fsys := fstest.MapFS{
-		"game.yaml":                   file("version: 1\n"),
+		"game.yaml":                   file("version: 2\n"),
 		"sprites/actors.json":         file(atlasJSON("hero", "actors.png")),
 		"sprites/actors.png":          file("root actors"),
 		"levels/cave/actors.json":     file(atlasJSON("bat", "../../art/bat.png")),
@@ -45,7 +45,7 @@ func TestResolverFindsAtlasesNearestTheScene(t *testing.T) {
 		"_drafts/actors.json":         file(atlasJSON("draft", "x.png")),
 		".cache/actors.json":          file(atlasJSON("cached", "x.png")),
 		"testdata/actors.json":        file(atlasJSON("fixture", "x.png")),
-		"vendor/other/game.yaml":      file("version: 1\n"),
+		"vendor/other/game.yaml":      file("version: 2\n"),
 		"vendor/other/actors.json":    file(atlasJSON("other", "x.png")),
 		"levels/cave/cave.scene.yaml": file("version: 2\nlayers: []\n"),
 	}

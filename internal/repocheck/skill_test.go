@@ -338,7 +338,7 @@ func callSkillMCPTool[T any](t *testing.T, app *nsgotest.App, cx *core.Scope, na
 func TestAgentSkillWorkflowBuildAndVerifyThroughMCP(t *testing.T) {
 	dir := t.TempDir()
 	gameYAML := strings.Join([]string{
-		"version: 1",
+		"version: 2",
 		"name: Skill Demo",
 		"id: dev.nsgo.skilldemo",
 		"appVersion: 0.1.0",

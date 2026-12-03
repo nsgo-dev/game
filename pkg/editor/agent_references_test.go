@@ -101,7 +101,7 @@ func newRefProjectEditor(t *testing.T, withGit bool, initialBrief string) (*edit
 	if err := os.WriteFile(filepath.Join(dir, project.NSGoFileName), []byte("name: dungeon-run\nid: dev.example.dungeon\nversion: 0.1.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gameYAML := "version: 1\nname: dungeon-run\nid: dev.example.dungeon\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	gameYAML := "version: 2\nname: dungeon-run\nid: dev.example.dungeon\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
 	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}

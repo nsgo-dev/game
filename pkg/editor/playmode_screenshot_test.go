@@ -59,7 +59,7 @@ func TestPlayModeMacOSScreenshots(t *testing.T) {
 	if err := os.MkdirAll(sceneDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(`version: 1
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(`version: 2
 name: dungeon-run
 id: dev.example.dungeonrun
 appVersion: 1.0.0

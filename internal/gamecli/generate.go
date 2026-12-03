@@ -143,7 +143,8 @@ var kinds = map[string]generateKind{
 	},
 	"editor": {
 		files: []generatedFile{
-			{name: "editor.go", template: "editor.go.tmpl", declares: []string{"editorPlugins", "editorOptions"}},
+			{name: "editor.go", template: "editor.go.tmpl", declares: []string{"editorOptions"}},
+			{name: editorPluginsGenFile, template: "editor_plugins_gen.go.tmpl", declares: []string{"editorPlugins"}},
 			{name: "editor_test.go", template: "editor_test.go.tmpl", declares: []string{"TestEditorOpensTheProject"}},
 		},
 		registries: []registry{componentsRegistry},
@@ -298,6 +299,13 @@ func generate(dir string, kind generateKind, data generateData, autoload, mainSc
 		}
 	}
 	goFiles = append(goFiles, kind.files...)
+
+	// If editor_plugins_gen.go was already written by `game plugin sync`, keep it instead of overwriting or refusing on editorPlugins.
+	if kind.editor {
+		if existing, err := os.ReadFile(filepath.Join(dir, editorPluginsGenFile)); err == nil && hasPluginSyncHeader(existing) {
+			goFiles = slices.DeleteFunc(goFiles, func(f generatedFile) bool { return f.name == editorPluginsGenFile })
+		}
+	}
 
 	var files []projectFile
 	for _, f := range goFiles {

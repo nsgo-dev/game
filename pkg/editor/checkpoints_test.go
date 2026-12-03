@@ -22,7 +22,7 @@ func setupCheckpointProject(t *testing.T) (dir, sceneFile, prefabFile string, sc
 			t.Fatal(err)
 		}
 	}
-	gameYAML := "version: 1\nname: Dungeon Run\nid: dev.nsgo.dungeon\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
+	gameYAML := "version: 2\nname: Dungeon Run\nid: dev.nsgo.dungeon\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
 	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-const editorPhysicsProjectYAML = `version: 1
+const editorPhysicsProjectYAML = `version: 2
 name: Physics Game
 id: dev.nsgo.physgame
 appVersion: 0.1.0
@@ -185,7 +185,7 @@ func TestEditorPlayModeSimulatesPhysicsPlayerWallAndCoinWithoutGameCode(t *testi
 
 func TestEditorOpenFileReportsMisspelledPhysicsLayerWithFileAndLine(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(`version: 1
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(`version: 2
 name: Layers
 id: dev.nsgo.layers
 appVersion: 0.1.0
@@ -292,7 +292,7 @@ func TestEditorPhysicsInspectorAndDebugDrawing2DAnd3D(t *testing.T) {
 
 func TestProjectSettingsPhysicsTab(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(`version: 1
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(`version: 2
 name: Demo
 id: dev.nsgo.demo
 appVersion: 0.1.0

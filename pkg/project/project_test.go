@@ -88,8 +88,12 @@ func TestParseReadsEveryField(t *testing.T) {
 	if _, ok := f.Preset("ios"); ok {
 		t.Fatal("Preset(ios) found a preset the file has not")
 	}
-	if f.Editor == nil || !reflect.DeepEqual(f.Editor.Plugins, []string{"health", "waypoints"}) {
-		t.Fatalf("Editor = %+v, want plugins health and waypoints", f.Editor)
+	wantPlugins := []project.Plugin{
+		{Name: "health", Module: "example.com/caverun"},
+		{Name: "waypoints", Module: "example.com/waypoints"},
+	}
+	if !reflect.DeepEqual(f.Plugins, wantPlugins) {
+		t.Fatalf("Plugins = %+v, want %+v", f.Plugins, wantPlugins)
 	}
 	if f.Assets == nil || f.Assets.CachePath() != "build/assets-cache.yaml" {
 		t.Fatalf("Assets = %+v", f.Assets)
@@ -125,7 +129,7 @@ func TestParseReadsEveryField(t *testing.T) {
 }
 
 func TestDefaultsOfAMinimalFile(t *testing.T) {
-	f, err := project.Parse([]byte("version: 1\nname: Starter\nid: dev.example.starter\nappVersion: 1.0.0\nwindow: {width: 480, height: 640}\n"))
+	f, err := project.Parse([]byte("version: 2\nname: Starter\nid: dev.example.starter\nappVersion: 1.0.0\nwindow: {width: 480, height: 640}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,14 +158,14 @@ func TestDefaultsOfAMinimalFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "version: 1\nname: Starter\nid: dev.example.starter\nappVersion: 1.0.0\nwindow:\n  width: 480\n  height: 640\n"
+	want := "version: 2\nname: Starter\nid: dev.example.starter\nappVersion: 1.0.0\nwindow:\n  width: 480\n  height: 640\n"
 	if string(out) != want {
 		t.Fatalf("Encode = %q, want %q", out, want)
 	}
 }
 
 func TestWindowFullscreenRoundTrip(t *testing.T) {
-	f, err := project.Parse([]byte("version: 1\nname: Deck\nid: dev.example.deck\nappVersion: 1.0.0\nwindow: {width: 1280, height: 800, fullscreen: true}\n"))
+	f, err := project.Parse([]byte("version: 2\nname: Deck\nid: dev.example.deck\nappVersion: 1.0.0\nwindow: {width: 1280, height: 800, fullscreen: true}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,14 +182,14 @@ func TestWindowFullscreenRoundTrip(t *testing.T) {
 }
 
 func TestValidateRefusesInvalidFiles(t *testing.T) {
-	const head = "version: 1\nname: Game\nid: dev.example.game\nappVersion: 1.0.0\nwindow: {width: 640, height: 360}\n"
+	const head = "version: 2\nname: Game\nid: dev.example.game\nappVersion: 1.0.0\nwindow: {width: 640, height: 360}\n"
 	const sum = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
 	cases := map[string]string{
 		"empty":                        "",
-		"version":                      strings.Replace(head, "version: 1", "version: 2", 1),
+		"version 3":                    strings.Replace(head, "version: 2", "version: 3", 1),
 		"unknown field":                head + "colour: red\n",
 		"unknown nested field":         head + "display: {width: 1, height: 1, zoom: 2}\n",
-		"trailing document":            head + "---\nversion: 1\n",
+		"trailing document":            head + "---\nversion: 2\n",
 		"no name":                      strings.Replace(head, "name: Game", "name: ''", 1),
 		"name spaces":                  strings.Replace(head, "name: Game", "name: ' Game'", 1),
 		"bad id":                       strings.Replace(head, "dev.example.game", "game", 1),
@@ -284,10 +288,13 @@ func TestValidateRefusesInvalidFiles(t *testing.T) {
 		"assets shared output":         head + "assets: {textures: [{in: a.png, out: x}], audio: [{in: a.wav, out: x}]}\n",
 		"assets cache in manifest":     head + "assets: {cache: assets/cache.yaml, manifest: {in: assets, out: gen/assets.go}}\n",
 		"assets manifest not go":       head + "assets: {manifest: {in: assets, out: gen/assets.txt}}\n",
-		"plugin name":                  head + "editor: {plugins: ['']}\n",
-		"plugin spaces":                head + "editor: {plugins: ['level tools']}\n",
-		"duplicate plugin":             head + "editor: {plugins: [health, health]}\n",
-		"unknown editor field":         head + "editor: {plugins: [health], theme: dark}\n",
+		"plugin name empty":            head + "plugins: [{name: '', module: example.com/p}]\n",
+		"plugin name spaces":           head + "plugins: [{name: 'level tools', module: example.com/p}]\n",
+		"plugin name uppercase":        head + "plugins: [{name: Health, module: example.com/p}]\n",
+		"plugin module empty":          head + "plugins: [{name: health, module: ''}]\n",
+		"plugin module invalid":        head + "plugins: [{name: health, module: '/bad/mod'}]\n",
+		"duplicate plugin":             head + "plugins: [{name: health, module: example.com/a}, {name: health, module: example.com/b}]\n",
+		"removed editor section":       head + "editor: {plugins: [health]}\n",
 		"pack name":                    head + "packs: [{name: Tiles, kind: asset, packVersion: 1.0.0, sha256: " + sum + ", dir: packs/t}]\n",
 		"pack kind":                    head + "packs: [{name: t, kind: music, packVersion: 1.0.0, sha256: " + sum + ", dir: packs/t}]\n",
 		"pack version":                 head + "packs: [{name: t, kind: asset, packVersion: '1 0', sha256: " + sum + ", dir: packs/t}]\n",
@@ -305,7 +312,7 @@ func TestValidateRefusesInvalidFiles(t *testing.T) {
 		"pack missing resource":        head + "packs: [{name: t, kind: asset, packVersion: 1.0.0, sha256: " + sum + ", dir: packs/t, resources: [tiles]}]\n",
 		"pack missing scene":           head + "autoload: {resources: [{name: room, path: a.yaml}]}\npacks: [{name: t, kind: asset, packVersion: 1.0.0, sha256: " + sum + ", dir: packs/t, scenes: [room]}]\n",
 		"pack missing plugin":          head + "packs: [{name: t, kind: plugin, packVersion: 1.0.0, sha256: " + sum + ", dir: packs/t, plugins: [paths]}]\n",
-		"shared pack plugin":           head + "editor: {plugins: [paths]}\npacks: [{name: t, kind: plugin, packVersion: 1.0.0, sha256: " + sum + ", dir: packs/t, plugins: [paths]}, {name: u, kind: plugin, packVersion: 1.0.0, sha256: " + sum + ", dir: packs/u, plugins: [paths]}]\n",
+		"duplicate pack plugin":        head + "plugins: [{name: paths, module: example.com/paths}]\npacks: [{name: t, kind: plugin, packVersion: 1.0.0, sha256: " + sum + ", dir: packs/t, plugins: [paths, paths]}]\n",
 		"unknown pack field":           head + "packs: [{name: t, kind: asset, packVersion: 1.0.0, sha256: " + sum + ", dir: packs/t, url: x}]\n",
 		"pack file case":               head + "packs: [{name: t, kind: asset, packVersion: 1.0.0, sha256: " + sum + ", dir: packs, files: [t/A.png]}, {name: u, kind: asset, packVersion: 1.0.0, sha256: " + sum + ", dir: packs/t, files: [a.png]}]\n",
 	}
@@ -378,7 +385,7 @@ func TestCloneIsDeep(t *testing.T) {
 	c.Audio.Duck[0].Amount = 0.9
 	c.Autoload.Scenes[0].Path = "x.yaml"
 	c.Export.Presets[1].Targets[0] = "windows_arm64"
-	c.Editor.Plugins[0] = "other"
+	c.Plugins[0].Name = "other"
 	*c.Assets.Atlases[0].Padding = 3
 	*c.Assets.Atlases[0].Trim = true
 	c.Assets.Textures[0].Format = "etc2"
@@ -608,7 +615,7 @@ func TestKeyAndGamepadBindingsRoundTripAndFireInGame(t *testing.T) {
 }
 
 func TestBindInputBindsMotionAxes(t *testing.T) {
-	f := project.MustParse([]byte("version: 1\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\ninput:\n  motionAxes:\n    - {name: a, axis: tiltX, deadZone: 0.1, sensitivity: 2, maxRange: 0.5, smoothing: 0.3, invert: true}\n    - {name: b, axis: tiltY}\n    - {name: c, axis: tiltZ}\n    - {name: d, axis: gyroX}\n    - {name: e, axis: gyroY}\n    - {name: f, axis: gyroZ}\n"))
+	f := project.MustParse([]byte("version: 2\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\ninput:\n  motionAxes:\n    - {name: a, axis: tiltX, deadZone: 0.1, sensitivity: 2, maxRange: 0.5, smoothing: 0.3, invert: true}\n    - {name: b, axis: tiltY}\n    - {name: c, axis: tiltZ}\n    - {name: d, axis: gyroX}\n    - {name: e, axis: gyroY}\n    - {name: f, axis: gyroZ}\n"))
 	a := input.NewActions()
 	f.BindInput(a)
 	want := map[string]input.MotionAxis{"a": input.TiltX, "b": input.TiltY, "c": input.TiltZ, "d": input.GyroX, "e": input.GyroY, "f": input.GyroZ}
@@ -624,7 +631,7 @@ func TestBindInputBindsMotionAxes(t *testing.T) {
 }
 
 func TestAnAxisAndAMotionAxisMayShareAName(t *testing.T) {
-	f, err := project.Parse([]byte("version: 1\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\ninput:\n  actions:\n    - name: left\n      bindings:\n        - kind: touchRegion\n          region: {width: 100, height: 100}\n    - name: right\n      bindings:\n        - kind: touchRegion\n          region: {x: 100, width: 100, height: 100}\n  axes:\n    - {name: steer, negative: left, positive: right}\n  motionAxes:\n    - {name: steer, axis: tiltX, maxRange: 1}\n"))
+	f, err := project.Parse([]byte("version: 2\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\ninput:\n  actions:\n    - name: left\n      bindings:\n        - kind: touchRegion\n          region: {width: 100, height: 100}\n    - name: right\n      bindings:\n        - kind: touchRegion\n          region: {x: 100, width: 100, height: 100}\n  axes:\n    - {name: steer, negative: left, positive: right}\n  motionAxes:\n    - {name: steer, axis: tiltX, maxRange: 1}\n"))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -642,7 +649,7 @@ func TestAnAxisAndAMotionAxisMayShareAName(t *testing.T) {
 		"  axes:\n    - {name: steer, negative: left}\n    - {name: steer, positive: right}\n",
 		"  motionAxes:\n    - {name: steer, axis: tiltX}\n    - {name: steer, axis: tiltY}\n",
 	} {
-		src := "version: 1\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\ninput:\n  actions:\n    - name: left\n    - name: right\n" + dup
+		src := "version: 2\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\ninput:\n  actions:\n    - name: left\n    - name: right\n" + dup
 		if _, err := project.Parse([]byte(src)); err == nil || !strings.Contains(err.Error(), "duplicate") {
 			t.Fatalf("Parse of a duplicate name = %v", err)
 		}
@@ -817,36 +824,91 @@ func TestCheckReportsEveryProblemOfAProject(t *testing.T) {
 	}
 }
 
-func TestEmptyEditorSectionRoundTrips(t *testing.T) {
-	const head = "version: 1\nname: Game\nid: dev.example.game\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\n"
-	for _, section := range []string{"editor: {}\n", "editor: {plugins: []}\n", "editor:\n  plugins: []\n"} {
-		f, err := project.Parse([]byte(head + section))
-		if err != nil {
-			t.Fatalf("%q: Parse: %v", section, err)
-		}
-		if f.Editor == nil || len(f.Editor.Plugins) != 0 {
-			t.Fatalf("%q: Editor = %+v, want an empty section", section, f.Editor)
-		}
-		out, err := project.Encode(f)
-		if err != nil {
-			t.Fatalf("%q: Encode: %v", section, err)
-		}
-		// An empty plugin list is the same as none, so every spelling saves as editor: {} and keeps the section.
-		if want := head + "editor: {}\n"; string(out) != want {
-			t.Fatalf("%q: Encode = %q, want %q", section, out, want)
-		}
-		again, err := project.Parse(out)
-		if err != nil {
-			t.Fatalf("%q: Parse(Encode): %v", section, err)
-		}
-		if again2, _ := project.Encode(again); !bytes.Equal(again2, out) {
-			t.Fatalf("%q: second round trip = %q, want %q", section, again2, out)
-		}
+func TestParseUpgradesVersion1InMemory(t *testing.T) {
+	const head = "name: Game\nid: dev.example.game\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\n"
+	for name, tc := range map[string]struct{ v1, v2 string }{
+		"minimal":         {"version: 1\n" + head, "version: 2\n" + head},
+		"editor plugins":  {"version: 1\n" + head + "editor:\n  plugins: [health, local-ui]\n", "version: 2\n" + head + "plugins:\n  - name: health\n    module: dev.example.game\n  - name: local-ui\n    module: dev.example.game\n"},
+		"empty editor":    {"version: 1\n" + head + "editor: {}\n", "version: 2\n" + head},
+		"no plugins left": {"version: 1\n" + head + "editor:\n  plugins: []\n", "version: 2\n" + head},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := project.Parse([]byte(tc.v1))
+			if err != nil {
+				t.Fatalf("Parse(version 1): %v", err)
+			}
+			want, err := project.Parse([]byte(tc.v2))
+			if err != nil {
+				t.Fatalf("Parse(version 2): %v", err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("version 1 parsed as %+v, want the version 2 value %+v", got, want)
+			}
+			if got.Version != project.CurrentVersion {
+				t.Fatalf("Version = %d, want %d", got.Version, project.CurrentVersion)
+			}
+			out, err := project.Encode(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantOut, err := project.Encode(want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(out, wantOut) || !bytes.HasPrefix(out, []byte("version: 2\n")) {
+				t.Fatalf("saving an upgraded version 1 file wrote\n%s\nwant\n%s", out, wantOut)
+			}
+			if !project.IsVersion1([]byte(tc.v1)) || project.IsVersion1([]byte(tc.v2)) {
+				t.Fatal("IsVersion1 misreports the version")
+			}
+		})
+	}
+}
+
+func TestParseVersion1RefusesWhatVersion1Refused(t *testing.T) {
+	const head = "version: 1\nname: Game\nid: dev.example.game\nappVersion: 1.0.0\nwindow: {width: 640, height: 360}\n"
+	for name, tc := range map[string]struct{ src, want string }{
+		"unknown top-level field":  {head + "exprot: {}\n", "exprot"},
+		"unknown editor field":     {head + "editor:\n  theme: dark\n", "theme"},
+		"version 2 plugins list":   {head + "plugins:\n  - name: health\n    module: example.com/health\n", "editor.plugins"},
+		"invalid plugin name":      {head + "editor:\n  plugins: [Health Kit]\n", "plugins[0].name"},
+		"duplicate plugin name":    {head + "editor:\n  plugins: [health, health]\n", "listed twice"},
+		"trailing document":        {head + "---\nversion: 1\n", "trailing"},
+		"invalid version 1 window": {"version: 1\nname: Game\nid: dev.example.game\nappVersion: 1.0.0\nwindow: {width: 0, height: 360}\n", "width"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := project.Parse([]byte(tc.src)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Parse = %v, want an error naming %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestVersion2RoundTripUnchanged(t *testing.T) {
+	src := []byte("version: 2\nname: Game\nid: dev.example.game\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nplugins:\n  - name: health\n    module: example.com/health\n")
+	f, err := project.Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := project.Encode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(out, src) {
+		t.Fatalf("round trip changed a version 2 file:\n%s\nwant\n%s", out, src)
+	}
+}
+
+func TestParsePackPluginNeedsPluginsEntry(t *testing.T) {
+	const sum = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+	_, err := project.Parse([]byte("version: 2\nname: Game\nid: dev.example.game\nappVersion: 1.0.0\nwindow: {width: 640, height: 360}\npacks: [{name: t, kind: plugin, packVersion: 1.0.0, sha256: " + sum + ", dir: packs/t, plugins: [paths]}]\n"))
+	if err == nil || !strings.Contains(err.Error(), "game plugin add") {
+		t.Fatalf("missing pack plugin error = %v, want hint naming game plugin add", err)
 	}
 }
 
 func TestExportBudgetsRoundTripAndValidation(t *testing.T) {
-	const raw = `version: 1
+	const raw = `version: 2
 name: Game
 id: dev.example.game
 appVersion: 1.0.0
@@ -885,7 +947,7 @@ export:
 		t.Fatal("Clone shared Budgets pointer with original")
 	}
 
-	const head = "version: 1\nname: Game\nid: dev.example.game\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\n"
+	const head = "version: 2\nname: Game\nid: dev.example.game\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\n"
 	badCases := []struct {
 		name string
 		yaml string
@@ -913,7 +975,7 @@ export:
 }
 
 func TestExportAllowResourcesRoundTripAndValidation(t *testing.T) {
-	raw := "version: 1\nname: Game\nid: dev.example.game\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nexport:\n  allowResources:\n    - resources/.well-known\n"
+	raw := "version: 2\nname: Game\nid: dev.example.game\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nexport:\n  allowResources:\n    - resources/.well-known\n"
 	f, err := project.Parse([]byte(raw))
 	if err != nil || f.Export == nil || len(f.Export.AllowResources) != 1 {
 		t.Fatalf("Parse = %+v, err = %v", f, err)
@@ -930,7 +992,7 @@ func TestExportAllowResourcesRoundTripAndValidation(t *testing.T) {
 }
 
 func TestNegativeZeroRoundTrip(t *testing.T) {
-	const raw = `version: 1
+	const raw = `version: 2
 name: Game
 id: dev.example.game
 appVersion: 1.0.0
@@ -1047,7 +1109,7 @@ navigation:
 }
 
 func TestActionAssistParseEncodeValidateAndBindInput(t *testing.T) {
-	src := `version: 1
+	src := `version: 2
 name: Assist Game
 id: dev.example.assist
 appVersion: 0.1.0
@@ -1110,7 +1172,7 @@ input:
 	}
 
 	// Validation refuses mashRate without mash: true and negative mashRate.
-	badNoMash := `version: 1
+	badNoMash := `version: 2
 name: Bad
 id: dev.example.bad
 appVersion: 0.1.0
@@ -1124,7 +1186,7 @@ input:
 		t.Fatalf("expected error for mashRate without mash: true, got %v", err)
 	}
 
-	badNegRate := `version: 1
+	badNegRate := `version: 2
 name: Bad
 id: dev.example.bad
 appVersion: 0.1.0

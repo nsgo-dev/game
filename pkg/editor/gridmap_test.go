@@ -165,7 +165,7 @@ func setupGridMapProject(t *testing.T) (dir string, ed *editor.Editor) {
 			t.Fatal(err)
 		}
 	}
-	gameYAML := "version: 1\nid: dev.example.keep\nname: Keep\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: main\n  scenes:\n    - name: main\n      path: scenes/keep.scene.yaml\n"
+	gameYAML := "version: 2\nid: dev.example.keep\nname: Keep\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: main\n  scenes:\n    - name: main\n      path: scenes/keep.scene.yaml\n"
 	sceneYAML := `version: 2
 name: Keep
 layers:

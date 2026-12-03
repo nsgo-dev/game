@@ -39,12 +39,13 @@ func TestRegisterPluginAgentToolsValidation(t *testing.T) {
 			want: "cannot form a valid tool name",
 		},
 		{
+			// The plugin name rule (manifest.ValidateName) refuses a name that could not form a valid tool name before the tool name check runs.
 			name: "plugin name cannot form valid tool name",
 			plugin: editor.Plugin{
 				Name: "bad:plugin", API: gameplugin.APIVersion,
 				AgentTools: []editor.AgentTool{{Name: "ok", Action: editor.AgentRead, Run: noopRun}},
 			},
-			want: "cannot form a valid tool name",
+			want: "must be 1 to 64 lower-case letters",
 		},
 		{
 			name: "full tool name exceeds 128 chars",
@@ -193,24 +194,24 @@ func TestRegisterPluginAgentToolsValidation(t *testing.T) {
 		}
 	})
 
-	// Cross-plugin MCP tool name collision is refused.
+	// A cross-plugin MCP tool name collision needs a plugin name with '.', which the plugin name rule refuses, so "plugin.a.b.c" can only come from plugin "a".
 	t.Run("cross-plugin tool name collision", func(t *testing.T) {
 		ed, err := editor.New(nil, sceneformat.AtlasMap{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ed.RegisterPlugin(editor.Plugin{
+		err = ed.RegisterPlugin(editor.Plugin{
 			Name: "a.b", API: gameplugin.APIVersion,
 			AgentTools: []editor.AgentTool{{Name: "c", Action: editor.AgentRead, Run: noopRun}},
-		}); err != nil {
-			t.Fatal(err)
+		})
+		if err == nil || !strings.Contains(err.Error(), "must be 1 to 64 lower-case letters") {
+			t.Fatalf("RegisterPlugin dotted name = %v, want the plugin name rule", err)
 		}
-		err = ed.RegisterPlugin(editor.Plugin{
+		if err := ed.RegisterPlugin(editor.Plugin{
 			Name: "a", API: gameplugin.APIVersion,
 			AgentTools: []editor.AgentTool{{Name: "b.c", Action: editor.AgentRead, Run: noopRun}},
-		})
-		if err == nil || !strings.Contains(err.Error(), "already registered") {
-			t.Fatalf("RegisterPlugin collision = %v, want already registered", err)
+		}); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

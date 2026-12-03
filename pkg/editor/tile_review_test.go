@@ -207,7 +207,7 @@ func newDungeonTileEditor(t *testing.T, withPlaceholders bool) *editor.Editor {
 			t.Fatal(err)
 		}
 	}
-	write("game.yaml", []byte(`version: 1
+	write("game.yaml", []byte(`version: 2
 name: dungeon-run
 id: dev.nsgo.dungeon
 appVersion: 1.0.0

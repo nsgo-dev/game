@@ -128,7 +128,7 @@ func TestSetInstanceParameterAndMissingDeclarationProblem(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeFile("game.yaml", "version: 1\nid: dev.example.params\nname: Params\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")
+	writeFile("game.yaml", "version: 2\nid: dev.example.params\nname: Params\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")
 	writeFile("scenes/enemy.scene.yaml", `version: 4
 parameters:
   - name: speed
@@ -237,7 +237,7 @@ func TestInspectorPromoteActionAndInstanceParametersUI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeFile("game.yaml", "version: 1\nid: dev.example.ui\nname: UI\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")
+	writeFile("game.yaml", "version: 2\nid: dev.example.ui\nname: UI\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")
 	writeFile("scenes/enemy.scene.yaml", `version: 4
 layers:
   - name: main

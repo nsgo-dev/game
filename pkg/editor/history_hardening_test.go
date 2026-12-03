@@ -16,7 +16,7 @@ import (
 func openHistoryHardeningProject(t *testing.T) (*Editor, string) {
 	t.Helper()
 	dir := t.TempDir()
-	projYAML := "version: 1\nname: hardening\nid: dev.example.hardening\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
+	projYAML := "version: 2\nname: hardening\nid: dev.example.hardening\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
 	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(projYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}

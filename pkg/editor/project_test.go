@@ -15,7 +15,7 @@ import (
 )
 
 const projectYAML = `# The project file, with a comment an unedited save keeps.
-version: 1
+version: 2
 name: Demo
 id: dev.example.demo
 appVersion: 1.0.0
@@ -141,7 +141,7 @@ func TestOpenProjectFailuresLeaveTheEditorAsItWas(t *testing.T) {
 		t.Fatal("OpenProject of a directory without game.yaml succeeded")
 	}
 	dir := writeEditorProject(t)
-	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte("version: 1\nname: x\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte("version: 2\nname: x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := ed.OpenProject(dir); err == nil {
@@ -199,7 +199,7 @@ func TestToolbarSaveWritesAnEditedProjectOnly(t *testing.T) {
 func writeBareProject(t *testing.T, name string) string {
 	t.Helper()
 	dir := t.TempDir()
-	data := "version: 1\nname: " + name + "\nid: dev.example.bare\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\n"
+	data := "version: 2\nname: " + name + "\nid: dev.example.bare\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\n"
 	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}

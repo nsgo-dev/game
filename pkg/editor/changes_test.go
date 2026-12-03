@@ -19,7 +19,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-const changesFixtureGameYAML = `version: 1
+const changesFixtureGameYAML = `version: 2
 name: dungeon-run
 id: dev.example.dungeonrun
 appVersion: 0.1.0

@@ -9,7 +9,7 @@ import (
 )
 
 func TestCheckSceneVisibilityLayersAgainstGameYAML(t *testing.T) {
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: VisCheck
 id: dev.nsgo.test.vischeck
 appVersion: 0.1.0

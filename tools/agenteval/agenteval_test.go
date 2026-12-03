@@ -268,7 +268,7 @@ func TestBrokenLevelGeometryAndUnknownYAMLFieldDropScore(t *testing.T) {
 
 	// Also break game.yaml with an unknown field -> yaml_valid & project_check_passes must fail.
 	gameYAML := filepath.Join(ws, "game.yaml")
-	if err := os.WriteFile(gameYAML, []byte("version: 1\nname: Broken\nid: dev.nsgo.bad\nunknownField: 123\n"), 0o644); err != nil {
+	if err := os.WriteFile(gameYAML, []byte("version: 2\nname: Broken\nid: dev.nsgo.bad\nunknownField: 123\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	rep2 := GradeWorkspace(ctx, root, ws, plat, 100)

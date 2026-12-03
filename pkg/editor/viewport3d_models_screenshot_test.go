@@ -361,7 +361,7 @@ layers:
 	if err := os.WriteFile(filepath.Join(dir, "scenes", "courtyard.scene.yaml"), []byte(sceneYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gameYAML := "version: 1\nname: dungeon-run\nid: dev.dungeonrun.game\nappVersion: 0.4.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: courtyard\n  scenes:\n    - name: courtyard\n      path: scenes/courtyard.scene.yaml\n"
+	gameYAML := "version: 2\nname: dungeon-run\nid: dev.dungeonrun.game\nappVersion: 0.4.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: courtyard\n  scenes:\n    - name: courtyard\n      path: scenes/courtyard.scene.yaml\n"
 	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}

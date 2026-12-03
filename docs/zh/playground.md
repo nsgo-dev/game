@@ -11,7 +11,7 @@
 
 ### 编辑 YAML 数据文件
 
-每个在线试玩示例都将玩法调优参数存放在版本 1 的 `vars.yaml`（`https://nsgo.games/schemas/vars.v1.json`）中，同时提供 `game.yaml`（`game.v1.json`）和（如有）`controls.touch.yaml`（`touchlayout.v1.json`）：
+每个在线试玩示例都将玩法调优参数存放在版本 1 的 `vars.yaml`（`https://nsgo.games/schemas/vars.v1.json`）中，同时提供 `game.yaml`（`game.v2.json`）和（如有）`controls.touch.yaml`（`touchlayout.v1.json`）：
 
 - **实时校验**：按下 **运行**（或 **应用并运行**，或在编辑器中按 `Cmd/Ctrl+Enter`）前，页面会用已发布的 JSON Schema 和 `vars.yaml` 语义规则校验所有可编辑 YAML 文件。
 - **内联 `file:line` 错误提示**：如果文件存在 YAML 语法错误、重复键、未知字段、错误版本号、类型不匹配或超出范围的默认值，页面会以 `loaderr` 格式内联显示文件名、行号、列号、问题与修复建议，同时**保留上一次正常运行的游戏继续运行**，直到错误修复。

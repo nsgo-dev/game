@@ -1,11 +1,11 @@
 # 项目文件
 
-`github.com/nsgo-dev/game/pkg/project` 负责读取、检查、写入并应用 `game.yaml`。它是游戏根目录下唯一保存项目设置的文件：游戏名称、标识与版本，窗口与虚拟分辨率，输入映射，音频总线，启动时加载的场景与资源，各平台的导出预设，它启用的编辑器插件、`game assets` 构建的资源目标，以及安装到项目中的库包。游戏在启动时读取它，[`game project`](cli.md#project) 命令检查并应用它，编辑器打开、编辑并保存它，`game release` 读取其中的导出预设，`game assets` 读取其中的资源目标。
+`github.com/nsgo-dev/game/pkg/project` 负责读取、检查、写入并应用 `game.yaml`。它是游戏根目录下唯一保存项目设置的文件：游戏名称、标识与版本，窗口与虚拟分辨率，输入映射，音频总线，启动时加载的场景与资源，各平台的导出预设，它启用的 Go 插件、`game assets` 构建的资源目标，以及安装到项目中的库包。游戏在启动时读取它，[`game project`](cli.md#project) 命令检查并应用它，[`game plugin`](cli.md#plugin) 管理其中的插件和生成的接入文件，编辑器打开、编辑并保存它，`game release` 读取其中的导出预设，`game assets` 读取其中的资源目标。
 
 ## 文件内容
 
 ```yaml
-version: 1
+version: 2
 name: Cave Run
 id: dev.nsgo.game.examples.caverun
 appVersion: 0.1.0
@@ -120,8 +120,11 @@ export:
     - platform: windows
       targets: [windows_x64]
     - platform: web
-editor:
-  plugins: [health]
+plugins:
+  - name: healthkit
+    module: example.com/healthkit
+  - name: health
+    module: example.com/caverun
 assets:
   atlases:
     - name: ui
@@ -148,7 +151,7 @@ assets:
 
 | 字段 | 内容 |
 | --- | --- |
-| `version` | 模式版本，固定为 `1`。 |
+| `version` | 模式版本，固定为 `2`。版本 1 文件仍可读取，并在内存中升级为版本 2，保存时写出版本 2（见[从版本 1 迁移到版本 2](#从版本-1-迁移到版本-2)）。 |
 | `name`、`id`、`appVersion` | 游戏的显示名称、反向域名形式的应用标识和发布版本。 |
 | `origin` | 项目复制自何处：`kind`（`game new` 内置的模板为 `template`，此外还有 `example`、`directory` 或 `pack`）、`source`（模板的 Go 模块，或被复制目录的 `go.mod` 中的模块路径，从不记录复制来源的路径），以及模板的 `path`，即模板名称，例如 `cards2d`。`keep` 列出 `game check` 在有意原样复制时不再报告的[模板残留警告](cli.md#check)：`rules`、`data`、`name`、`readme` 和 `credits`；其他值会被拒绝，并指出所在行。 |
 | `window` | 主窗口内容区的初始尺寸（`width`、`height`，单位为点，必填），可调整的尺寸范围（`minWidth`、`minHeight`、`maxWidth`、`maxHeight`，0 表示不限制），`resizable`（省略时为 true），可选的 `title`、启动时的 `fullscreen` 请求，以及 `appearance`（`light` 或 `dark`，省略时跟随系统），以及 `titleBar`（默认为 `hidden`，也可为 `system`），由 `main.go` 通过 `nsgo.WindowTitleBar(Project.TitleBar(), 0)` 传给 NSGo。 |
@@ -158,12 +161,12 @@ assets:
 | `physics` | 项目级 2D 与 3D 物理默认设置：`gravity2D`（`x`、`y`）、`gravity3D`（`x`、`y`、`z`）、`solverIterations2D`、`solverIterations3D`、具名碰撞层 `layers`（将人类可读的 `name` 如 `player`、`walls`、`coins` 映射到唯一的位索引 `0..31` / `LayerMask`），以及 `ldtkIntGrid` 规则（将 LDtk IntGrid 标识符/分组名称 `name` 或数值 `value` 映射到 `solid`、`oneWay` 与自定义 `flags` 位；通过 `File.LDtkOptions` 供 `tilemap.LoadLDtkWith` 使用，并由 `project.Resolver` 在 `sceneformat.Build` 加载 `.ldtk` 地图时自动应用）。 |
 | `autoload` | 启动时加载的 `scenes`（场景格式的 YAML 文件）和其他 `resources`，每项都有唯一的 `name` 和项目内以斜杠分隔的 `path`；`mainScene` 指定游戏启动时进入的场景。 |
 | `export` | 构建输出目录 `output`，以及每个平台一个预设：主要目标（`macos`、`windows`、`linux`、`ios`、`android`、`web`）和实验性目标（`tvos`、`watchos`、`harmonyos`、`miniprogram`；见[平台支持](platforms.md#实验性目标平台)），每个预设列出该平台要构建的 NSGo `targets`；不列目标的预设直接构建平台名，由 NSGo 展开为它的默认目标。`game release` 会为每个构建的实验性平台打印一次警告（`-strict` 将警告转为错误以供 CI 使用），场景编辑器也会为实验性预设显示“实验性”标记而不阻止构建。 |
-| `editor` | 场景编辑器的设置：`plugins` 列出它为本项目启用的[编辑器插件](editor.md#编辑器插件492898)，顺序即插件面板和工具出现的顺序。插件是编译进编辑器程序的 Go 代码，这个列表只负责启用它们。 |
+| `plugins` | 本项目启用的 Go 插件列表，按启用顺序排列。每项仅记录 `name`（1 到 64 个小写 ASCII 字母、数字和 `-`，以字母或数字开头，唯一）与 `module`（插件的 Go 模块路径；手写接入的项目内置插件则填项目自身的模块路径）。版本号仅由 `go.mod` 决定。[`game plugin`](cli.md#plugin) 负责维护该列表并生成 `plugins_gen.go` 与 `editor_plugins_gen.go`。 |
 | `assets` | `game assets` 构建的目标，每个列表都可省略：从一个 PNG 图片目录打包的 `atlases`（`name`、`in`、`out` 以及 `padding`、`extrude`、`maxWidth`、`maxHeight`、`scale` 或 `scales`、`trim`），编码为 KTX2 的 `textures`（`in`、`out`、`format` 取 `rgba8`、`bc1`、`bc3`、`bc7`、`etc2`、`etc2-rgba`、`astc4x4` 或 `uastc`、`mipmaps`、`srgb`），从 WAV 转换的 `audio`（`in`、`out`、`format` 取 `wav`、`aac` 或 `mp3`、`rate`、`channels`、`peakDB` 或 `rmsDB`、`bitrate`），从 TrueType 或 OpenType、或从 PNG 字形图片目录烘焙为 AngelCode BMFont 的 `fonts`（`in`、`out` 为 `.fnt` 文件、`size`、`chars`、`padding`，字形目录另有 `glyphs`、`spacing`、`align`），从 glTF 打包为单个 GLB 文件的 `models`（`in`、`out`、`scale`、`animations`，以及将模型纹理转为 `KHR_texture_basisu` KTX2 的 `textureFormat` `uastc`），按已注册的 Go 行类型裁剪规范 YAML 数据表的 `dataTables`（`in`、`out`、`side` 取 `client` 或 `server`，经由项目编辑器命令运行，遇到 `in` 下未注册的数据表即报错失败），最后生成的 `manifest`（`in`、`out`、`package`、`prefix`、`embed`、`embedDir`），以及构建缓存路径 `cache`，省略时为 `.game/assets-cache.yaml`。路径以斜杠分隔且位于项目内。图片、声音、字体或模型还可以在旁边的导入设置附属文件（`hero.png.import.yaml`）里带上自己的设置，覆盖其目标的设置；任何资源都可以在其中记录作者和许可证，`game release` 会把它们列入随发布附带的署名文件。各设置的作用见[命令行](cli.md#assets)。 |
 | `navigation` | [`game navmesh`](cli.md#navmesh) 烘焙场景[导航网格](navbake3d.md)时使用的设置和代理类型：体素的 `cellSize` 和 `cellHeight`、`minRegionArea`、`maxEdgeLength`、`maxSimplificationError`、`maxVertsPerPoly`（3 到 12）、`detailSampleDistance`（不小于 `cellSize`）和 `detailSampleMaxError`，以及 `agents`，每种代理类型有唯一的 `name` 及其 `radius`、`height`、`maxSlope`（角度，小于 90）和 `maxClimb`。省略的尺寸取 navbake3d 的默认值，没有代理类型时烘焙一种名为 `default` 的代理类型。 |
 | `tags` | 项目的 [Gameplay 标签注册表](tags.md)：`file` 为项目内以斜杠分隔的 1 版 YAML 标签注册表路径（如 `data/tags.yaml`）。省略时若项目根目录存在 `tags.yaml` 则自动使用。`game check` 会据此检查各玩法 YAML 文件中的标签，移动注册表文件时 `game mv` 也会同步更新 `tags.file`。 |
 | `l10n` | 项目的本地化配置：`assetManifests` 为项目内以斜杠分隔且不重复的 1 版 YAML [本地化资源清单](l10n.md#资源清单)路径列表（如 `l10n/assets.yaml`）。`game check` 会校验每份清单、以错误报告缺失的变体文件，并以警告列出 `CheckMissing` 对照项目字符串表语言发现的缺失变体；`game mv` 会同步更新清单路径及清单内的变体路径；`game index` 会在 `game.index.yaml` 中索引它们。 |
-| `packs` | 从[资源与插件库](library.md)安装的包，每项包含 `name`、`kind`（`asset`、`plugin` 或 `template`）、`packVersion`（不带前导 `v` 的严格语义化版本，如 `1.0.0`）、`sha256` 摘要、写入 `files` 的目录 `dir`，以及安装时新增的自动加载 `scenes`、`resources` 和编辑器 `plugins`，这些条目必须仍在文件中。`game library` 和编辑器的库面板负责写入它；两个包不能占用同一个文件、条目或插件。 |
+| `packs` | 从[资源与插件库](library.md)安装的包，每项包含 `name`、`kind`（`asset`、`plugin` 或 `template`）、`packVersion`（不带前导 `v` 的严格语义化版本，如 `1.0.0`）、`sha256` 摘要、写入 `files` 的目录 `dir`、安装时新增的自动加载 `scenes` 和 `resources`，以及包所依赖的 `plugins`（引用 `plugins[].name`），这些条目都必须仍在文件中。`game library` 和编辑器的库面板负责写入它；两个包不能占用同一个文件或自动加载条目，若包引用了未在 `plugins:` 中列出的插件，则会拒绝安装并提示运行 `game plugin add`。 |
 
 `Parse` 会拒绝未知字段、其他版本、多余的 YAML 文档、重复名称、轴读取了却未声明的动作、未被自动加载的主场景、跳出项目目录的路径、属于其他平台的目标、越界的值，以及写入同一文件、覆盖 `game.yaml` 或某个目标读取的文件、或写入其他目标扫描目录的资源目标，并在错误里指明出错的字段。`Encode` 先校验 `File`，再按固定字段顺序输出 2 空格缩进的 YAML，`Parse` 读回后内容不变。手写时可以使用任意 YAML 风格并加注释；`game project fmt` 会把文件改写为规范形式，规范形式不保留注释。
 
@@ -312,9 +315,22 @@ go tool game project targets [dir]
 
 `dir` 是项目根目录，省略时为当前目录。在项目中，`go tool game project` 无需安装 `nsgo` 即可运行同一命令。检查不通过时以 1 退出；调用方式错误时（例如对 `check` 或 `targets` 使用 `-check`，或把 `-check` 写在动词之后）以 2 退出。
 
+## 从版本 1 迁移到版本 2
+
+`game.yaml` 版本 2 用顶层的 `plugins:` 列表（每项包含 `name` 与 `module`）取代了旧的 `editor.plugins` 字符串列表，并移除了 `editor:` 节。`project.Parse` 仍会读取版本 1 文件并在内存中升级：移除 `editor` 节，`editor.plugins` 中的每个名称都成为一项 `plugins:`，视为在项目自身模块中手写接入的插件；由于 `Parse` 无法读取 `go.mod`，模块路径取项目的 `id`。版本 1 文件中原本会被拒绝的错误仍会被拒绝，例如未知字段或顶层 `plugins:`；`project.Encode`、编辑器的保存以及所有写入 `game.yaml` 的工具都写出版本 2。对版本 1 文件，`game check` 不检查生成的插件文件。保留版本 1 支持是为了尚未迁移的项目，以及固定在只能读取版本 1 的引擎上的模板；`game migrate` 会用每个插件真正的模块路径改写文件。
+
+在项目目录中运行 `go tool game migrate [dir]` 即可就地升级：
+
+```sh
+go tool game migrate           # 将当前目录的 game.yaml 就地升级为规范的 v2
+go tool game migrate -check    # 在 CI 中检查是否仍为 v1（需要迁移时以 1 退出）
+```
+
+对于 `editor.plugins` 中的每个插件名，`game migrate` 会先检查已导入的 Go 模块中是否有某个模块的 `plugin.yaml` 声明了同名插件，若有则记录其模块路径；否则记录项目自身 `go.mod` 的模块路径（手写接入的项目内置插件）。迁移后会移除变空的 `editor` 节，且对已是版本 2 的文件重复运行保持幂等。如果项目之前用旧版 `game generate editor` 生成过手写声明 `var editorPlugins []editor.Plugin` 的 `editor.go`，请删去该声明并运行 `go tool game plugin sync`，交由 `editor_plugins_gen.go` 维护。
+
 ## 在编辑器中
 
-`Editor.OpenProject(path)` 打开一个 `game.yaml` 或包含它的目录，并打开其中指定的主场景，同时清空撤销历史。`EditProject(label, edit)` 修改项目的副本，校验通过后才采用，并作为一个可撤销的步骤。`SaveProject()` 以规范形式写入项目，并同步旁边的 `nsgo.yaml`。工具栏的“Save”按钮在项目被编辑过时会先于场景保存项目，即使场景没有可保存到的文件；未编辑的 `game.yaml` 保持原样，注释也会保留。`SetPluginEnabled(name, on)` 以同样的可撤销步骤把插件加入 `editor.plugins` 或从中移除。设置了 `Editor.ProjectAssets` 时，打开项目会把编辑器的解析器换成项目目录上的 `project.Resolver`，使项目的场景用它自己的图集绘制；`OpenProjectScene(path, scene)` 打开项目时用它的另一个场景代替主场景。在命令行中运行 `go tool game editor <dir>` 就是这样打开项目的，项目有自己的编辑器命令时则通过该命令打开（`game generate editor`，见[命令行](cli.md#generate)）。`MoveFile(from, to)` 移动项目中的文件并改写指向它的引用（见下文“稳定引用”）。
+`Editor.OpenProject(path)` 打开一个 `game.yaml` 或包含它的目录，并打开其中指定的主场景，同时清空撤销历史。`EditProject(label, edit)` 修改项目的副本，校验通过后才采用，并作为一个可撤销的步骤。`SaveProject()` 以规范形式写入项目，并同步旁边的 `nsgo.yaml`。工具栏的“Save”按钮在项目被编辑过时会先于场景保存项目，即使场景没有可保存到的文件；未编辑的 `game.yaml` 保持原样，注释也会保留。`SetPluginEnabled(name, on)` 以同样的可撤销步骤向 `plugins:` 添加或从中移除插件条目，且不会改写生成的插件文件，因此在项目设置中关闭插件并撤销无需重新编译（需要更新 `plugins_gen.go` 与 `editor_plugins_gen.go` 时再运行 `game plugin sync`）。设置了 `Editor.ProjectAssets` 时，打开项目会把编辑器的解析器换成项目目录上的 `project.Resolver`，使项目的场景用它自己的图集绘制；`OpenProjectScene(path, scene)` 打开项目时用它的另一个场景代替主场景。在命令行中运行 `go tool game editor <dir>` 就是这样打开项目的，项目有自己的编辑器命令时则通过该命令打开（`game generate editor`，见[命令行](cli.md#generate)）。`MoveFile(from, to)` 移动项目中的文件并改写指向它的引用（见下文“稳定引用”）。
 
 ## 游戏简报
 

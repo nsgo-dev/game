@@ -53,7 +53,7 @@ type Manifest struct {
 	Files []string `yaml:"files,omitempty"`
 	// Autoload lists the pack's files that installing it adds to game.yaml's autoload section; nil adds none.
 	Autoload *Autoload `yaml:"autoload,omitempty"`
-	// Plugins names the editor plugins a plugin pack turns on under game.yaml's editor.plugins; a plugin pack names at least one, and the other kinds none.
+	// Plugins names the plugins from game.yaml's plugins: list that a plugin pack uses; a plugin pack names at least one, and the other kinds none.
 	Plugins []string `yaml:"plugins,omitempty,flow"`
 }
 

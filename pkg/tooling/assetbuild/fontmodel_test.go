@@ -25,7 +25,7 @@ import (
 )
 
 // fontAndModelProject extends sampleProject with a font target and a model target.
-const fontAndModelProject = `version: 1
+const fontAndModelProject = `version: 2
 name: Sample
 id: dev.example.sample
 appVersion: '1'

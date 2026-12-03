@@ -1,4 +1,4 @@
-// Package healthplugin is Field Medic's scene editor plugin for its health component (package health): a Ward panel listing every patient's hit points with a button that heals them all in one undoable step, a per-field drawer ("health.bar") for the hp field with a bar of what is left while max keeps the generic inspector row, and an Admit tool that places a new patient where the viewport is pressed. The game's own editor command (cmd/editor) registers it, and game.yaml turns it on under editor.plugins.
+// Package healthplugin is Field Medic's scene editor plugin for its health component (package health): a Ward panel listing every patient's hit points with a button that heals them all in one undoable step, an inspector that edits a patient's hit points with a bar of what is left, and an Admit tool that places a new patient where the viewport is pressed. The game's own editor command (cmd/editor) registers it, and game.yaml turns it on under plugins:.
 package healthplugin
 
 import (
@@ -15,7 +15,7 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-// Name is the plugin's name, which game.yaml lists under editor.plugins to turn it on.
+// Name is the plugin's name, which game.yaml lists under plugins: to turn it on.
 const Name = "health"
 
 // AdmitHP is the hit points of a patient the Admit tool places.

@@ -8,7 +8,7 @@ import (
 )
 
 // assetsHead is the smallest valid project file, which the assets cases extend.
-const assetsHead = "version: 1\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\n"
+const assetsHead = "version: 2\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\n"
 
 func TestAssetsDefaultCache(t *testing.T) {
 	f := project.MustParse([]byte(assetsHead + "assets: {}\n"))

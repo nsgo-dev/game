@@ -87,7 +87,10 @@ func write3DPluginProject(t *testing.T, plugins ...string) string {
 	}
 	data := projectYAML
 	if len(plugins) > 0 {
-		data += "editor:\n  plugins: [" + strings.Join(plugins, ", ") + "]\n"
+		data += "plugins:\n"
+		for _, p := range plugins {
+			data += "  - name: " + p + "\n    module: example.com/" + p + "\n"
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(data), 0o644); err != nil {
 		t.Fatal(err)
@@ -661,7 +664,7 @@ func TestRegisterPlugin3DGizmosValidationAndPrecedence(t *testing.T) {
 		})
 	}
 
-	// First active plugin in editor.plugins order wins when two plugins register a 3D gizmo for the same component.
+	// First active plugin in game.yaml plugins: order wins when two plugins register a 3D gizmo for the same component.
 	dir := write3DPluginProject(t, "first", "second")
 	ed, err := editor.New(nil, testResolver())
 	if err != nil {

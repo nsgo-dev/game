@@ -36,7 +36,7 @@ func (c *Change) NoOp() bool { return c.unchanged && len(c.Write) == 0 && len(c.
 
 // PlanInstall works out what installing p into the project at the root of fsys, whose project file is f, does, without writing anything. The pack's files go under dir; when dir is empty, an update keeps them in the directory the installed version went to, and a first install puts them in the manifest's into or DefaultDir. The directory must stay inside the project, and none of its elements may be hidden (start with '.') or be a name some platform cannot hold.
 //
-// When f already records the pack, the install updates it: the files of the old version the new one lacks are removed, the others replaced, and the autoload entries and plugins it added are replaced by the new version's, keeping their places. A file the project already has is refused unless the old version wrote it or it has the content the pack would write, and so is a file another pack wrote; an autoload scene or resource of the pack's name that the project already has is refused too. A plugin the project already turns on is left as it is and not recorded as the pack's.
+// When f already records the pack, the install updates it: the files of the old version the new one lacks are removed, the others replaced, and the autoload entries it added are replaced by the new version's, keeping their places. A file the project already has is refused unless the old version wrote it or it has the content the pack would write, and so is a file another pack wrote; an autoload scene or resource of the pack's name that the project already has is refused too. Every plugin the pack names under plugins must already be listed under plugins: in game.yaml; a missing plugin is refused with a hint to run game plugin add.
 //
 // f is not changed; the returned Change's Project is a validated copy.
 func PlanInstall(fsys fs.FS, f *project.File, p *Pack, dir string) (*Change, error) {
@@ -153,7 +153,7 @@ func PlanInstall(fsys fs.FS, f *project.File, p *Pack, dir string) (*Change, err
 	return c, c.finish(before)
 }
 
-// PlanRemove works out what removing the installed pack called name from the project at the root of fsys, whose project file is f, does, without writing anything: its files are removed, edited or not, and so are the autoload entries and editor plugins it added. A main scene that was the pack's is unset.
+// PlanRemove works out what removing the installed pack called name from the project at the root of fsys, whose project file is f, does, without writing anything: its files are removed, edited or not, and so are the autoload entries it added. A main scene that was the pack's is unset. Entries under plugins: in game.yaml are left intact.
 func PlanRemove(fsys fs.FS, f *project.File, name string) (*Change, error) {
 	before, err := project.Encode(f)
 	if err != nil {
@@ -242,7 +242,7 @@ func manifestFiles(m *Manifest) []string {
 	return names
 }
 
-// relink replaces in f the autoload entries and editor plugins that old, the pack's record before, added with scenes, resources and plugins, recording in rec those it added. An entry of the old version that the new one has again keeps its place; the rest of the new ones are appended. An autoload section or editor section left empty by a removal is dropped.
+// relink replaces in f the autoload entries that old, the pack's record before, added with scenes and resources, recording in rec those it added, and checks that every plugin in plugins is listed under f.Plugins, recording them in rec.Plugins. An entry of the old version that the new one has again keeps its place; the rest of the new ones are appended. An autoload section left empty by a removal is dropped.
 func relink(f *project.File, old project.Pack, scenes, resources []project.Entry, plugins []string, rec *project.Pack) error {
 	hadAutoload := f.Autoload != nil && (len(f.Autoload.Scenes) > 0 || len(f.Autoload.Resources) > 0)
 	if f.Autoload == nil && (len(scenes) > 0 || len(resources) > 0) {
@@ -263,31 +263,11 @@ func relink(f *project.File, old project.Pack, scenes, resources []project.Entry
 			f.Autoload = nil
 		}
 	}
-	hadPlugins := f.Editor != nil && len(f.Editor.Plugins) > 0
-	if f.Editor == nil && len(plugins) > 0 {
-		f.Editor = &project.Editor{}
-	}
-	if e := f.Editor; e != nil {
-		var kept []string
-		for _, p := range e.Plugins {
-			// A plugin the old version turned on goes when the new one does not.
-			if !slices.Contains(old.Plugins, p) || slices.Contains(plugins, p) {
-				kept = append(kept, p)
-			}
+	for _, p := range plugins {
+		if f.FindPlugin(p) == nil {
+			return fmt.Errorf("plugin %q is not listed under plugins: in game.yaml (run `game plugin add <module>` first)", p)
 		}
-		for _, p := range plugins {
-			switch {
-			case !slices.Contains(kept, p):
-				kept = append(kept, p)
-				rec.Plugins = append(rec.Plugins, p)
-			case slices.Contains(old.Plugins, p):
-				rec.Plugins = append(rec.Plugins, p)
-			}
-		}
-		e.Plugins = kept
-		if hadPlugins && len(kept) == 0 {
-			f.Editor = nil
-		}
+		rec.Plugins = append(rec.Plugins, p)
 	}
 	return nil
 }

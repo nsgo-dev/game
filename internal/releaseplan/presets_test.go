@@ -35,7 +35,7 @@ func TestTwoPresetsForOnePlatformBuildToSeparateOutputsTagsAndAssets(t *testing.
 		}
 	}
 
-	f := project.MustParse([]byte(`version: 1
+	f := project.MustParse([]byte(`version: 2
 name: Cave Run
 id: dev.nsgo.caverun
 appVersion: 1.0.0
@@ -218,7 +218,7 @@ import (
 )
 
 func main() {
-	f := project.MustParse([]byte("version: 1\nname: Probe\nid: dev.nsgo.probe\nappVersion: 1.0.0\nwindow: {width: 640, height: 360}\ndisplay: {width: 320, height: 180, mode: fit}\nexport:\n  presets:\n    - name: steam-demo\n      platform: macos\n      features: [demo, lite]\noverrides:\n  demo:\n    name: Probe Demo\n  lite:\n    display: {mode: expand}\n"))
+	f := project.MustParse([]byte("version: 2\nname: Probe\nid: dev.nsgo.probe\nappVersion: 1.0.0\nwindow: {width: 640, height: 360}\ndisplay: {width: 320, height: 180, mode: fit}\nexport:\n  presets:\n    - name: steam-demo\n      platform: macos\n      features: [demo, lite]\noverrides:\n  demo:\n    name: Probe Demo\n  lite:\n    display: {mode: expand}\n"))
 	resolved := f.For(project.Features())
 	out := struct {
 		Features   []string

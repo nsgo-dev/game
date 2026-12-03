@@ -34,8 +34,9 @@ go run ./cmd/editor path/to/fieldmedic
 `game.yaml` turns the plugin on:
 
 ```yaml
-editor:
-  plugins: [health]
+plugins:
+  - name: health
+    module: github.com/nsgo-dev/game/examples/fieldmedic
 ```
 
 The editor opens the project's main scene. Select a patient to edit its hit points in the plugin's inspector, press **Heal All** in the Ward panel (one step that one Undo takes back), or choose **Admit** in the tool bar and press the viewport to place a patient. Save writes the scene file in its canonical form.

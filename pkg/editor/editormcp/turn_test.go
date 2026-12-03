@@ -339,7 +339,7 @@ func TestTurnMultiFileKindsAndRevertToastUndo(t *testing.T) {
 	mustOK(t, call(t, cs, editormcp.ToolFileEdit, map[string]any{
 		"file": "game.yaml",
 		"why":  "Rename game to Dungeon Run",
-		"yaml": "version: 1\nname: Dungeon Run\nid: dev.example.fixture\nappVersion: 1.0.0\nwindow:\n  width: 320\n  height: 180\nautoload:\n  mainScene: room\n  scenes:\n    - name: room\n      path: scenes/room.scene.yaml\n    - name: other\n      path: scenes/other.scene.yaml\n",
+		"yaml": "version: 2\nname: Dungeon Run\nid: dev.example.fixture\nappVersion: 1.0.0\nwindow:\n  width: 320\n  height: 180\nautoload:\n  mainScene: room\n  scenes:\n    - name: room\n      path: scenes/room.scene.yaml\n    - name: other\n      path: scenes/other.scene.yaml\n",
 	}))
 
 	// Edit clip via file_edit

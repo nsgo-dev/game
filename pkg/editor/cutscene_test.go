@@ -353,7 +353,7 @@ func writeDungeonCutsceneProject(t *testing.T) (dir string, ed *editor.Editor) {
 			t.Fatal(err)
 		}
 	}
-	writeFile("game.yaml", "version: 1\nname: dungeon-run\nid: dev.nsgo.dungeon\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n")
+	writeFile("game.yaml", "version: 2\nname: dungeon-run\nid: dev.nsgo.dungeon\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n")
 	sceneBytes, err := sceneformat.Encode(dungeonCutsceneSceneDoc())
 	if err != nil {
 		t.Fatal(err)

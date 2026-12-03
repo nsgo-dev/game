@@ -155,7 +155,7 @@ func ExampleHistory() {
 	// Crypt false 2
 }
 
-// A plugin adds a panel, an inspector for its own component and a viewport tool to the editor. The editor binary registers it, and a project turns it on by naming it under editor.plugins in game.yaml.
+// A plugin adds a panel, an inspector for its own component and a viewport tool to the editor. The editor binary registers it, and a project turns it on by naming it under plugins: in game.yaml.
 func ExampleEditor_RegisterPlugin() {
 	health := editor.Plugin{
 		Name: "health",
@@ -199,7 +199,7 @@ func ExampleEditor_RegisterPlugin() {
 		return
 	}
 	defer os.RemoveAll(dir)
-	gameYAML := "version: 1\nname: Yard\nid: dev.example.yard\nappVersion: 1.0.0\nwindow: {width: 640, height: 360}\neditor:\n  plugins: [health, terrain]\n"
+	gameYAML := "version: 2\nname: Yard\nid: dev.example.yard\nappVersion: 1.0.0\nwindow: {width: 640, height: 360}\nplugins:\n  - name: health\n    module: example.com/health\n  - name: terrain\n    module: example.com/terrain\n"
 	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(gameYAML), 0o644); err != nil {
 		fmt.Println(err)
 		return
@@ -225,12 +225,12 @@ func ExampleEditor_RegisterPlugin() {
 		fmt.Println(err)
 		return
 	}
-	fmt.Println("on:", ed.ActivePlugins(), "project lists:", ed.Project.Editor.Plugins)
+	fmt.Println("on:", ed.ActivePlugins(), "project lists:", ed.Project.Plugins)
 	ed.Undo()
 	fmt.Println("on:", ed.ActivePlugins())
 	// Output:
 	// on: [health] missing: [terrain]
-	// on: [] project lists: [terrain]
+	// on: [] project lists: [{terrain example.com/terrain}]
 	// on: [health]
 }
 

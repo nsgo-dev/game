@@ -155,7 +155,7 @@ func TestPermissionsRuleOrderingAndGlobs(t *testing.T) {
 
 func TestPermissionsSettingsUIProfilesArrowsBlockedLinkAndAlwaysToast(t *testing.T) {
 	projDir := t.TempDir()
-	gameYAML := "version: 1\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	gameYAML := "version: 2\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
 	if err := os.WriteFile(filepath.Join(projDir, "game.yaml"), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +331,7 @@ func TestPermissionsSecurityHardeningAndLifecycle(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(projDir, "scenes"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(projDir, "game.yaml"), []byte("version: 1\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(projDir, "game.yaml"), []byte("version: 2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	outsideFile := filepath.Join(outsideDir, "secret.yaml")
@@ -367,7 +367,7 @@ func TestPermissionsSecurityHardeningAndLifecycle(t *testing.T) {
 
 	// 6. Corrupt permissions.yaml fails closed (PermissionsErr != nil, profile Cautious, EvaluatePermission == Deny).
 	corruptProj := t.TempDir()
-	if err := os.WriteFile(filepath.Join(corruptProj, "game.yaml"), []byte("version: 1\nname: corrupt\nid: dev.test.corrupt\nappVersion: 0.1.0\nwindow:\n  width: 320\n  height: 240\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(corruptProj, "game.yaml"), []byte("version: 2\nname: corrupt\nid: dev.test.corrupt\nappVersion: 0.1.0\nwindow:\n  width: 320\n  height: 240\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(corruptProj, editor.PermissionsFileName), []byte("version: 1\nprofile: cautious\nunknownField: 123\nrules: []\n"), 0o644); err != nil {
@@ -441,7 +441,7 @@ func TestPermissionsSecurityHardeningAndLifecycle(t *testing.T) {
 
 	// 8. OpenDemo() resets permissions path/state so Demo edits never overwrite the previous project's permissions.yaml.
 	projA := t.TempDir()
-	if err := os.WriteFile(filepath.Join(projA, "game.yaml"), []byte("version: 1\nname: projA\nid: dev.test.proja\nappVersion: 0.1.0\nwindow:\n  width: 320\n  height: 240\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(projA, "game.yaml"), []byte("version: 2\nname: projA\nid: dev.test.proja\nappVersion: 0.1.0\nwindow:\n  width: 320\n  height: 240\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := ed.OpenProject(filepath.Join(projA, "game.yaml")); err != nil {

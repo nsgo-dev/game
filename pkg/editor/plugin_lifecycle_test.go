@@ -282,8 +282,8 @@ func TestPluginOnEnableErrorDisablesForSessionWithoutEditingGameYAML(t *testing.
 	if ed.ProjectDirty() {
 		t.Fatal("ProjectDirty = true after OnEnable error, want false")
 	}
-	if ed.Project.Editor == nil || !reflect.DeepEqual(ed.Project.Editor.Plugins, []string{"flaky"}) {
-		t.Fatalf("Project.Editor.Plugins = %v, want [flaky] unchanged", ed.Project.Editor)
+	if len(ed.Project.Plugins) != 1 || ed.Project.Plugins[0].Name != "flaky" {
+		t.Fatalf("Project.Plugins = %+v, want [flaky] unchanged", ed.Project.Plugins)
 	}
 	if len(events) != 0 {
 		t.Fatalf("session-disabled plugin received events: %+v", events)

@@ -25,7 +25,7 @@ func TestMergeDriverBannerMacOSScreenshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	runMacOSTestGit(t, repoDir, "init", "-b", "main")
-	writeMacOSFixtureFile(t, filepath.Join(repoDir, "game.yaml"), "version: 1\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n")
+	writeMacOSFixtureFile(t, filepath.Join(repoDir, "game.yaml"), "version: 2\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n")
 	writeMacOSFixtureFile(t, filepath.Join(repoDir, "scenes", "level_01.scene.yaml"), "version: 3\nname: level_01\nvirtualWidth: 640\nvirtualHeight: 360\nlayers:\n  - name: actors\n    space: world\n    order: 0\n    objects:\n      - id: floor\n        x: 0\n        y: 300\n      - id: knight\n        name: Knight\n        x: 320\n        y: 220\n      - id: torch_01\n        name: Torch\n        x: 160\n        y: 240\n")
 	writeMacOSFixtureFile(t, filepath.Join(repoDir, ".gitattributes"), scenemerge.GitAttributesContent)
 

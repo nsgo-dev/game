@@ -41,7 +41,7 @@ func TestAtlasScaleLoadsVariantFallsBackAndMatchesPoints(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mustWrite(project.FileName, []byte(`version: 1
+	mustWrite(project.FileName, []byte(`version: 2
 name: ScaledAtlases
 id: dev.example.scaled
 appVersion: '1'

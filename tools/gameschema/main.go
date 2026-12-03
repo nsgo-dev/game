@@ -122,6 +122,14 @@ func isSceneV4Field(f reflect.StructField) bool {
 	return f.Name == "Layers" && (f.Type == reflect.TypeFor[uint32]() || f.Type == reflect.TypeFor[*uint32]())
 }
 
+// projectV1Field maps a project file field as jsonschema.YAMLField does, skipping the top-level plugins list version 2 added (FileVersion1 refuses it); a pack's plugins, a list of names, stays.
+func projectV1Field(f reflect.StructField) jsonschema.Field {
+	if f.Name == "Plugins" && f.Type == reflect.TypeFor[[]project.Plugin]() {
+		return jsonschema.Field{Skip: true}
+	}
+	return jsonschema.YAMLField(f)
+}
+
 // sceneV1Field maps a scene document field as jsonschema.YAMLField does, skipping the fields versions 2, 3 and 4 added.
 func sceneV1Field(f reflect.StructField) jsonschema.Field {
 	if sceneV2Fields[f.Name] || sceneV3Fields[f.Name] || isSceneV4Field(f) {
@@ -331,8 +339,16 @@ var formats = []format{
 		version: render3d.LightmapSidecarVersion,
 	},
 	{
+		url:       project.SchemaURLV1,
+		title:     "NSGo game project (version 1)",
+		typ:       reflect.TypeFor[project.FileVersion1](),
+		pkg:       "project",
+		version:   1,
+		fieldName: projectV1Field,
+	},
+	{
 		url:     project.SchemaURL,
-		title:   "NSGo game project (version 1)",
+		title:   "NSGo game project (version 2)",
 		typ:     reflect.TypeFor[project.File](),
 		pkg:     "project",
 		version: project.CurrentVersion,

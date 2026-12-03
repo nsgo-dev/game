@@ -22,7 +22,7 @@ import (
 
 func TestMain(m *testing.M) { nsgotest.Main(m) }
 
-const gameYAML = "version: 1\nname: Demo\nid: dev.example.demo\nappVersion: 1.0.0\nwindow:\n  width: 320\n  height: 180\nautoload:\n  mainScene: room\n  scenes:\n    - name: room\n      path: scenes/room.scene.yaml\n"
+const gameYAML = "version: 2\nname: Demo\nid: dev.example.demo\nappVersion: 1.0.0\nwindow:\n  width: 320\n  height: 180\nautoload:\n  mainScene: room\n  scenes:\n    - name: room\n      path: scenes/room.scene.yaml\n"
 
 // writeProject writes files into a new directory and returns it.
 func writeProject(t *testing.T, files map[string]string) string {
@@ -206,7 +206,7 @@ func TestRunUsageErrors(t *testing.T) {
 }
 
 func TestRunRequirePluginsRefusesAProjectListingPluginsItLacks(t *testing.T) {
-	dir := writeProject(t, map[string]string{"game.yaml": gameYAML + "editor:\n  plugins: [terrain]\n", "scenes/room.scene.yaml": "version: 2\nname: Room\nlayers: []\n"})
+	dir := writeProject(t, map[string]string{"game.yaml": gameYAML + "plugins:\n  - name: terrain\n    module: example.com/terrain\n", "scenes/room.scene.yaml": "version: 2\nname: Room\nlayers: []\n"})
 	var stderr bytes.Buffer
 	err := editorcmd.Run([]string{dir}, editorcmd.Options{RequirePlugins: true}, &stderr, func(*editor.Editor) { t.Error("shown") })
 	if err == nil || !strings.Contains(err.Error(), "terrain") {
@@ -220,7 +220,7 @@ func TestRunRequirePluginsRefusesAProjectListingPluginsItLacks(t *testing.T) {
 
 func TestRunRequirePluginsRefusesAPIMismatchAndExposesPluginProblems(t *testing.T) {
 	dir := writeProject(t, map[string]string{
-		"game.yaml":              gameYAML + "editor:\n  plugins: [stale, terrain]\n",
+		"game.yaml":              gameYAML + "plugins:\n  - name: stale\n    module: example.com/stale\n  - name: terrain\n    module: example.com/terrain\n",
 		"scenes/room.scene.yaml": "version: 2\nname: Room\nlayers: []\n",
 	})
 	stale := editor.Plugin{
@@ -630,7 +630,7 @@ func TestRunAssetsDataTablesAndCheckSkipsOutputDir(t *testing.T) {
 
 	dir := t.TempDir()
 	files := map[string]string{
-		"game.yaml": `version: 1
+		"game.yaml": `version: 2
 name: Drops
 id: dev.example.drops
 appVersion: 0.1.0

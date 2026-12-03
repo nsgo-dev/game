@@ -48,7 +48,7 @@ var steamPlatforms = releaseplan.SteamPlatforms
 const gameFileName = "game.yaml"
 
 // gameFileVersion is the game.yaml schema version game release reads.
-const gameFileVersion = 1
+const gameFileVersion = project.CurrentVersion
 
 // exportPlatforms are the platforms a game.yaml export preset may name, each a name nsgo build -target accepts.
 var exportPlatforms = []string{"macos", "windows", "linux", "ios", "tvos", "watchos", "android", "harmonyos", "web", "miniprogram"}
@@ -86,6 +86,15 @@ type releaseSettings = releaseplan.Settings
 
 // gameFileKeys are game.yaml's top-level fields, taken from the yaml tags of package project's File (#488) so that the two cannot drift apart, and so that a misspelt section such as exprot is refused rather than ignored.
 var gameFileKeys = projectFileKeys()
+
+// gameFileKeysVersion1 are a version 1 game.yaml's top-level fields: version 2's with editor, which version 2 replaced with plugins, in its place.
+var gameFileKeysVersion1 = func() []string {
+	keys := slices.Clone(gameFileKeys)
+	if i := slices.Index(keys, "plugins"); i >= 0 {
+		keys[i] = "editor"
+	}
+	return keys
+}()
 
 // projectFileKeys returns the yaml field names of project.File in declaration order.
 func projectFileKeys() []string {
@@ -165,7 +174,11 @@ func parseExportSettings(data []byte) (releaseSettings, bool, error) {
 	if root.Kind != yaml.MappingNode {
 		return releaseSettings{}, false, fmt.Errorf("line %d: the file must be a mapping of fields", root.Line)
 	}
-	if err := knownFields(root, "game.yaml", gameFileKeys...); err != nil {
+	keys := gameFileKeys
+	if v := field(root, "version"); v != nil && v.Kind == yaml.ScalarNode && v.Tag == "!!int" && v.Value == "1" {
+		keys = gameFileKeysVersion1
+	}
+	if err := knownFields(root, "game.yaml", keys...); err != nil {
 		return releaseSettings{}, false, err
 	}
 	var head gameFileHead
@@ -183,7 +196,8 @@ func parseExportSettings(data []byte) (releaseSettings, bool, error) {
 	if version.Kind != yaml.ScalarNode || version.Tag != "!!int" || version.Decode(&v) != nil {
 		return releaseSettings{}, false, fmt.Errorf("line %d: version %q must be the integer %d", version.Line, version.Value, gameFileVersion)
 	}
-	if v != gameFileVersion {
+	// Version 1 is still read, as package project upgrades it in memory; game migrate rewrites it as version 2.
+	if v != 1 && v != gameFileVersion {
 		return releaseSettings{}, false, fmt.Errorf("unsupported version %d (want %d)", v, gameFileVersion)
 	}
 	if head.Export.Kind == 0 || head.Export.Tag == "!!null" {

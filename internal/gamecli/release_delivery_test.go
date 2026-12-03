@@ -106,7 +106,7 @@ func stubNSGoBuildWithOutput(t *testing.T, dir string, targets []string, extraFi
 }
 
 func TestReleaseDeliveryLayoutPerPreset(t *testing.T) {
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 export:
   output: dist
   presets:
@@ -237,7 +237,7 @@ export:
 
 func TestReleaseDeliveryCapFailureReportsLargestFiles(t *testing.T) {
 	t.Run("pre-build main cap fails before nsgo build", func(t *testing.T) {
-		gameYAML := `version: 1
+		gameYAML := `version: 2
 export:
   presets:
     - name: wechat
@@ -274,7 +274,7 @@ export:
 	})
 
 	t.Run("post-build total cap catches built module and lists largest files", func(t *testing.T) {
-		gameYAML := `version: 1
+		gameYAML := `version: 2
 export:
   output: dist
   presets:
@@ -315,7 +315,7 @@ export:
 
 func TestReleaseDeliveryRefusesUnknownAndInvalidGroups(t *testing.T) {
 	t.Run("unknown group", func(t *testing.T) {
-		gameYAML := `version: 1
+		gameYAML := `version: 2
 export:
   presets:
     - platform: miniprogram
@@ -343,7 +343,7 @@ export:
 	})
 
 	t.Run("duplicate group in delivery", func(t *testing.T) {
-		gameYAML := `version: 1
+		gameYAML := `version: 2
 export:
   presets:
     - platform: miniprogram
@@ -370,7 +370,7 @@ export:
 func TestReleaseDeliveryDeterministicOutput(t *testing.T) {
 	runOnce := func(t *testing.T) (dryOut string, appJSON, remoteYAML []byte) {
 		t.Helper()
-		gameYAML := `version: 1
+		gameYAML := `version: 2
 export:
   output: dist
   presets:

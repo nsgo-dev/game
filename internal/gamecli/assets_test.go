@@ -18,7 +18,7 @@ import (
 )
 
 // assetsProjectHead is the identity and window every game.yaml carries, which the assets tests extend.
-const assetsProjectHead = "version: 1\nname: Test Game\nid: dev.example.test\nappVersion: 0.1.0\nwindow: {width: 320, height: 240}\n"
+const assetsProjectHead = "version: 2\nname: Test Game\nid: dev.example.test\nappVersion: 0.1.0\nwindow: {width: 320, height: 240}\n"
 
 // newAssetsProject writes a game.yaml declaring one atlas and the manifest of its output folder, with the atlas's one image, and returns the game.yaml path.
 func newAssetsProject(t *testing.T) string {
@@ -178,7 +178,7 @@ func TestAssetsErrors(t *testing.T) {
 func TestAssetsRefusesProjectsWithoutAssets(t *testing.T) {
 	for _, tc := range []struct{ name, src, want string }{
 		{"no assets section", assetsProjectHead, "has no assets section"},
-		{"invalid project file", "version: 1\nassets: {}\n", "project: "},
+		{"invalid project file", "version: 2\nassets: {}\n", "project: "},
 		{"misspelt assets field", assetsProjectHead + "assets:\n  atlas: []\n", `unknown field "atlas"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

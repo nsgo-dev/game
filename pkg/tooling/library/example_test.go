@@ -58,7 +58,7 @@ packs:
 		return
 	}
 
-	game := project.MustParse([]byte("version: 1\nname: Coin Run\nid: dev.example.coinrun\nappVersion: 0.1.0\nwindow: {width: 320, height: 180}\n"))
+	game := project.MustParse([]byte("version: 2\nname: Coin Run\nid: dev.example.coinrun\nappVersion: 0.1.0\nwindow: {width: 320, height: 180}\n"))
 	change, err := library.PlanInstall(fstest.MapFS{}, game, pack, "")
 	if err != nil {
 		fmt.Println(err)

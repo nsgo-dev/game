@@ -20,7 +20,7 @@ func setupProbeParityProject(t *testing.T) (dir string, sceneFile string) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 1\nname: Probe Parity\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 2\nname: Probe Parity\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	mats := map[string]string{

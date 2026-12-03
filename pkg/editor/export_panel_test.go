@@ -673,7 +673,7 @@ func TestExportPanelExperimentalPresetsBadgeLinkAndNonBlockingBuild(t *testing.T
 
 func TestExportPanelNamedPresetsAndProjectOverrideSources(t *testing.T) {
 	dir := writeEditorProject(t)
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: Cave Run
 id: dev.nsgo.caverun
 appVersion: 1.0.0

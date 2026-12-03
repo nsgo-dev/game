@@ -15,7 +15,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-const bottomPanelsFixtureProject = `version: 1
+const bottomPanelsFixtureProject = `version: 2
 name: DungeonRun
 id: dev.example.dungeonrun
 appVersion: 1.0.0

@@ -58,7 +58,7 @@ func TestChangesPanelMacOSScreenshots(t *testing.T) {
 	runMacOSTestGit(t, repoDir, "config", "user.name", "you")
 	runMacOSTestGit(t, repoDir, "config", "user.email", "you@example.com")
 
-	writeMacOSFixtureFile(t, filepath.Join(repoDir, "game.yaml"), "version: 1\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n")
+	writeMacOSFixtureFile(t, filepath.Join(repoDir, "game.yaml"), "version: 2\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n")
 	writeMacOSFixtureFile(t, filepath.Join(repoDir, "scenes", "level_01.scene.yaml"), macosMergeBaseScene)
 	writeMacOSFixtureFile(t, filepath.Join(repoDir, "data", "pickups.data.yaml"), "version: 1\ntable: pickups\nrows:\n  - id: coin\n    sprite: items/coin_spin\n    score: 10\n    sound: audio/coin.wav\n  - id: heart\n    heals: 1\n")
 	writeMacOSFixtureFile(t, filepath.Join(repoDir, "scripts", "slime.go"), "package scripts\n\nfunc PatrolUpdate(x, dir, speed, dt float64) float64 {\n\treturn x + dir*speed*dt\n}\n")

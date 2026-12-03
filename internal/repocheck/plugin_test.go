@@ -207,7 +207,7 @@ func TestAgentPluginManifests(t *testing.T) {
 
 	// The plugins' editor server must be the entry `go tool game mcp install` writes, so a project set up either way has one editor server, not two.
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 1\nname: Plugin\nid: dev.example.plugin\nappVersion: 1.0.0\nwindow:\n  width: 320\n  height: 180\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 2\nname: Plugin\nid: dev.example.plugin\nappVersion: 1.0.0\nwindow:\n  width: 320\n  height: 180\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := editormcp.Install(dir); err != nil {

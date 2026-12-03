@@ -63,7 +63,7 @@ func TestAssetDrawerDragAndFrameTicksAvoidRemountAndDiskIO(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("game.yaml", []byte(`version: 1
+	write("game.yaml", []byte(`version: 2
 name: CachePerf
 id: dev.nsgo.cacheperf
 appVersion: 0.1.0

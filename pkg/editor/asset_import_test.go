@@ -66,7 +66,7 @@ func runAssetBuildInTest(ctx context.Context, spec editor.AssetsBuildSpec, stdou
 // Redo writes it back, and Reset restores inherited target defaults.
 func TestAssetImportInspectorImageFilterCreditUndoAndReset(t *testing.T) {
 	dir := t.TempDir()
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: ImportFixture
 id: dev.example.importfixture
 appVersion: 1.0.0
@@ -309,7 +309,7 @@ func (r *recordingReloader) ReloadAssets(_ string, changed []string) error {
 // restarting the editor, and Build Assets reloads changed textures too.
 func TestAssetImportReimportReloadsAtlasInBrowserAndViewport(t *testing.T) {
 	dir := t.TempDir()
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: ReimportFixture
 id: dev.example.reimportfixture
 appVersion: 1.0.0
@@ -508,7 +508,7 @@ layers:
 
 func TestAssetImportAudioFontModelKindsAndDefaults(t *testing.T) {
 	dir := t.TempDir()
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: KindsFixture
 id: dev.example.kindsfixture
 appVersion: 1.0.0
@@ -835,7 +835,7 @@ func slicesContains(ss []string, want string) bool {
 // or wipe unsaved credit drafts and validation errors.
 func TestAssetImportInspectorKeepsDraftAndErrorAcrossRevBumps(t *testing.T) {
 	dir := t.TempDir()
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: DraftFixture
 id: dev.example.draftfixture
 appVersion: 1.0.0
@@ -919,7 +919,7 @@ func TestReloadAssetsRejectsPathTraversalAndTracksMultiPageAtlas(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: PathGuardFixture
 id: dev.example.pathguard
 appVersion: 1.0.0
@@ -1026,7 +1026,7 @@ layers:
 // that round-trips byte-for-byte unchanged, and after `game assets` (Reimport) the packed atlas frames carry those exact pivots in `sprite.LoadAtlas`.
 func TestSpriteSheetSliceAndPivotPanelRoundTripAndAtlasBuild(t *testing.T) {
 	dir := t.TempDir()
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: PivotFixture
 id: dev.example.pivotfixture
 appVersion: 1.0.0
@@ -1263,7 +1263,7 @@ layers:
 
 func TestImagePivotUnslicedDragCancelAndSlicePruning(t *testing.T) {
 	dir := t.TempDir()
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: UnslicedPivotFixture
 id: dev.example.unslicedpivot
 appVersion: 1.0.0
@@ -1379,7 +1379,7 @@ func TestImageImportDenseGridPreviewNonFiniteDragPlayCancelAndSymlinkGuard(t *te
 		t.Fatal(err)
 	}
 
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: DenseSliceSafety
 id: dev.example.denseslice
 appVersion: 1.0.0

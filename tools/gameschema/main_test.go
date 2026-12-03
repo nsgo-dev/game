@@ -644,7 +644,7 @@ func TestProjectSchemaShapeAndValidation(t *testing.T) {
 	if b, ok := s.AdditionalProperties.Boolean(); !ok || b {
 		t.Fatal("project schema accepts unknown top-level keys")
 	}
-	for _, name := range []string{"Window", "Display", "Input", "Action", "Binding", "Rect", "Axis", "MotionAxis", "GamepadAxis", "CustomEffect"} {
+	for _, name := range []string{"Window", "Display", "Input", "Action", "Binding", "Rect", "Axis", "MotionAxis", "GamepadAxis", "Plugin", "CustomEffect"} {
 		def := s.Definitions[name]
 		if def == nil || def.Description == "" {
 			t.Fatalf("definition %s = %+v, want one with a description", name, def)
@@ -658,6 +658,12 @@ func TestProjectSchemaShapeAndValidation(t *testing.T) {
 			}
 		}
 	}
+	if s.Property("editor") != nil {
+		t.Fatal("project v2 schema still defines removed editor property")
+	}
+	if s.Property("plugins") == nil {
+		t.Fatal("project v2 schema is missing plugins property")
+	}
 	for _, file := range []string{"game.yaml", "input_bindings.yaml"} {
 		data, err := os.ReadFile(filepath.Join(root, "pkg", "project", "testdata", file))
 		if err != nil {
@@ -667,13 +673,16 @@ func TestProjectSchemaShapeAndValidation(t *testing.T) {
 			t.Fatalf("project schema refused testdata/%s: %v", file, err)
 		}
 	}
-	const head = "version: 1\nname: G\nid: dev.nsgo.g\nappVersion: 1.0.0\nwindow: {width: 640, height: 360}\n"
+	const head = "version: 2\nname: G\nid: dev.nsgo.g\nappVersion: 1.0.0\nwindow: {width: 640, height: 360}\n"
 	validCustom := head + "audio:\n  buses:\n    - name: sfx\n      effects:\n        - custom:\n            type: dynakit.compressor\n            params: {thresholdDb: -18, ratio: 4, nested: {mode: peak}}\n"
 	if err := s.ValidateYAML([]byte(validCustom)); err != nil {
 		t.Fatalf("project schema refused valid custom bus effect: %v", err)
 	}
 	for name, src := range map[string]string{
 		"unknown top-level key": head + "extra: true\n",
+		"removed editor key":    head + "editor: {plugins: [health]}\n",
+		"plugin missing module": head + "plugins: [{name: health}]\n",
+		"plugin unknown key":    head + "plugins: [{name: health, module: example.com/h, version: v1.0.0}]\n",
 		"unknown binding kind":  head + "input: {actions: [{name: a, bindings: [{kind: voice}]}]}\n",
 		"unknown binding key":   head + "input: {actions: [{name: a, bindings: [{kind: key, key: space, extra: 1}]}]}\n",
 		"unknown gamepad axis":  head + "input: {gamepadAxes: [{name: g, axis: triggerL}]}\n",

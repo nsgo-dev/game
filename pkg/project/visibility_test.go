@@ -11,7 +11,7 @@ import (
 )
 
 func TestVisibilityLayersRoundTripValidationAndResolver(t *testing.T) {
-	raw := []byte(`version: 1
+	raw := []byte(`version: 2
 name: SplitView
 id: dev.nsgo.test.splitview
 appVersion: 0.1.0

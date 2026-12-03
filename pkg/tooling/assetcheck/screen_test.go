@@ -88,7 +88,7 @@ strings:
   hud.hint.lever: 靠近拉杆时按下跳跃键即可拉动
 `
 	fsys := fstest.MapFS{
-		"game.yaml":               {Data: []byte("version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"game.yaml":               {Data: []byte("version: 2\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
 		"screens/hud.screen.yaml": {Data: []byte(hudScreen)},
 		"locales/en.yaml":         {Data: []byte(enTable)},
 		"locales/zh.yaml":         {Data: []byte(zhTable)},
@@ -692,7 +692,7 @@ tracks:
 }
 
 func TestCheckScreenFragmentsCyclesMissingAndOverrides(t *testing.T) {
-	const gameHead = "version: 1\nname: FragCheck\nid: dev.nsgo.fragcheck\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	const gameHead = "version: 2\nname: FragCheck\nid: dev.nsgo.fragcheck\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
 	const bigBtn = `version: 1
 designWidth: 200
 designHeight: 48
@@ -884,7 +884,7 @@ nodes:
 }
 
 func TestCheckGeneratedScreenBindings(t *testing.T) {
-	gameYAML := "version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	gameYAML := "version: 2\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
 	screenV1 := `# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
 version: 1
 name: hud
@@ -1076,7 +1076,7 @@ nodes:
 `
 
 	fsys := fstest.MapFS{
-		"game.yaml":               {Data: []byte("version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"game.yaml":               {Data: []byte("version: 2\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
 		"screens/hud.screen.yaml": {Data: []byte(screenYAML)},
 	}
 
@@ -1121,7 +1121,7 @@ nodes:
 }
 
 func TestCheckScreenOverrunWarningAndOverflowError(t *testing.T) {
-	const gameHead = "version: 1\nname: OverrunTest\nid: dev.nsgo.overrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	const gameHead = "version: 2\nname: OverrunTest\nid: dev.nsgo.overrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
 	const enTable = "version: 1\nlocale: en\nstrings:\n  hud.status: Offline.\n"
 	const deTable = "version: 1\nlocale: de\nstrings:\n  hud.status: Offline – gespeicherte Bestenliste wird angezeigt.\n"
 
@@ -1247,7 +1247,7 @@ tracks:
         value: 1
 `
 	fsys := fstest.MapFS{
-		"game.yaml":                  {Data: []byte("version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"game.yaml":                  {Data: []byte("version: 2\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
 		"screens/hub.screen.yaml":    {Data: []byte(screenYAML)},
 		"anims/pulse.animation.yaml": {Data: []byte(animYAML)},
 		"art/badge.png":              {Data: pngBytes(t, 32, 32)},

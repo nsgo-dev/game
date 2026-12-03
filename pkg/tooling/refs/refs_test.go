@@ -20,10 +20,10 @@ import (
 func TestMain(m *testing.M) { nsgotest.Main(m) }
 
 // gameHead is the smallest valid game.yaml, which tests extend.
-const gameHead = "version: 1\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\n"
+const gameHead = "version: 2\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\n"
 
 const (
-	gameYAML = `version: 1
+	gameYAML = `version: 2
 name: Room
 id: dev.example.room
 appVersion: 0.1.0

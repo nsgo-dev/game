@@ -73,7 +73,7 @@ func TestRegisterPluginEngineConstraintAndPluginVersion(t *testing.T) {
 
 	// Open a project listing all four plus one missing plugin and verify PluginProblems & MissingPlugins.
 	dir := t.TempDir()
-	gameYAML := "version: 1\nname: Test\nid: dev.example.test\nappVersion: 1.0.0\nwindow: {width: 640, height: 360}\neditor:\n  plugins: [okkit, tooold, wrongapi, absent]\n"
+	gameYAML := "version: 2\nname: Test\nid: dev.example.test\nappVersion: 1.0.0\nwindow: {width: 640, height: 360}\nplugins:\n  - name: okkit\n    module: example.com/okkit\n  - name: tooold\n    module: example.com/tooold\n  - name: wrongapi\n    module: example.com/wrongapi\n  - name: absent\n    module: example.com/absent\n"
 	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -10,7 +10,7 @@ import (
 
 func TestEOSRoundTripAndConfig(t *testing.T) {
 	src := strings.Join([]string{
-		"version: 1",
+		"version: 2",
 		"name: Star Quest",
 		"id: com.example.starquest",
 		"appVersion: 1.2.3",

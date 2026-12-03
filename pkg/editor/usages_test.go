@@ -18,7 +18,7 @@ func setupUsagesFixtureProject(t *testing.T) (string, map[string][]byte) {
 	t.Helper()
 	dir := t.TempDir()
 	raw := map[string]string{
-		"game.yaml": `version: 1
+		"game.yaml": `version: 2
 name: Dungeon Run
 id: dev.example.dungeon
 appVersion: 1.0.0
@@ -785,7 +785,7 @@ rows:
 func TestMoveFileUpdatesSceneProbesAndSkyHDR(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		"game.yaml": `version: 1
+		"game.yaml": `version: 2
 name: Probe Move
 id: dev.example.probes
 appVersion: 1.0.0

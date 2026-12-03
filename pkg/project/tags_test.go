@@ -7,7 +7,7 @@ import (
 )
 
 func TestTagsSectionRoundTripAndPathRefs(t *testing.T) {
-	src := `version: 1
+	src := `version: 2
 name: Tag Game
 id: dev.example.taggame
 appVersion: 0.1.0
@@ -46,7 +46,7 @@ tags:
 
 	// Reject non-YAML or invalid relative paths.
 	for _, bad := range []string{"../tags.yaml", "data/tags.txt", "", "."} {
-		badYAML := "version: 1\nname: Tag Game\nid: dev.example.taggame\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\ntags:\n  file: " + bad + "\n"
+		badYAML := "version: 2\nname: Tag Game\nid: dev.example.taggame\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\ntags:\n  file: " + bad + "\n"
 		if _, err := project.Parse([]byte(badYAML)); err == nil {
 			t.Errorf("expected error for tags.file %q", bad)
 		}

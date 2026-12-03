@@ -18,7 +18,7 @@ func ExampleOpen() {
 	}
 	defer os.RemoveAll(dir)
 	files := map[string]string{
-		"game.yaml":              "version: 1\nname: Demo\nid: dev.example.demo\nappVersion: 1.0.0\nwindow:\n  width: 320\n  height: 180\nautoload:\n  mainScene: room\n  scenes:\n    - name: room\n      path: scenes/room.scene.yaml\n",
+		"game.yaml":              "version: 2\nname: Demo\nid: dev.example.demo\nappVersion: 1.0.0\nwindow:\n  width: 320\n  height: 180\nautoload:\n  mainScene: room\n  scenes:\n    - name: room\n      path: scenes/room.scene.yaml\n",
 		"scenes/room.scene.yaml": "version: 2\nname: Room\nlayers:\n  - name: main\n    objects:\n      - id: hero\n        components:\n          health: {hp: 3}\n",
 	}
 	for name, data := range files {

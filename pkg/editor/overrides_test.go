@@ -19,7 +19,7 @@ func setupOverrideProject(t *testing.T, extraFiles map[string]string) (string, *
 	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{
-		project.FileName: `version: 1
+		project.FileName: `version: 2
 name: Override Demo
 id: dev.nsgo.overrides
 appVersion: 0.1.0

@@ -12,7 +12,7 @@ import (
 func TestScanAndPlanMovePrefabVariantsAndDataTable(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		"game.yaml": `version: 1
+		"game.yaml": `version: 2
 name: Dungeon Run
 id: dev.example.dungeon
 appVersion: 1.0.0
@@ -114,7 +114,7 @@ func TestDataTableMovedFileReportedAndRepairedByPlanIndex(t *testing.T) {
 		}
 	}
 
-	write("game.yaml", []byte(`version: 1
+	write("game.yaml", []byte(`version: 2
 name: TableTest
 id: dev.example.tabletest
 appVersion: 1.0.0
@@ -264,7 +264,7 @@ func TestDataTableMissingUnindexedAssetReported(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("game.yaml", `version: 1
+	write("game.yaml", `version: 2
 name: MissingCell
 id: dev.example.missingcell
 appVersion: 1.0.0

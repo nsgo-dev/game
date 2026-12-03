@@ -1,0 +1,3143 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/game.v2.json",
+  "title": "NSGo game project (version 2)",
+  "description": "File is the root of a versioned game.yaml project file.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal CurrentVersion (2).",
+      "type": "integer",
+      "const": 2
+    },
+    "name": {
+      "description": "Name is the game's display name, which nsgo.yaml's name follows.",
+      "type": "string"
+    },
+    "id": {
+      "description": "ID is the game's reverse-DNS application identifier, such as dev.nsgo.game.examples.caverun, which nsgo.yaml's id follows.",
+      "type": "string"
+    },
+    "appVersion": {
+      "description": "AppVersion is the game's release version, such as 0.1.0, which nsgo.yaml's version follows.",
+      "type": "string"
+    },
+    "origin": {
+      "description": "Origin records the source used by game new, when the project was copied from a template, example, directory, or pack.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Origin"
+        }
+      ]
+    },
+    "window": {
+      "description": "Window is the main window's size, limits, title and appearance.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Window"
+        }
+      ]
+    },
+    "runtime": {
+      "description": "Runtime holds process-wide runtime settings applied at startup.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Runtime"
+        }
+      ]
+    },
+    "display": {
+      "description": "Display is the virtual resolution the game draws at; nil draws at the window's own size.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Display"
+        }
+      ]
+    },
+    "input": {
+      "description": "Input is the input map bound into an input.Actions; nil binds nothing.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Input"
+        }
+      ]
+    },
+    "audio": {
+      "description": "Audio holds the master volume and the audio buses a sound.Mixer is configured with; nil configures nothing.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Audio"
+        }
+      ]
+    },
+    "physics": {
+      "description": "Physics holds the default 2D and 3D gravity, solver iterations and named collision layers shared by scenes; nil uses each engine's defaults.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Physics"
+        }
+      ]
+    },
+    "visibilityLayers": {
+      "description": "VisibilityLayers maps human-readable visibility layer names (such as \"p1\", \"p2\", or \"minimap\") to bit indices in [0, 31], shared by scene objects, layers, and split-screen viewport cull masks.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/VisibilityLayer"
+      }
+    },
+    "autoload": {
+      "description": "Autoload lists the scenes and resources loaded at startup; nil loads nothing.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Autoload"
+        }
+      ]
+    },
+    "export": {
+      "description": "Export holds the build output directory and the export presets per platform, which nsgo.yaml's build section follows; nil leaves nsgo.yaml without them.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Export"
+        }
+      ]
+    },
+    "plugins": {
+      "description": "Plugins lists the Go plugins enabled for this project, in activation order. Each entry records the plugin's name and Go module path; its version is whatever go.mod requires.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Plugin"
+      }
+    },
+    "assets": {
+      "description": "Assets declares the atlases, textures, audio, fonts, models and asset manifest game assets builds; nil declares none.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Assets"
+        }
+      ]
+    },
+    "navigation": {
+      "description": "Navigation holds the settings and agent types game navmesh bakes a scene's navigation meshes with (see the navbake3d package); nil bakes one agent type called DefaultNavAgent with the default settings.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Navigation"
+        }
+      ]
+    },
+    "tags": {
+      "description": "Tags points to the project's gameplay tag registry file (see the tags package); nil looks for tags.yaml at the project root when present.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Tags"
+        }
+      ]
+    },
+    "portal": {
+      "description": "Portal configures web-portal SDK integration (Poki, CrazyGames, or automatic page-host detection); nil disables portal SDK loading.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Portal"
+        }
+      ]
+    },
+    "l10n": {
+      "description": "L10n configures project localization files such as per-language asset manifests (see the l10n package); nil declares none.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/L10n"
+        }
+      ]
+    },
+    "eos": {
+      "description": "EOS holds Epic Online Services product identifiers and desktop client policy settings (see the online/eos package); nil leaves EOS unconfigured.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/EOS"
+        }
+      ]
+    },
+    "packs": {
+      "description": "Packs records the library packs installed into the project, in the order they were first installed: the files each wrote and the autoload entries and editor plugins each added, so that a later install of the pack can update it and a removal can undo it (see the tooling/library package). nil records none.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Pack"
+      }
+    },
+    "overrides": {
+      "description": "Overrides maps feature tags (built-in platform/build features such as mobile, desktop, web, debug, release, or custom preset features) to partial game.yaml sections merged over the base settings by File.For in feature order.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/Override"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "name",
+    "id",
+    "appVersion",
+    "window"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Action": {
+      "description": "Action is one named action and the physical inputs that trigger it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the action.",
+          "type": "string"
+        },
+        "bindings": {
+          "description": "Bindings are the inputs that press the action; an action without any is declared for code to bind, such as one an axis reads.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Binding"
+          }
+        },
+        "assist": {
+          "description": "Assist declares which player motor assists (hold-to-toggle, mash-to-hold) apply to this action; nil leaves the action ineligible so menu actions are never latched.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ActionAssist"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "ActionAssist": {
+      "description": "ActionAssist declares which player motor assists an action opts into.",
+      "type": "object",
+      "properties": {
+        "toggle": {
+          "description": "Toggle reports whether a player may latch this action on press and release it on the next press.",
+          "type": "boolean"
+        },
+        "mash": {
+          "description": "Mash reports whether a player may satisfy rapid-press mashing of this action by holding it.",
+          "type": "boolean"
+        },
+        "mashRate": {
+          "description": "MashRate is the synthetic press rate in presses per second used when MashToHold is active; 0 uses input.DefaultMashRate (10). Refused when Mash is false.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "AssetCaps": {
+      "description": "AssetCaps are the package size limits of one export preset, in bytes; 0 leaves a limit unset. In YAML each field accepts either an integer byte count or a byte-size string such as 4MiB, 30MiB, 512KiB, 4MB or 1024B.",
+      "type": "object",
+      "properties": {
+        "main": {
+          "description": "Main is the largest size of the main package in bytes.",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "total": {
+          "description": "Total is the largest size of all packages together in bytes.",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        }
+      },
+      "additionalProperties": false
+    },
+    "AssetDelivery": {
+      "description": "AssetDelivery is where one export preset places its asset groups. Each group may appear in at most one of Main, Subpackages and Remote.",
+      "type": "object",
+      "properties": {
+        "main": {
+          "description": "Main lists the asset groups shipped in the main package.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "subpackages": {
+          "description": "Subpackages maps each subpackage name to the asset groups it ships; a name has no spaces or control characters.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "remote": {
+          "description": "Remote lists the asset groups served from the remote origin instead of a package.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "caps": {
+          "description": "Caps are the package size limits of the preset in bytes.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AssetCaps"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Assets": {
+      "description": "Assets declares the targets game assets builds: the sprite atlases to pack, the textures to encode, the audio to convert, the fonts to bake, the models to pack, the data tables to filter by side and the asset manifest to generate. Paths in it are slash-separated and relative to the project root, and may not leave it.",
+      "type": "object",
+      "properties": {
+        "cache": {
+          "description": "Cache is the build cache's path; empty is DefaultAssetsCache.",
+          "type": "string"
+        },
+        "atlases": {
+          "description": "Atlases are the sprite atlases to pack, each from one folder of PNG images.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AtlasTarget"
+          }
+        },
+        "textures": {
+          "description": "Textures are the images to encode into KTX2 containers.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TextureTarget"
+          }
+        },
+        "audio": {
+          "description": "Audio are the WAV files to normalize, resample and convert.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AudioTarget"
+          }
+        },
+        "fonts": {
+          "description": "Fonts are the TrueType and OpenType fonts, and the folders of PNG glyph images, to bake into bitmap fonts.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FontTarget"
+          }
+        },
+        "models": {
+          "description": "Models are the glTF models to pack into single GLB files.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ModelTarget"
+          }
+        },
+        "dataTables": {
+          "description": "DataTables are the folders of canonical YAML data tables to strip to the columns read by a side (client or server).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DataTableTarget"
+          }
+        },
+        "manifest": {
+          "description": "Manifest, when set, is the typed Go asset manifest generated after every other target is built.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ManifestTarget"
+            }
+          ]
+        },
+        "remote": {
+          "description": "Remote, when set, copies loose assets to content-hashed filenames (<name>.<hash8>.<ext>) under its out folder and writes remote.yaml for CDN hosting.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/RemoteTarget"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AtlasTarget": {
+      "description": "AtlasTarget is one sprite atlas packed from a folder of PNG images, as game pack packs it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the base name of the atlas's page files, such as \"ui\" for ui.png and ui.json.",
+          "type": "string"
+        },
+        "in": {
+          "description": "In is the folder of PNG images, searched recursively.",
+          "type": "string"
+        },
+        "out": {
+          "description": "Out is the folder the pages are written to.",
+          "type": "string"
+        },
+        "padding": {
+          "description": "Padding is the transparent gap between frames in pixels; nil is 1.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "extrude": {
+          "description": "Extrude is how many edge pixels are repeated around each frame.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "maxWidth": {
+          "description": "MaxWidth bounds a page's width in pixels; 0 is 2048.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "maxHeight": {
+          "description": "MaxHeight bounds a page's height in pixels; 0 is 2048.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "scale": {
+          "description": "Scale is written to the pages' meta.scale; 0 is 1. Mutually exclusive with Scales.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "scales": {
+          "description": "Scales packs one page set per scale in (0, 1] (such as [1, 0.5]), writing name.json/png for 1 and name@<s>x.json/png for reduced scales, deduplicated and sorted descending for deterministic output. Mutually exclusive with Scale.",
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "trim": {
+          "description": "Trim removes transparent borders around each image; nil is true.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Audio": {
+      "description": "Audio is the master volume, global voice budget, buses (sound.Mixer groups), concurrency groups, and bus ducking rules a game plays through.",
+      "type": "object",
+      "properties": {
+        "master": {
+          "description": "Master is the default master volume in [0, 1]; nil leaves it at 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maxVoices": {
+          "description": "MaxVoices is the mixer's global concurrent voice budget; 0 uses sound.DefaultMaxVoices.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "buses": {
+          "description": "Buses are the mixer groups in declaration order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Bus"
+          }
+        },
+        "concurrency": {
+          "description": "Concurrency lists shared concurrency groups limiting and resolving overlapping voices across sounds.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ConcurrencyGroup"
+          }
+        },
+        "duck": {
+          "description": "Duck lists bus ducking rules that lower one bus while another bus or concurrency group plays.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/BusDuck"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AudioDuck": {
+      "description": "AudioDuck configures ducking reduction and attack/release envelope timing for a concurrency group.",
+      "type": "object",
+      "properties": {
+        "amount": {
+          "description": "Amount is the volume reduction fraction in [0, 1] (0 disables ducking, 0.4 lowers by 40%, 1 silences).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "attack": {
+          "description": "Attack is how quickly ducking ramps in; 0 applies immediately.",
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "release": {
+          "description": "Release is how quickly volume recovers; 0 restores immediately.",
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "amount"
+      ],
+      "additionalProperties": false
+    },
+    "AudioOverride": {
+      "description": "AudioOverride overrides individual fields of Audio; omitted fields keep the base value.",
+      "type": "object",
+      "properties": {
+        "master": {
+          "description": "Master overrides Audio.Master in [0, 1].",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maxVoices": {
+          "description": "MaxVoices overrides Audio.MaxVoices.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "buses": {
+          "description": "Buses replaces Audio.Buses when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Bus"
+          }
+        },
+        "concurrency": {
+          "description": "Concurrency replaces Audio.Concurrency when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ConcurrencyGroup"
+          }
+        },
+        "duck": {
+          "description": "Duck replaces Audio.Duck when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/BusDuck"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AudioTarget": {
+      "description": "AudioTarget is one WAV file normalized, resampled and converted, as game audio converts it.",
+      "type": "object",
+      "properties": {
+        "in": {
+          "description": "In is the source WAV file.",
+          "type": "string"
+        },
+        "out": {
+          "description": "Out is the file written.",
+          "type": "string"
+        },
+        "format": {
+          "description": "Format is one of AudioFormats; empty is wav. aac and mp3 need an external encoder, as game audio describes.",
+          "type": "string"
+        },
+        "rate": {
+          "description": "Rate is the sample rate in Hz; 0 keeps the input's.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "channels": {
+          "description": "Channels is 1 for mono or 2 for stereo; 0 keeps the input's.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "peakDB": {
+          "description": "PeakDB normalizes the peak to this level in dBFS; it may not be set with RMSDB.",
+          "type": "number"
+        },
+        "rmsDB": {
+          "description": "RMSDB normalizes the loudness to this level in dBFS with soft clipping; it may not be set with PeakDB.",
+          "type": "number"
+        },
+        "bitrate": {
+          "description": "Bitrate is the AAC or MP3 bitrate in kbps; 0 is 128.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        }
+      },
+      "additionalProperties": false
+    },
+    "Autoload": {
+      "description": "Autoload lists the scenes and resources a game loads at startup.",
+      "type": "object",
+      "properties": {
+        "mainScene": {
+          "description": "MainScene names the scene in Scenes the game starts in; empty leaves the choice to the game.",
+          "type": "string"
+        },
+        "scenes": {
+          "description": "Scenes are sceneformat YAML documents, loaded and validated at startup.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Entry"
+          }
+        },
+        "resources": {
+          "description": "Resources are other files loaded as bytes at startup, such as data tables.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Entry"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AutoloadOverride": {
+      "description": "AutoloadOverride overrides individual fields of Autoload; omitted fields keep the base value.",
+      "type": "object",
+      "properties": {
+        "mainScene": {
+          "description": "MainScene overrides Autoload.MainScene.",
+          "type": "string"
+        },
+        "scenes": {
+          "description": "Scenes replaces Autoload.Scenes when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Entry"
+          }
+        },
+        "resources": {
+          "description": "Resources replaces Autoload.Resources when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Entry"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Axis": {
+      "description": "Axis is a named axis over two actions, as input.Actions.BindAxis binds it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the axis.",
+          "type": "string"
+        },
+        "negative": {
+          "description": "Negative names a declared action that drives the axis toward -1; at least one of Negative and Positive is required.",
+          "type": "string"
+        },
+        "positive": {
+          "description": "Positive names a declared action that drives the axis toward +1; at least one of Negative and Positive is required.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "BandFilter": {
+      "description": "BandFilter is a band-pass or notch filter around Hz (sound.BandPass, sound.Notch).",
+      "type": "object",
+      "properties": {
+        "hz": {
+          "description": "Hz is the band center in hertz; it must be positive.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "q": {
+          "description": "Q is the resonance; 0 is Butterworth.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "hz"
+      ],
+      "additionalProperties": false
+    },
+    "Binding": {
+      "description": "Binding is one physical input bound to an action, with an optional fixed-step trigger and value modifiers.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind is KindTouchRegion, KindMouseButton, KindMouseRegion, KindKey, KindKeyCode or KindGamepadButton.",
+          "type": "string",
+          "enum": [
+            "touchRegion",
+            "mouseButton",
+            "mouseRegion",
+            "key",
+            "keyCode",
+            "gamepadButton"
+          ]
+        },
+        "button": {
+          "description": "Button is a mouse button (\"left\", \"right\", \"middle\", \"back\" or \"forward\") for KindMouseButton and KindMouseRegion, or a standard gamepad button (one of GamepadButtons) for KindGamepadButton; refused by other kinds.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Key is the keyboard key name (such as \"a\", \"space\", \"left\", \"enter\" or \"shift\") for KindKey, matched case-insensitively as input.Key does; refused by other kinds.",
+          "type": "string"
+        },
+        "code": {
+          "description": "Code is the physical keyboard position (such as \"KeyW\", \"ArrowLeft\", \"Space\" or \"ShiftLeft\") for KindKeyCode, as input.KeyCode reads it; refused by other kinds.",
+          "type": "string"
+        },
+        "region": {
+          "description": "Region is the rectangle in virtual coordinates (or view coordinates without a Display) that KindTouchRegion and KindMouseRegion test; refused by other kinds.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Rect"
+            }
+          ]
+        },
+        "trigger": {
+          "description": "Trigger configures fixed-step hold, tap, doubleTap, chord or repeat evaluation for this binding.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Trigger"
+            }
+          ]
+        },
+        "modifiers": {
+          "description": "Modifiers transform this binding's evaluated value in order (negate, swizzle, scale).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Modifier"
+          }
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "Bitcrush": {
+      "description": "Bitcrush is a lo-fi quantizer (sound.Bitcrush): Bits in [1, 15] and Downsample 0 or more, where 0 and 1 keep every frame.",
+      "type": "object",
+      "properties": {
+        "bits": {
+          "description": "Bits is the quantized bit depth in [1, 15].",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 15
+        },
+        "downsample": {
+          "description": "Downsample holds each sample for this many frames; 0 and 1 keep every frame.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "bits"
+      ],
+      "additionalProperties": false
+    },
+    "Budgets": {
+      "description": "Budgets holds release size and performance thresholds checked against each built package.",
+      "type": "object",
+      "properties": {
+        "qualityProfile": {
+          "description": "QualityProfile names the quality preset frameTimeP95Ms is measured at (for example \"low\", \"medium\", or \"high\"); empty defaults to \"low\".",
+          "type": "string"
+        },
+        "downloadSizeMB": {
+          "description": "DownloadSizeMB is the maximum acceptable release download size in megabytes; 0 leaves it unset.",
+          "type": "number",
+          "minimum": 0
+        },
+        "frameTimeP95Ms": {
+          "description": "FrameTimeP95Ms is the maximum acceptable 95th-percentile frame time in milliseconds; 0 leaves it unset.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Bus": {
+      "description": "Bus is one sound.Mixer group: its default volume and its DSP effect chain.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the mixer group, such as \"music\" or \"sfx\".",
+          "type": "string"
+        },
+        "volume": {
+          "description": "Volume is the default volume in [0, 1] until the player sets one; nil leaves it at 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "effects": {
+          "description": "Effects is the bus's DSP chain, applied in order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Effect"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "BusDuck": {
+      "description": "BusDuck lowers one mixer bus while another bus or concurrency group has active sounds.",
+      "type": "object",
+      "properties": {
+        "bus": {
+          "description": "Bus is the mixer bus whose volume is lowered.",
+          "type": "string"
+        },
+        "by": {
+          "description": "By is the triggering mixer bus or concurrency group name.",
+          "type": "string"
+        },
+        "amount": {
+          "description": "Amount is the volume reduction fraction in [0, 1] (0 disables ducking, 0.4 lowers by 40%, 1 silences).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "attack": {
+          "description": "Attack is how quickly bus fades down when by starts playing; 0 applies immediately.",
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "release": {
+          "description": "Release is how quickly bus recovers once by finishes playing; 0 restores immediately.",
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "bus",
+        "by",
+        "amount"
+      ],
+      "additionalProperties": false
+    },
+    "Chorus": {
+      "description": "Chorus is a modulated-delay chorus (sound.Chorus).",
+      "type": "object",
+      "properties": {
+        "rateHz": {
+          "description": "RateHz is the sweep rate; it must be positive.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "depthMs": {
+          "description": "DepthMs is the sweep depth around 20ms in milliseconds.",
+          "type": "number",
+          "minimum": 0
+        },
+        "mix": {
+          "description": "Mix is the dry/wet mix from 0 to 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "rateHz"
+      ],
+      "additionalProperties": false
+    },
+    "Compressor": {
+      "description": "Compressor is a feed-forward peak compressor (sound.Compressor or sound.SidechainCompressor).",
+      "type": "object",
+      "properties": {
+        "thresholdDb": {
+          "description": "ThresholdDB is the level above which it acts.",
+          "type": "number"
+        },
+        "ratio": {
+          "description": "Ratio is how much the level above the threshold is compressed; it must be above 1.",
+          "type": "number",
+          "exclusiveMinimum": 1
+        },
+        "attackMs": {
+          "description": "AttackMs and ReleaseMs are the envelope times in milliseconds; 0 reacts at once.",
+          "type": "number",
+          "minimum": 0
+        },
+        "releaseMs": {
+          "description": "AttackMs and ReleaseMs are the envelope times in milliseconds; 0 reacts at once.",
+          "type": "number",
+          "minimum": 0
+        },
+        "sidechain": {
+          "description": "Sidechain optionally names another declared audio bus whose level keys this compressor.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "thresholdDb",
+        "ratio"
+      ],
+      "additionalProperties": false
+    },
+    "ConcurrencyGroup": {
+      "description": "ConcurrencyGroup defines a shared voice concurrency group under audio.concurrency.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the unique concurrency group name referenced by sounds.",
+          "type": "string"
+        },
+        "max": {
+          "description": "Max is the maximum simultaneous active voices in this group (or per owner when scope is owner); 0 imposes no group cap.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "resolve": {
+          "description": "Resolve chooses which voice is dropped when max is reached: refuse (default), oldest, farthest, quietest, or lowestPriority.",
+          "type": "string",
+          "enum": [
+            "refuse",
+            "oldest",
+            "farthest",
+            "quietest",
+            "lowestPriority"
+          ]
+        },
+        "scope": {
+          "description": "Scope chooses whether max, retrigger, and duck apply across the whole group (\"global\", default) or per sound owner (\"owner\").",
+          "type": "string",
+          "enum": [
+            "global",
+            "owner"
+          ]
+        },
+        "retrigger": {
+          "description": "Retrigger is the minimum duration between accepted voice starts in this group (or owner).",
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "stealFade": {
+          "description": "StealFade is the fade-out duration applied to voices stolen by this group's resolution rule.",
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "duck": {
+          "description": "Duck lowers older active voices in the same concurrency scope while newer voices play.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AudioDuck"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "CustomEffect": {
+      "description": "CustomEffect configures a plugin-registered sound.BusEffect by its namespaced type and parameters.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Type is the namespaced effect name registered with sound.RegisterEffect, such as \"dynakit.compressor\".",
+          "type": "string",
+          "minLength": 1
+        },
+        "params": {
+          "description": "Params holds effect-specific parameters passed to the registered sound.EffectFactory.",
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "DataTableTarget": {
+      "description": "DataTableTarget filters every YAML data table under In through its registered Go row type and writes canonical version 1 YAML containing only the columns read by Side under Out.",
+      "type": "object",
+      "properties": {
+        "in": {
+          "description": "In is the folder of canonical YAML data tables, searched recursively.",
+          "type": "string"
+        },
+        "out": {
+          "description": "Out is the folder the filtered YAML data tables are written to.",
+          "type": "string"
+        },
+        "side": {
+          "description": "Side is which side reads the written tables: \"client\" or \"server\".",
+          "type": "string",
+          "enum": [
+            "client",
+            "server"
+          ]
+        }
+      },
+      "required": [
+        "in",
+        "out",
+        "side"
+      ],
+      "additionalProperties": false
+    },
+    "Delay": {
+      "description": "Delay is a feedback delay line (sound.Delay).",
+      "type": "object",
+      "properties": {
+        "time": {
+          "description": "Time is the echo spacing, such as 250ms; it must be positive.",
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "feedback": {
+          "description": "Feedback is the feedback gain in [0, 0.99].",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.99
+        },
+        "wet": {
+          "description": "Wet is the wet mix level in [0, 1].",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "time"
+      ],
+      "additionalProperties": false
+    },
+    "Display": {
+      "description": "Display is the virtual resolution a screen.Viewport maps onto the window.",
+      "type": "object",
+      "properties": {
+        "width": {
+          "description": "Width is the virtual canvas width in game points; it must be positive.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "height": {
+          "description": "Height is the virtual canvas height in game points; it must be positive.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "mode": {
+          "description": "Mode is how the canvas fits a window of another aspect ratio: \"fit\" (the default when empty), \"fill\", \"stretch\" or \"expand\", as screen.Mode names them.",
+          "type": "string",
+          "enum": [
+            "fit",
+            "fill",
+            "stretch",
+            "expand"
+          ]
+        },
+        "integerScale": {
+          "description": "IntegerScale scales by whole multiples only, as screen.Viewport.IntegerScale does.",
+          "type": "boolean"
+        },
+        "pixelSnap": {
+          "description": "PixelSnap aligns the canvas to whole points, as screen.Viewport.PixelSnap does.",
+          "type": "boolean"
+        },
+        "barColor": {
+          "description": "BarColor is the CSS color of letterbox and pillarbox bars, parsed with core.ParseColor; empty is opaque black.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "additionalProperties": false
+    },
+    "DisplayOverride": {
+      "description": "DisplayOverride overrides individual fields of Display; omitted fields keep the base value.",
+      "type": "object",
+      "properties": {
+        "width": {
+          "description": "Width overrides Display.Width; must be positive when set.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "height": {
+          "description": "Height overrides Display.Height; must be positive when set.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "mode": {
+          "description": "Mode overrides Display.Mode (\"fit\", \"fill\", \"stretch\", or \"expand\").",
+          "type": "string",
+          "enum": [
+            "fit",
+            "fill",
+            "stretch",
+            "expand"
+          ]
+        },
+        "integerScale": {
+          "description": "IntegerScale overrides Display.IntegerScale.",
+          "type": "boolean"
+        },
+        "pixelSnap": {
+          "description": "PixelSnap overrides Display.PixelSnap.",
+          "type": "boolean"
+        },
+        "barColor": {
+          "description": "BarColor overrides Display.BarColor.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Distortion": {
+      "description": "Distortion drives a signal and shapes it with a transfer curve (sound.Distortion).",
+      "type": "object",
+      "properties": {
+        "shape": {
+          "description": "Shape is clip, tanh or fold.",
+          "type": "string",
+          "enum": [
+            "clip",
+            "tanh",
+            "fold"
+          ]
+        },
+        "driveDb": {
+          "description": "DriveDB is how much the signal is driven before shaping, in dB.",
+          "type": "number"
+        },
+        "mix": {
+          "description": "Mix is the dry/wet mix from 0 to 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "shape"
+      ],
+      "additionalProperties": false
+    },
+    "EOS": {
+      "description": "EOS configures Epic Online Services product and client identifiers for desktop Epic Games Store builds (see pkg/online/eos).",
+      "type": "object",
+      "properties": {
+        "productId": {
+          "description": "ProductID is the Epic Developer Portal Product ID.",
+          "type": "string"
+        },
+        "sandboxId": {
+          "description": "SandboxID is the Epic Developer Portal Sandbox ID.",
+          "type": "string"
+        },
+        "deploymentId": {
+          "description": "DeploymentID is the Epic Developer Portal Deployment ID.",
+          "type": "string"
+        },
+        "clientId": {
+          "description": "ClientID is the EOS Desktop Client Policy ClientId.",
+          "type": "string"
+        },
+        "clientSecret": {
+          "description": "ClientSecret is the optional EOS Desktop Client Policy ClientSecret; omit it here and set eos.Config.ClientSecret from CI or environment variables if you prefer to keep it out of version control.",
+          "type": "string"
+        },
+        "productName": {
+          "description": "ProductName overrides File.Name when calling EOS_Initialize.",
+          "type": "string"
+        },
+        "productVersion": {
+          "description": "ProductVersion overrides File.AppVersion when calling EOS_Initialize.",
+          "type": "string"
+        },
+        "encryptionKey": {
+          "description": "EncryptionKey is an optional 64-hex-character key used by EOS storage and stats.",
+          "type": "string"
+        },
+        "disableOverlay": {
+          "description": "DisableOverlay disables the Epic Social Overlay when true.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "productId",
+        "sandboxId",
+        "deploymentId"
+      ],
+      "additionalProperties": false
+    },
+    "EQ": {
+      "description": "EQ is the peaking bands sound.EQ applies in order.",
+      "type": "object",
+      "properties": {
+        "bands": {
+          "description": "Bands are the peaking bands, at least one.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/EQBand"
+          }
+        }
+      },
+      "required": [
+        "bands"
+      ],
+      "additionalProperties": false
+    },
+    "EQBand": {
+      "description": "EQBand is one band of EQ.",
+      "type": "object",
+      "properties": {
+        "hz": {
+          "description": "Hz is the band center or shelf corner in hertz; it must be positive.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "gainDb": {
+          "description": "GainDB is the boost or cut in dB.",
+          "type": "number"
+        },
+        "q": {
+          "description": "Q is the band's resonance; 0 is Butterworth.",
+          "type": "number",
+          "minimum": 0
+        },
+        "kind": {
+          "description": "Kind selects the band shape: peaking (default when empty), lowShelf or highShelf.",
+          "type": "string",
+          "enum": [
+            "peaking",
+            "lowShelf",
+            "highShelf"
+          ]
+        }
+      },
+      "required": [
+        "hz",
+        "gainDb"
+      ],
+      "additionalProperties": false
+    },
+    "Effect": {
+      "description": "Effect is one DSP effect on a bus; exactly one field must be set.",
+      "type": "object",
+      "properties": {
+        "lowPass": {
+          "description": "LowPass is a biquad low-pass filter.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Filter"
+            }
+          ]
+        },
+        "highPass": {
+          "description": "HighPass is a biquad high-pass filter.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Filter"
+            }
+          ]
+        },
+        "delay": {
+          "description": "Delay is a feedback delay line.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Delay"
+            }
+          ]
+        },
+        "reverb": {
+          "description": "Reverb is a Freeverb-style reverb.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Reverb"
+            }
+          ]
+        },
+        "gain": {
+          "description": "Gain scales every sample by a non-negative factor.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Gain"
+            }
+          ]
+        },
+        "bitcrush": {
+          "description": "Bitcrush quantizes bit depth and sample rate.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Bitcrush"
+            }
+          ]
+        },
+        "bandPass": {
+          "description": "BandPass keeps the band around its frequency.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/BandFilter"
+            }
+          ]
+        },
+        "notch": {
+          "description": "Notch cuts the band around its frequency.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/BandFilter"
+            }
+          ]
+        },
+        "peakingEq": {
+          "description": "PeakingEQ boosts or cuts one band by gain.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/GainFilter"
+            }
+          ]
+        },
+        "lowShelf": {
+          "description": "LowShelf raises or lowers everything below its frequency.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/GainFilter"
+            }
+          ]
+        },
+        "highShelf": {
+          "description": "HighShelf raises or lowers everything above its frequency.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/GainFilter"
+            }
+          ]
+        },
+        "eq": {
+          "description": "EQ shapes several peaking bands in order.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/EQ"
+            }
+          ]
+        },
+        "compressor": {
+          "description": "Compressor compresses levels above its threshold.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Compressor"
+            }
+          ]
+        },
+        "limiter": {
+          "description": "Limiter clips every sample to its ceiling.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Limiter"
+            }
+          ]
+        },
+        "distortion": {
+          "description": "Distortion shapes a driven signal.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Distortion"
+            }
+          ]
+        },
+        "chorus": {
+          "description": "Chorus adds a modulated delay copy.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Chorus"
+            }
+          ]
+        },
+        "phaser": {
+          "description": "Phaser sweeps all-pass stages with feedback.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Phaser"
+            }
+          ]
+        },
+        "pitchShift": {
+          "description": "PitchShift retunes by semitones without changing duration.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/PitchShift"
+            }
+          ]
+        },
+        "panner": {
+          "description": "Panner moves a stereo signal between channels.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Panner"
+            }
+          ]
+        },
+        "stereoWidth": {
+          "description": "StereoWidth narrows or widens a stereo signal.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StereoWidth"
+            }
+          ]
+        },
+        "custom": {
+          "description": "Custom is a plugin-registered bus effect built through sound.RegisterEffect.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CustomEffect"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Entry": {
+      "description": "Entry is one autoloaded file.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the entry within its list.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path is the file's slash-separated path relative to the project root, as fs.ValidPath accepts it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "Export": {
+      "description": "Export holds the build output directory, optional release budgets, and one export preset per platform.",
+      "type": "object",
+      "properties": {
+        "output": {
+          "description": "Output is the directory builds are written to; empty is NSGo's default (dist).",
+          "type": "string"
+        },
+        "budgets": {
+          "description": "Budgets are optional release thresholds checked before and after each build (download size and frame time p95 at a quality profile).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Budgets"
+            }
+          ]
+        },
+        "allowResources": {
+          "description": "AllowResources lists project-relative dotfiles or dot-directories in resources/ that are intentionally shipped. They remain warnings in release readiness.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "presets": {
+          "description": "Presets are the platforms the game exports to, in build order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Preset"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Filter": {
+      "description": "Filter is a biquad low-pass or high-pass filter (sound.LowPass, sound.HighPass).",
+      "type": "object",
+      "properties": {
+        "cutoffHz": {
+          "description": "CutoffHz is the cutoff frequency in hertz; it must be positive.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "q": {
+          "description": "Q is the filter's quality factor; 0 is Butterworth.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "cutoffHz"
+      ],
+      "additionalProperties": false
+    },
+    "FontTarget": {
+      "description": "FontTarget is one TrueType or OpenType font, or one folder of PNG glyph images, baked into an AngelCode BMFont, which text.LoadBMFont reads: a text .fnt file and the PNG pages its glyphs are packed on, named after it, such as hud.png beside hud.fnt, or hud-0.png, hud-1.png and so on when the glyphs need several pages.",
+      "type": "object",
+      "properties": {
+        "in": {
+          "description": "In is the .ttf or .otf font file, or a folder of PNG glyph images when the path has no .ttf or .otf extension.",
+          "type": "string"
+        },
+        "out": {
+          "description": "Out is the .fnt file written; the pages are written beside it.",
+          "type": "string"
+        },
+        "size": {
+          "description": "Size is the font size in pixels the glyphs are drawn at; 0 is DefaultFontSize. A folder of glyph images keeps its images' pixels instead.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "chars": {
+          "description": "Chars are the characters baked, each once, in any order; empty is DefaultFontChars when CharsFrom and CharsFile are also empty. When CharsFrom or CharsFile is set, Chars is merged with the characters collected from them. A character the font has no glyph for is left out. A folder of glyph images bakes every image it holds instead.",
+          "type": "string"
+        },
+        "charsFrom": {
+          "description": "CharsFrom lists slash-separated project-relative files whose text characters are collected and merged into the baked set: versioned YAML or JSON localization string tables (all strings and plural forms, with {placeholders} and rich-text markup stripped), YAML data tables (*.table.yaml, all string cells), and scene files (*.scene.yaml). A folder of glyph images refuses CharsFrom.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "charsFile": {
+          "description": "CharsFile is a slash-separated project-relative UTF-8 plain-text file whose non-control characters are merged into the baked set. A folder of glyph images refuses CharsFile.",
+          "type": "string"
+        },
+        "locale": {
+          "description": "Locale is the optional normalized BCP-47 locale tag (such as \"zh-Hans\" or \"en\") this font target is meant to draw, checked by game check against that locale's localization string tables. When omitted, game check infers the locale from any localization string tables listed in CharsFrom.",
+          "type": "string"
+        },
+        "padding": {
+          "description": "Padding is the transparent gap around each glyph on the pages in pixels; nil is 1.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "glyphs": {
+          "description": "Glyphs maps a glyph image's slash-separated path relative to In to the character it draws, for images whose base name's stem is not one character, such as \"plus.png\": \"+\". A folder input only takes it.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "spacing": {
+          "description": "Spacing is the extra advance in pixels after each glyph of a folder input.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "align": {
+          "description": "Align is where each glyph of a folder input sits in the line: \"top\", \"center\" or \"bottom\"; empty is \"bottom\".",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Gain": {
+      "description": "Gain scales every sample by Factor (sound.Gain), which must be finite and non-negative.",
+      "type": "object",
+      "properties": {
+        "factor": {
+          "description": "Factor is the non-negative linear gain multiplier.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "factor"
+      ],
+      "additionalProperties": false
+    },
+    "GainFilter": {
+      "description": "GainFilter is a peaking or shelf filter around Hz with GainDB (sound.PeakingEQ, sound.LowShelf, sound.HighShelf).",
+      "type": "object",
+      "properties": {
+        "hz": {
+          "description": "Hz is the band center for a peaking filter, or the shelf corner; it must be positive.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "gainDb": {
+          "description": "GainDB is the boost or cut in dB.",
+          "type": "number"
+        },
+        "q": {
+          "description": "Q is the resonance; 0 is Butterworth.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "hz",
+        "gainDb"
+      ],
+      "additionalProperties": false
+    },
+    "GamepadAxis": {
+      "description": "GamepadAxis is a named axis read from a connected game controller's analog stick, as input.Actions.BindGamepadAxis binds it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the gamepad axis.",
+          "type": "string"
+        },
+        "axis": {
+          "description": "Axis is \"leftX\", \"leftY\", \"rightX\" or \"rightY\".",
+          "type": "string",
+          "enum": [
+            "leftX",
+            "leftY",
+            "rightX",
+            "rightY"
+          ]
+        },
+        "deadZone": {
+          "description": "DeadZone is the stick deflection below which the axis reads 0, strictly less than 1; 0 uses input.DefaultGamepadDeadZone and a negative value turns the dead zone off.",
+          "type": "number",
+          "exclusiveMaximum": 1
+        },
+        "axial": {
+          "description": "Axial applies DeadZone to this axis alone instead of radially over both axes of the stick.",
+          "type": "boolean"
+        },
+        "sensitivity": {
+          "description": "Sensitivity multiplies the dead-zoned reading before clamping to [-1, 1]; 0 uses 1.",
+          "type": "number",
+          "minimum": 0
+        },
+        "invert": {
+          "description": "Invert negates the resulting axis value.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "axis"
+      ],
+      "additionalProperties": false
+    },
+    "Input": {
+      "description": "Input is a game's input map: named actions with their physical bindings, prioritized mapping contexts, axes over pairs of actions, device motion axes, game controller stick axes and 2D vector actions.",
+      "type": "object",
+      "properties": {
+        "actions": {
+          "description": "Actions are the named actions in the order they are declared.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Action"
+          }
+        },
+        "contexts": {
+          "description": "Contexts are named mapping contexts with priorities; an enabled context's bindings consume their physical inputs so lower-priority contexts and top-level actions do not see them.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/InputContext"
+          }
+        },
+        "axes": {
+          "description": "Axes are the named axes, each reading -1 for its negative action and +1 for its positive one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Axis"
+          }
+        },
+        "motionAxes": {
+          "description": "MotionAxes are the named axes read from the device's tilt and gyroscope.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MotionAxis"
+          }
+        },
+        "gamepadAxes": {
+          "description": "GamepadAxes are the named axes read from a connected game controller's analog sticks.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/GamepadAxis"
+          }
+        },
+        "vectors": {
+          "description": "Vectors are named 2D actions read by input.Actions.Vector, normalized to length 1 by default.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Vector"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "InputContext": {
+      "description": "InputContext is a named set of action bindings with a priority for one mode of play, such as walking, driving or a menu.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the mapping context.",
+          "type": "string"
+        },
+        "priority": {
+          "description": "Priority orders contexts: a higher priority takes precedence, and among equal priorities the context pushed last does.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "enabled": {
+          "description": "Enabled controls whether BindInput leaves this context enabled after pushing it; omitted defaults to true.",
+          "type": "boolean"
+        },
+        "actions": {
+          "description": "Actions are the context's named actions and their bindings in declaration order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Action"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "InputOverride": {
+      "description": "InputOverride overrides individual lists of Input; omitted lists keep the base value.",
+      "type": "object",
+      "properties": {
+        "actions": {
+          "description": "Actions replaces Input.Actions when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Action"
+          }
+        },
+        "axes": {
+          "description": "Axes replaces Input.Axes when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Axis"
+          }
+        },
+        "motionAxes": {
+          "description": "MotionAxes replaces Input.MotionAxes when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MotionAxis"
+          }
+        },
+        "gamepadAxes": {
+          "description": "GamepadAxes replaces Input.GamepadAxes when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/GamepadAxis"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "L10n": {
+      "description": "L10n configures project localization files checked by game check and rewritten by game mv.",
+      "type": "object",
+      "properties": {
+        "assetManifests": {
+          "description": "AssetManifests lists slash-separated paths relative to the project root to versioned YAML localized asset manifests (see the l10n package), such as \"assets.yaml\" or \"l10n/assets.yaml\".",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "LDtkIntGridRule": {
+      "description": "LDtkIntGridRule maps one LDtk IntGrid value (by identifier/group name or positive numeric value) to tile collision flags. Exactly one of Name or Value must be set; leaving Solid, OneWay, and Flags all unset explicitly maps matching cells to 0 (non-colliding).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name matches an LDtk IntGrid value identifier or IntGrid value group identifier (case-insensitive).",
+          "type": "string"
+        },
+        "value": {
+          "description": "Value matches a positive numeric LDtk IntGrid value (1, 2, ...).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "solid": {
+          "description": "Solid sets tilemap.TileSolid on matching IntGrid cells.",
+          "type": "boolean"
+        },
+        "oneWay": {
+          "description": "OneWay sets tilemap.TileOneWay on matching IntGrid cells.",
+          "type": "boolean"
+        },
+        "flags": {
+          "description": "Flags sets additional game-defined tilemap.TileFlags bits on matching IntGrid cells alongside Solid and OneWay.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "additionalProperties": false
+    },
+    "Limiter": {
+      "description": "Limiter limits every sample to its ceiling; when ReleaseMs is positive it runs as a lookahead true-peak limiter (sound.LookaheadLimiter).",
+      "type": "object",
+      "properties": {
+        "ceilingDb": {
+          "description": "CeilingDB is the loudest level a sample may reach.",
+          "type": "number"
+        },
+        "releaseMs": {
+          "description": "ReleaseMs is the lookahead limiter's release time in milliseconds; 0 uses a sample clipper.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "ceilingDb"
+      ],
+      "additionalProperties": false
+    },
+    "ManifestTarget": {
+      "description": "ManifestTarget is the typed Go asset manifest generated from a folder of assets, as game manifest generates it.",
+      "type": "object",
+      "properties": {
+        "in": {
+          "description": "In is the assets folder scanned.",
+          "type": "string"
+        },
+        "out": {
+          "description": "Out is the .go file written.",
+          "type": "string"
+        },
+        "package": {
+          "description": "Package is the generated file's package name; empty is \"assets\".",
+          "type": "string"
+        },
+        "prefix": {
+          "description": "Prefix is prepended to each asset's path to form its URI; empty is \"asset:\".",
+          "type": "string"
+        },
+        "embed": {
+          "description": "Embed emits //go:embed directives instead of URI references.",
+          "type": "boolean"
+        },
+        "embedDir": {
+          "description": "EmbedDir is prepended to the //go:embed patterns.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ModelTarget": {
+      "description": "ModelTarget is one glTF model packed into a single binary glTF (.glb) file: its buffers merged into the file's binary chunk and the images it references by file embedded, so the game loads one file.",
+      "type": "object",
+      "properties": {
+        "in": {
+          "description": "In is the .gltf or .glb file; the buffers and images it references by relative path are read beside it.",
+          "type": "string"
+        },
+        "out": {
+          "description": "Out is the .glb file written.",
+          "type": "string"
+        },
+        "scale": {
+          "description": "Scale multiplies the size of every scene of the model, such as 0.01 for a model exported in centimeters; 0 is 1.",
+          "type": "number"
+        },
+        "animations": {
+          "description": "Animations keeps the model's animations when true and leaves them out when false; nil is true.",
+          "type": "boolean"
+        },
+        "textureFormat": {
+          "description": "TextureFormat, when set (one of ModelTextureFormats, such as \"uastc\"), converts the model's PNG and JPEG textures into KTX2 containers using KHR_texture_basisu while packing the GLB. Empty keeps the model's images as written.",
+          "type": "string",
+          "enum": [
+            "uastc"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Modifier": {
+      "description": "Modifier transforms an evaluated binding or vector value.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind is \"negate\", \"swizzle\" or \"scale\".",
+          "type": "string",
+          "enum": [
+            "negate",
+            "swizzle",
+            "scale"
+          ]
+        },
+        "scale": {
+          "description": "Scale uniformly multiplies the value when Kind is \"scale\" and X/Y are omitted; must be finite and positive. Refused by other kinds.",
+          "type": "number",
+          "minimum": 0
+        },
+        "x": {
+          "description": "X multiplies the X component when Kind is \"scale\"; must be finite and non-negative. Refused by other kinds.",
+          "type": "number",
+          "minimum": 0
+        },
+        "y": {
+          "description": "Y multiplies the Y component when Kind is \"scale\"; must be finite and non-negative. Refused by other kinds.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "MotionAxis": {
+      "description": "MotionAxis is a named axis read from a device motion sensor, as input.Actions.BindMotionAxis binds it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the motion axis.",
+          "type": "string"
+        },
+        "axis": {
+          "description": "Axis is \"tiltX\", \"tiltY\", \"tiltZ\", \"gyroX\", \"gyroY\" or \"gyroZ\".",
+          "type": "string",
+          "enum": [
+            "tiltX",
+            "tiltY",
+            "tiltZ",
+            "gyroX",
+            "gyroY",
+            "gyroZ"
+          ]
+        },
+        "deadZone": {
+          "description": "DeadZone is the sensor dead zone in [0, 1); 0 takes input.MotionAxisOptions' default.",
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMaximum": 1
+        },
+        "sensitivity": {
+          "description": "Sensitivity scales the reading; 0 takes input.MotionAxisOptions' default.",
+          "type": "number",
+          "minimum": 0
+        },
+        "maxRange": {
+          "description": "MaxRange is the full-deflection sensor range; 0 takes input.MotionAxisOptions' default.",
+          "type": "number",
+          "minimum": 0
+        },
+        "smoothing": {
+          "description": "Smoothing is the low-pass smoothing factor in [0, 1); 0 disables smoothing.",
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMaximum": 1
+        },
+        "invert": {
+          "description": "Invert negates the resulting axis value.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "axis"
+      ],
+      "additionalProperties": false
+    },
+    "NavAgent": {
+      "description": "NavAgent is one agent type navigation meshes are baked for, as navbake3d.AgentType defines it; each size 0 or omitted takes navbake3d's default.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the agent type, such as \"humanoid\".",
+          "type": "string"
+        },
+        "radius": {
+          "description": "Radius is how far the mesh keeps from walls and ledges.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "height": {
+          "description": "Height is the clearance the agent needs.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxSlope": {
+          "description": "MaxSlope is the steepest walkable slope in degrees, below 90.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxClimb": {
+          "description": "MaxClimb is the highest step the agent climbs.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "Navigation": {
+      "description": "Navigation is the navigation mesh bake settings of a project, as navbake3d.Settings defines them: each field 0 or omitted takes navbake3d's default. The scene's own layers are all baked.",
+      "type": "object",
+      "properties": {
+        "cellSize": {
+          "description": "CellSize is the width and depth of one cell of the voxel grid the level is baked on, in world units.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "cellHeight": {
+          "description": "CellHeight is the height of one cell, the precision of heights, clearances and steps.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "minRegionArea": {
+          "description": "MinRegionArea is the smallest area of an island of walkable surface that is kept.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxEdgeLength": {
+          "description": "MaxEdgeLength is the longest a polygon edge along a wall may be.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxSimplificationError": {
+          "description": "MaxSimplificationError is the farthest a simplified outline may stray from the walkable area.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxVertsPerPoly": {
+          "description": "MaxVertsPerPoly is the largest number of vertices in one polygon, from 3 to MaxNavVertsPerPoly.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "detailSampleDistance": {
+          "description": "DetailSampleDistance is the spacing of the height samples polygons follow uneven ground with, at least CellSize.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "detailSampleMaxError": {
+          "description": "DetailSampleMaxError is how far the polygons' triangles may stray from the sampled height.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "agents": {
+          "description": "Agents are the agent types a scene gets a navigation mesh each for, in the order the baked file lists them; empty bakes one called DefaultNavAgent.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/NavAgent"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "NavigationOverride": {
+      "description": "NavigationOverride overrides individual fields of Navigation; omitted fields keep the base value.",
+      "type": "object",
+      "properties": {
+        "cellSize": {
+          "description": "CellSize overrides Navigation.CellSize.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "cellHeight": {
+          "description": "CellHeight overrides Navigation.CellHeight.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "minRegionArea": {
+          "description": "MinRegionArea overrides Navigation.MinRegionArea.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxEdgeLength": {
+          "description": "MaxEdgeLength overrides Navigation.MaxEdgeLength.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxSimplificationError": {
+          "description": "MaxSimplificationError overrides Navigation.MaxSimplificationError.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxVertsPerPoly": {
+          "description": "MaxVertsPerPoly overrides Navigation.MaxVertsPerPoly.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "detailSampleDistance": {
+          "description": "DetailSampleDistance overrides Navigation.DetailSampleDistance.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "detailSampleMaxError": {
+          "description": "DetailSampleMaxError overrides Navigation.DetailSampleMaxError.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "agents": {
+          "description": "Agents replaces Navigation.Agents when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/NavAgent"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Origin": {
+      "description": "Origin describes where a project created by game new came from.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind is what the project was copied from: template for a template game new embeds, or example, directory or pack.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Source names the source: the Go module of a template, or the module path in the go.mod of the directory a copy was made from (the directory's name when it has none). The path the copy was made from is not recorded, as it belongs to one machine.",
+          "type": "string"
+        },
+        "digest": {
+          "description": "Digest is the SHA-256 digest of the copied source files, using the library listing algorithm.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path is the template's name, such as cards2d, when Kind is template.",
+          "type": "string"
+        },
+        "keep": {
+          "description": "Keep lists the template residue warnings game check leaves out for a deliberate as-is copy: rules, data, name, readme or credits.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Override": {
+      "description": "Override holds partial game.yaml sections merged over the base File when its feature tag is active (see File.For). Only non-nil fields override the base; omitted fields inherit from the base File or earlier overrides in feature order.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name overrides the game's display name.",
+          "type": "string"
+        },
+        "appVersion": {
+          "description": "AppVersion overrides the game's release version.",
+          "type": "string"
+        },
+        "window": {
+          "description": "Window overrides individual fields of the main window configuration.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/WindowOverride"
+            }
+          ]
+        },
+        "runtime": {
+          "description": "Runtime overrides process-wide runtime memory settings.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/RuntimeOverride"
+            }
+          ]
+        },
+        "display": {
+          "description": "Display overrides individual fields of the virtual display configuration.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/DisplayOverride"
+            }
+          ]
+        },
+        "input": {
+          "description": "Input overrides individual lists of the input map.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/InputOverride"
+            }
+          ]
+        },
+        "audio": {
+          "description": "Audio overrides master volume, voice budget, buses, concurrency groups, or ducking rules.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AudioOverride"
+            }
+          ]
+        },
+        "physics": {
+          "description": "Physics overrides 2D/3D gravity, solver iterations, collision layers, or LDtk IntGrid rules.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/PhysicsOverride"
+            }
+          ]
+        },
+        "autoload": {
+          "description": "Autoload overrides the startup main scene, autoload scenes, or autoload resources.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AutoloadOverride"
+            }
+          ]
+        },
+        "navigation": {
+          "description": "Navigation overrides 3D navigation mesh bake settings or agent types.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/NavigationOverride"
+            }
+          ]
+        },
+        "tags": {
+          "description": "Tags overrides the gameplay tag registry file.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Tags"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Pack": {
+      "description": "Pack is one library pack installed into the project. Its files are Dir joined with each of Files, Scenes and Resources name the autoload entries the install added (which must still be in the file; an entry the project held before the install is not the pack's and is not listed), and Plugins names the plugins from File.Plugins that the pack uses.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name identifies the pack in its library: lower-case ASCII letters, digits and '-', starting with a letter or digit.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Kind is one of PackKinds.",
+          "type": "string",
+          "enum": [
+            "asset",
+            "plugin",
+            "template"
+          ]
+        },
+        "packVersion": {
+          "description": "PackVersion is the version of the pack that was installed, such as 1.2.0.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA256 is the pack's digest, 64 lower-case hexadecimal digits, which tells one release of the pack from another whatever its version says.",
+          "type": "string"
+        },
+        "dir": {
+          "description": "Dir is the slash-separated directory inside the project the pack's files were written to.",
+          "type": "string"
+        },
+        "files": {
+          "description": "Files are the slash-separated paths of the pack's files relative to Dir, sorted and unique.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scenes": {
+          "description": "Scenes names the autoload scenes the install added.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "resources": {
+          "description": "Resources names the autoload resources the install added.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "plugins": {
+          "description": "Plugins names the plugins listed under File.Plugins that the pack uses.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "packVersion",
+        "sha256",
+        "dir"
+      ],
+      "additionalProperties": false
+    },
+    "Panner": {
+      "description": "Panner moves a stereo signal between the channels (sound.Panner).",
+      "type": "object",
+      "properties": {
+        "pan": {
+          "description": "Pan is -1 for the left channel, 0 for equal power and 1 for the right.",
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "pan"
+      ],
+      "additionalProperties": false
+    },
+    "Phaser": {
+      "description": "Phaser sweeps four all-pass stages (sound.Phaser).",
+      "type": "object",
+      "properties": {
+        "rateHz": {
+          "description": "RateHz is the sweep rate; it must be positive.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "mix": {
+          "description": "Mix is the dry/wet mix from 0 to 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "feedback": {
+          "description": "Feedback feeds the wet output back, from 0 to 0.9.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.9
+        }
+      },
+      "required": [
+        "rateHz"
+      ],
+      "additionalProperties": false
+    },
+    "Physics": {
+      "description": "Physics holds the project's default 2D and 3D gravity, solver iterations, named collision layers, and LDtk IntGrid collision flag mappings shared by scenes.",
+      "type": "object",
+      "properties": {
+        "gravity2D": {
+          "description": "Gravity2D is the 2D gravity acceleration in points per second squared (for example {y: 980} in +Y-down screen space); nil leaves 2D gravity at (0, 0).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec2"
+            }
+          ]
+        },
+        "gravity3D": {
+          "description": "Gravity3D is the 3D gravity acceleration in units per second squared (for example {y: -9.81} in Y-up 3D space); nil leaves 3D gravity at physics3d's default (0, -9.81, 0).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3"
+            }
+          ]
+        },
+        "solverIterations2D": {
+          "description": "SolverIterations2D is the number of sequential-impulse iterations per 2D rigid step; 0 uses physics.DefaultSolverIterations.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "solverIterations3D": {
+          "description": "SolverIterations3D is the number of solver iterations per 3D physics step; 0 uses physics3d's default.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "layers": {
+          "description": "Layers maps human-readable collision layer names (such as \"player\", \"walls\", and \"coins\") to bit indices in [0, 31], in declaration order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PhysicsLayer"
+          }
+        },
+        "ldtkIntGrid": {
+          "description": "LDtkIntGrid maps LDtk IntGrid value identifiers, group identifiers, or numeric values to tilemap.TileFlags when loading .ldtk projects.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LDtkIntGridRule"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "PhysicsLayer": {
+      "description": "PhysicsLayer assigns a human-readable collision layer name to a bit index in [0, 31].",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the collision layer, such as \"player\", \"walls\", or \"coins\".",
+          "type": "string"
+        },
+        "bit": {
+          "description": "Bit is the collision bit index in [0, 31], matching LayerBit(Bit).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 31
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "PhysicsOverride": {
+      "description": "PhysicsOverride overrides individual fields of Physics; omitted fields keep the base value.",
+      "type": "object",
+      "properties": {
+        "gravity2D": {
+          "description": "Gravity2D overrides Physics.Gravity2D.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec2"
+            }
+          ]
+        },
+        "gravity3D": {
+          "description": "Gravity3D overrides Physics.Gravity3D.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3"
+            }
+          ]
+        },
+        "solverIterations2D": {
+          "description": "SolverIterations2D overrides Physics.SolverIterations2D.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "solverIterations3D": {
+          "description": "SolverIterations3D overrides Physics.SolverIterations3D.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "layers": {
+          "description": "Layers replaces Physics.Layers when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PhysicsLayer"
+          }
+        },
+        "ldtkIntGrid": {
+          "description": "LDtkIntGrid replaces Physics.LDtkIntGrid when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LDtkIntGridRule"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "PitchShift": {
+      "description": "PitchShift retunes a signal by Semitones without changing its duration (sound.PitchShift).",
+      "type": "object",
+      "properties": {
+        "semitones": {
+          "description": "Semitones is the shift from -48 to 48.",
+          "type": "number",
+          "minimum": -48,
+          "maximum": 48
+        }
+      },
+      "required": [
+        "semitones"
+      ],
+      "additionalProperties": false
+    },
+    "Plugin": {
+      "description": "Plugin enables one Go plugin for the project. A listed plugin is on, and the order of File.Plugins is its activation order in the runtime and editor. Its version is whatever go.mod requires and is not recorded here.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the plugin: 1 to 64 lower-case ASCII letters, digits and '-', starting with a letter or digit.",
+          "type": "string",
+          "minLength": 1
+        },
+        "module": {
+          "description": "Module is the Go module path providing the plugin, or the project's own module path for a plugin wired by hand.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "name",
+        "module"
+      ],
+      "additionalProperties": false
+    },
+    "Portal": {
+      "description": "Portal configures web-portal SDK integration for browser builds.",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "description": "Provider selects the web portal SDK: \"auto\" (detect from the page host), \"none\" (disabled), \"poki\", or \"crazygames\". Empty defaults to \"auto\" when portal is present.",
+          "type": "string",
+          "enum": [
+            "auto",
+            "none",
+            "poki",
+            "crazygames"
+          ]
+        },
+        "scriptURL": {
+          "description": "ScriptURL optionally overrides the portal SDK script URL loaded on web builds (such as a local SDK stub); empty uses the provider's official CDN script.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Preset": {
+      "description": "Preset is one named or single-platform export preset.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name identifies the preset (such as steam-demo); required once two presets share a platform, unique among presets, and free of spaces, path separators, or control characters.",
+          "type": "string"
+        },
+        "platform": {
+          "description": "Platform is one of Platforms, such as \"web\" or \"macos\".",
+          "type": "string",
+          "enum": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "tvos",
+            "watchos",
+            "android",
+            "harmonyos",
+            "web",
+            "miniprogram"
+          ]
+        },
+        "targets": {
+          "description": "Targets are the NSGo build targets of the platform to build, such as macos_arm64; empty builds the platform name itself, which NSGo expands to its default targets.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "features": {
+          "description": "Features are the preset's custom feature tags, such as demo or mobile, each listed once and exposed at run time via project.Features and project.HasFeature and used to merge top-level overrides via File.For.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tags": {
+          "description": "Tags are the Go build tags the preset builds with, passed by game release through GOFLAGS, each listed once and made of ASCII letters, digits, underscores and dots.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "include": {
+          "description": "Include lists slash-separated glob patterns (supporting ** and path.Match wildcards), relative to the project root, of the assets the preset ships.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "exclude": {
+          "description": "Exclude lists slash-separated glob patterns (supporting ** and path.Match wildcards), relative to the project root, of the assets the preset leaves out of embedded assets, the manifest, and packaged resources.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "delivery": {
+          "description": "Delivery places named asset groups into the main package, named subpackages or the remote origin, and sets the package caps; nil keeps every asset in the single package the platform builds.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AssetDelivery"
+            }
+          ]
+        }
+      },
+      "required": [
+        "platform"
+      ],
+      "additionalProperties": false
+    },
+    "Rect": {
+      "description": "Rect is an axis-aligned rectangle with a positive size.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "X is the horizontal origin in virtual points.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "y": {
+          "description": "Y is the vertical origin in virtual points.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "width": {
+          "description": "Width is the rectangle's width in virtual points; it must be positive.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "height": {
+          "description": "Height is the rectangle's height in virtual points; it must be positive.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "additionalProperties": false
+    },
+    "RemoteTarget": {
+      "description": "RemoteTarget publishes loose assets into Out under content-hashed filenames (<name>.<hash8>.<ext>) and writes a remote.yaml manifest mapping each asset URI to its hashed path, byte size and SHA-256 digest.",
+      "type": "object",
+      "properties": {
+        "in": {
+          "description": "In is the folder of assets to publish remotely; when empty, Manifest.In is used, or the outputs built by the other targets when no manifest is configured.",
+          "type": "string"
+        },
+        "out": {
+          "description": "Out is the directory written with content-hashed files and remote.yaml, such as \"dist/cdn\".",
+          "type": "string"
+        },
+        "base": {
+          "description": "Base is the default origin URL prefix written into remote.yaml, such as \"https://cdn.example.com/game/\".",
+          "type": "string"
+        },
+        "prefix": {
+          "description": "Prefix is prepended to each published file's relative path to form its URI in remote.yaml; empty is \"asset:\".",
+          "type": "string"
+        },
+        "include": {
+          "description": "Include, when non-empty, limits published files to those matching at least one slash-separated path prefix (ending in \"/\"), exact relative path, or path.Match glob pattern.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Reverb": {
+      "description": "Reverb is a Freeverb-style reverb (sound.Reverb); each field is in [0, 1].",
+      "type": "object",
+      "properties": {
+        "roomSize": {
+          "description": "RoomSize controls reverb decay size in [0, 1].",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "damping": {
+          "description": "Damping controls high-frequency attenuation in [0, 1].",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "wet": {
+          "description": "Wet is the wet mix level in [0, 1].",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "Runtime": {
+      "description": "Runtime holds process-wide runtime settings applied at startup.",
+      "type": "object",
+      "properties": {
+        "memory": {
+          "description": "Memory configures the Go soft memory limit and GC target.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/RuntimeMemory"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "RuntimeMemory": {
+      "description": "RuntimeMemory configures the Go garbage collector per target platform.",
+      "type": "object",
+      "properties": {
+        "limitMB": {
+          "description": "LimitMB maps a platform name of Platforms, such as macos, ios or web, to the Go soft memory limit in megabytes that ApplyRuntime sets on it.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": -9223372036854776000,
+            "maximum": 9223372036854776000
+          }
+        },
+        "gcPercent": {
+          "description": "GCPercent is the Go GC target percentage, from 0 to 1000, that ApplyRuntime sets on every platform; nil leaves the runtime's.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        }
+      },
+      "additionalProperties": false
+    },
+    "RuntimeOverride": {
+      "description": "RuntimeOverride overrides process-wide runtime settings; omitted fields keep the base value.",
+      "type": "object",
+      "properties": {
+        "memory": {
+          "description": "Memory overrides or merges Runtime.Memory settings (LimitMB merges per platform key; GCPercent replaces when non-nil).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/RuntimeMemory"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "StereoWidth": {
+      "description": "StereoWidth narrows or widens a stereo signal (sound.StereoWidth).",
+      "type": "object",
+      "properties": {
+        "width": {
+          "description": "Width is 0 for mono, 1 unchanged and wider above 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 4
+        }
+      },
+      "required": [
+        "width"
+      ],
+      "additionalProperties": false
+    },
+    "Tags": {
+      "description": "Tags configures the project's gameplay tag registry file.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "description": "File is the slash-separated path relative to the project root to a YAML tag registry (such as \"tags.yaml\" or \"data/tags.yaml\").",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "additionalProperties": false
+    },
+    "TextureTarget": {
+      "description": "TextureTarget is one PNG or JPEG image encoded into a KTX2 container, as game tex encodes it.",
+      "type": "object",
+      "properties": {
+        "in": {
+          "description": "In is the source image.",
+          "type": "string"
+        },
+        "out": {
+          "description": "Out is the .ktx2 file written.",
+          "type": "string"
+        },
+        "format": {
+          "description": "Format is one of TextureFormats; empty is rgba8.",
+          "type": "string"
+        },
+        "mipmaps": {
+          "description": "Mipmaps writes the whole mipmap chain down to 1x1.",
+          "type": "boolean"
+        },
+        "srgb": {
+          "description": "SRGB marks the texture sRGB and filters its mipmaps in linear light.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Trigger": {
+      "description": "Trigger configures fixed-step hold, tap, doubleTap, chord or repeat evaluation on a Binding.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind is \"hold\", \"tap\", \"doubleTap\", \"chord\" or \"repeat\".",
+          "type": "string",
+          "enum": [
+            "hold",
+            "tap",
+            "doubleTap",
+            "chord",
+            "repeat"
+          ]
+        },
+        "time": {
+          "description": "Time is the hold duration, maximum tap duration, or optional repeat initial delay in milliseconds; refused by \"chord\".",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "interval": {
+          "description": "Interval is the double-tap window or repeat interval in milliseconds; required and positive for \"repeat\", refused by \"hold\", \"tap\" and \"chord\".",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "with": {
+          "description": "With names the declared action required by a \"chord\" trigger; refused by other trigger kinds.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "Vec2": {
+      "description": "Vec2 is a two-dimensional vector in game.yaml, such as 2D gravity.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "X is the horizontal component.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "y": {
+          "description": "Y is the vertical component.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "Vec3": {
+      "description": "Vec3 is a three-dimensional vector in game.yaml, such as 3D gravity.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "X is the X-axis component.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "y": {
+          "description": "Y is the Y-axis component.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "z": {
+          "description": "Z is the Z-axis component.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "Vector": {
+      "description": "Vector is a named 2D action read by input.Actions.Vector, driven by two axes (X and Y), four directional actions (Left, Right, Up, Down), and/or a gamepad stick (\"left\" or \"right\").",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the vector action.",
+          "type": "string"
+        },
+        "x": {
+          "description": "X names a declared axis or action contributing to the horizontal component.",
+          "type": "string"
+        },
+        "y": {
+          "description": "Y names a declared axis or action contributing to the vertical component.",
+          "type": "string"
+        },
+        "left": {
+          "description": "Left names a declared action driving X toward -1.",
+          "type": "string"
+        },
+        "right": {
+          "description": "Right names a declared action driving X toward +1.",
+          "type": "string"
+        },
+        "up": {
+          "description": "Up names a declared action driving Y toward -1.",
+          "type": "string"
+        },
+        "down": {
+          "description": "Down names a declared action driving Y toward +1.",
+          "type": "string"
+        },
+        "stick": {
+          "description": "Stick names a gamepad stick (\"left\" or \"right\") driving X and Y.",
+          "type": "string",
+          "enum": [
+            "left",
+            "right"
+          ]
+        },
+        "deadZone": {
+          "description": "DeadZone is the stick dead zone strictly less than 1 when Stick is set; 0 uses input.DefaultGamepadDeadZone and a negative value turns it off. Refused without Stick.",
+          "type": "number",
+          "exclusiveMaximum": 1
+        },
+        "axial": {
+          "description": "Axial applies DeadZone per axis instead of radially when Stick is set. Refused without Stick.",
+          "type": "boolean"
+        },
+        "sensitivity": {
+          "description": "Sensitivity multiplies stick readings when Stick is set; 0 uses 1. Refused without Stick.",
+          "type": "number",
+          "minimum": 0
+        },
+        "invertX": {
+          "description": "InvertX negates the stick's horizontal axis when Stick is set. Refused without Stick.",
+          "type": "boolean"
+        },
+        "invertY": {
+          "description": "InvertY negates the stick's vertical axis when Stick is set. Refused without Stick.",
+          "type": "boolean"
+        },
+        "normalize": {
+          "description": "Normalize scales vectors longer than 1 back to length 1; omitted defaults to true.",
+          "type": "boolean"
+        },
+        "modifiers": {
+          "description": "Modifiers transform the vector value in order (negate, swizzle, scale).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Modifier"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "VisibilityLayer": {
+      "description": "VisibilityLayer assigns a human-readable visibility layer name (such as \"p1\", \"p2\", or \"minimap\") to a bit index in [0, 31], referenced by scene objects and layers and matched against viewport cull masks.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the visibility layer.",
+          "type": "string"
+        },
+        "bit": {
+          "description": "Bit is the visibility bit index in [0, 31], matching 1 << Bit.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 31
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "Window": {
+      "description": "Window is the main window's content size in points, its size limits, its title, title bar and appearance.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "description": "Title is the window's title; empty uses File.Name.",
+          "type": "string"
+        },
+        "width": {
+          "description": "Width is the window's starting content width in points; it must be positive.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "height": {
+          "description": "Height is the window's starting content height in points; it must be positive.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "minWidth": {
+          "description": "MinWidth is the smallest content width the user may resize the window to; 0 is no limit.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "minHeight": {
+          "description": "MinHeight is the smallest content height the user may resize the window to; 0 is no limit.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxWidth": {
+          "description": "MaxWidth is the largest content width the user may resize the window to; 0 is no limit.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxHeight": {
+          "description": "MaxHeight is the largest content height the user may resize the window to; 0 is no limit.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "resizable": {
+          "description": "Resizable says whether the user may resize the window; nil defaults to true.",
+          "type": "boolean"
+        },
+        "fullscreen": {
+          "description": "Fullscreen says whether the app requests fullscreen at startup; nil leaves the platform default unchanged.",
+          "type": "boolean"
+        },
+        "appearance": {
+          "description": "Appearance starts the app \"light\" or \"dark\" whatever the system's; empty follows the system. nsgo.yaml's appearance follows it.",
+          "type": "string",
+          "enum": [
+            "light",
+            "dark"
+          ]
+        },
+        "titleBar": {
+          "description": "TitleBar controls the desktop title bar: \"hidden\" (the default) lets the game fill the window, while \"system\" keeps the platform title bar.",
+          "type": "string",
+          "enum": [
+            "hidden",
+            "system"
+          ]
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "additionalProperties": false
+    },
+    "WindowOverride": {
+      "description": "WindowOverride overrides individual fields of Window; omitted fields keep the base value.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "description": "Title overrides Window.Title.",
+          "type": "string"
+        },
+        "width": {
+          "description": "Width overrides Window.Width; must be positive when set.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "height": {
+          "description": "Height overrides Window.Height; must be positive when set.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "minWidth": {
+          "description": "MinWidth overrides Window.MinWidth.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "minHeight": {
+          "description": "MinHeight overrides Window.MinHeight.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxWidth": {
+          "description": "MaxWidth overrides Window.MaxWidth.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxHeight": {
+          "description": "MaxHeight overrides Window.MaxHeight.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "resizable": {
+          "description": "Resizable overrides Window.Resizable.",
+          "type": "boolean"
+        },
+        "fullscreen": {
+          "description": "Fullscreen overrides Window.Fullscreen.",
+          "type": "boolean"
+        },
+        "appearance": {
+          "description": "Appearance overrides Window.Appearance (\"light\", \"dark\", or \"\" to follow the system).",
+          "type": "string",
+          "enum": [
+            "light",
+            "dark"
+          ]
+        },
+        "titleBar": {
+          "description": "TitleBar overrides Window.TitleBar (\"hidden\" or \"system\").",
+          "type": "string",
+          "enum": [
+            "hidden",
+            "system"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

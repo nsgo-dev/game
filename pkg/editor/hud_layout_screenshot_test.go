@@ -17,7 +17,7 @@ import (
 // for side-by-side visual review against the artboard.
 func TestEditorHUDLayoutScreenshots(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 1\nid: dev.example.dungeonrun\nname: dungeon-run\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\ndisplay:\n  width: 640\n  height: 360\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 2\nid: dev.example.dungeonrun\nname: dungeon-run\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\ndisplay:\n  width: 640\n  height: 360\n"), 0o644); err != nil {
 		t.Fatalf("write game.yaml: %v", err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "locales"), 0o755); err != nil {

@@ -11,7 +11,7 @@ Each example has a page of its own, such as `/playground/caverun/`, so its addre
 
 ### Editing YAML data files
 
-Every playground example stores its gameplay tuning values in a version-1 `vars.yaml` (`https://nsgo.games/schemas/vars.v1.json`) alongside `game.yaml` (`game.v1.json`) and, where present, `controls.touch.yaml` (`touchlayout.v1.json`):
+Every playground example stores its gameplay tuning values in a version-1 `vars.yaml` (`https://nsgo.games/schemas/vars.v1.json`) alongside `game.yaml` (`game.v2.json`) and, where present, `controls.touch.yaml` (`touchlayout.v1.json`):
 
 - **Live validation**: Pressing **Run** (or **Apply & Run**, or `Cmd/Ctrl+Enter` in the editor) validates every editable YAML file against its published JSON Schema and `vars.yaml` semantic rules before restarting the frame.
 - **Inline `file:line` errors**: If a file has a YAML syntax error, duplicate key, unknown field, wrong version, type mismatch, or out-of-range default, an inline banner shows the file, line, column, problem, and fix in `loaderr` format—and **leaves the last good run active** in the stage until the error is fixed.

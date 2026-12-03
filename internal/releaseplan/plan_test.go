@@ -18,7 +18,7 @@ func TestSettingsFromProjectAndBuildPlan(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, project.NSGoFileName), []byte("name: Demo\nid: dev.example.demo\nversion: 1.0.0\nupdates:\n  channel: steam\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f := project.MustParse([]byte(`version: 1
+	f := project.MustParse([]byte(`version: 2
 name: Demo
 id: dev.example.demo
 appVersion: 1.0.0
@@ -105,7 +105,7 @@ func TestBuildRefusesMissingCredits(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "sfx", "beep.wav"), []byte("RIFF"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f := project.MustParse([]byte(`version: 1
+	f := project.MustParse([]byte(`version: 2
 name: Demo
 id: dev.example.demo
 appVersion: 1.0.0
@@ -148,7 +148,7 @@ func TestBuildRefusesGeneratedAssetWithUnknownLicense(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "audio", "sfx", "torch_flicker.wav.source.yaml"), []byte("version: 1\ngenerator: sfx-gen\nprompt: torch flicker\nlicense: unknown\ncommercialUse: false\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f := project.MustParse([]byte(`version: 1
+	f := project.MustParse([]byte(`version: 2
 name: Demo
 id: dev.example.demo
 appVersion: 1.0.0

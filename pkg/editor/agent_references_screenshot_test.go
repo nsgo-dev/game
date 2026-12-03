@@ -70,7 +70,7 @@ func TestAgentReferenceImagesMacOSScreenshots(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, project.NSGoFileName), []byte("name: dungeon-run\nid: dev.example.dungeon\nversion: 0.1.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 1\nname: dungeon-run\nid: dev.example.dungeon\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 2\nname: dungeon-run\nid: dev.example.dungeon\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	initialBrief := "art:\n  direction: chunky pixel art, 16 px tiles\n  references:\n    - path: art/reference/torch_ref.png\n"

@@ -50,7 +50,7 @@
       ]
     },
     "plugins": {
-      "description": "Plugins names the editor plugins a plugin pack turns on under game.yaml's editor.plugins; a plugin pack names at least one, and the other kinds none.",
+      "description": "Plugins names the plugins from game.yaml's plugins: list that a plugin pack uses; a plugin pack names at least one, and the other kinds none.",
       "type": "array",
       "items": {
         "type": "string"

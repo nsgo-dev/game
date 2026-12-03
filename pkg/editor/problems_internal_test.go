@@ -26,7 +26,7 @@ import (
 // background goroutines exit cleanly without leaking.
 func TestCheckProblemsStaleRunDoesNotOverwriteNewerAndNoGoroutineLeak(t *testing.T) {
 	dir := t.TempDir()
-	gameYAML := "version: 1\nname: Race\nid: dev.example.race\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\n"
+	gameYAML := "version: 2\nname: Race\nid: dev.example.race\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\n"
 	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestCheckProblemsStaleRunDoesNotOverwriteNewerAndNoGoroutineLeak(t *testing
 // #1063 acceptance: Problems panel loading, error, empty, problem-row, and warning-row states.
 func TestProblemsPanelLoadingErrorEmptyAndWarningStates(t *testing.T) {
 	dir := t.TempDir()
-	gameYAML := "version: 1\nname: States\nid: dev.example.states\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\n"
+	gameYAML := "version: 2\nname: States\nid: dev.example.states\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\n"
 	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -215,14 +215,14 @@ func TestProblemsPanelLoadingErrorEmptyAndWarningStates(t *testing.T) {
 
 func TestProblemsPanelShowsTemplateResidueAsWarnings(t *testing.T) {
 	tmplFiles := fstest.MapFS{
-		project.FileName: {Data: []byte("version: 1\nname: Sample Game\nid: dev.example.sample\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		project.FileName: {Data: []byte("version: 2\nname: Sample Game\nid: dev.example.sample\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
 		"rules.go":       {Data: []byte("package main\n")},
 		"data/tune.yaml": {Data: []byte("speed: 1\n")},
 		"README.md":      {Data: []byte("# Sample Game\n")},
 	}
 	dir := t.TempDir()
 	files := map[string]string{
-		project.FileName:     "version: 1\nname: Sample Game\nid: dev.example.copy\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\norigin:\n  kind: template\n  source: github.com/nsgo-dev/game/template/sample\n  path: sample\n",
+		project.FileName:     "version: 2\nname: Sample Game\nid: dev.example.copy\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\norigin:\n  kind: template\n  source: github.com/nsgo-dev/game/template/sample\n  path: sample\n",
 		project.NSGoFileName: "name: Sample Game\nid: dev.example.copy\nversion: 0.1.0\n",
 		"rules.go":           "package main\n",
 		"data/tune.yaml":     "speed: 1\n",

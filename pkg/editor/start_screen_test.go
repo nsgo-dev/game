@@ -113,7 +113,7 @@ func TestStartScreenUIRecentVisibilityTemplatesFiltersAndValidation(t *testing.T
 	if err := os.MkdirAll(existingDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	existingYAML := "version: 1\nname: Dungeon Run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	existingYAML := "version: 2\nname: Dungeon Run\nid: dev.example.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
 	if err := os.WriteFile(filepath.Join(existingDir, project.FileName), []byte(existingYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -457,7 +457,7 @@ func TestStartScreenCreateProjectStreamsOutputAndHandlesFailure(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
-		yamlData := fmt.Sprintf("version: 1\nname: %s\nid: dev.nsgo.newquest\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n", req.Name)
+		yamlData := fmt.Sprintf("version: 2\nname: %s\nid: dev.nsgo.newquest\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n", req.Name)
 		if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(yamlData), 0o644); err != nil {
 			return err
 		}
@@ -527,7 +527,7 @@ func TestStartScreenConcurrencyNilSafetyTildeExpansionAndClose(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
-		yamlData := "version: 1\nname: race-game\nid: dev.nsgo.racegame\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+		yamlData := "version: 2\nname: race-game\nid: dev.nsgo.racegame\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
 		return os.WriteFile(filepath.Join(dir, project.FileName), []byte(yamlData), 0o644)
 	}
 
@@ -585,7 +585,7 @@ func TestStartScreenConcurrencyNilSafetyTildeExpansionAndClose(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
-		yamlData := "version: 1\nname: ui-race-game\nid: dev.nsgo.uiracegame\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+		yamlData := "version: 2\nname: ui-race-game\nid: dev.nsgo.uiracegame\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
 		err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(yamlData), 0o644)
 		close(uiRunnerReturned)
 		return err

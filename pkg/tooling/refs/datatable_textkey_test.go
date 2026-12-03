@@ -35,7 +35,7 @@ func TestScanAndPlanRenameTextKeyWithDataTables(t *testing.T) {
 
 	dir := t.TempDir()
 	files := map[string]string{
-		"game.yaml": "version: 1\nname: Shop\nid: dev.nsgo.shop\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
+		"game.yaml": "version: 2\nname: Shop\nid: dev.nsgo.shop\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
 		"screens/hud.screen.yaml": `version: 1
 name: hud
 designWidth: 640
@@ -187,7 +187,7 @@ func TestScanStructuredDataTableRefsAndTextKeys(t *testing.T) {
 	}
 
 	fsys := fstest.MapFS{
-		"game.yaml":       {Data: []byte("version: 1\nname: Quests\nid: dev.nsgo.quests\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"game.yaml":       {Data: []byte("version: 2\nname: Quests\nid: dev.nsgo.quests\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
 		"icons/gold.png":  {Data: []byte("png")},
 		"icons/crown.png": {Data: []byte("png")},
 		"locales/en.yaml": {Data: []byte("version: 1\nlocale: en\nstrings:\n  reward.gold: Gold\n  reward.crown: Crown\n")},
@@ -229,7 +229,7 @@ rows:
 
 	// Non-integer version ("1") must not trigger recursive canonical datatable scanning.
 	nonCanonFS := fstest.MapFS{
-		"game.yaml":       {Data: []byte("version: 1\nname: Quests\nid: dev.nsgo.quests\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"game.yaml":       {Data: []byte("version: 2\nname: Quests\nid: dev.nsgo.quests\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
 		"icons/gold.png":  {Data: []byte("png")},
 		"data/other.yaml": {Data: []byte("version: \"1\"\nrows:\n  - meta:\n      icon: icons/gold.png\n")},
 	}
@@ -243,7 +243,7 @@ rows:
 
 	// Billion-laughs alias DAG in a canonical data table must terminate quickly.
 	bombFS := fstest.MapFS{
-		"game.yaml":      {Data: []byte("version: 1\nname: Quests\nid: dev.nsgo.quests\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"game.yaml":      {Data: []byte("version: 2\nname: Quests\nid: dev.nsgo.quests\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
 		"icons/gold.png": {Data: []byte("png")},
 		"data/bomb.yaml": {Data: []byte(`version: 1
 rows:

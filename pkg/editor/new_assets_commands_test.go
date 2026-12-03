@@ -61,7 +61,7 @@ func makeNewAssetProject(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	mustWrite("game.yaml", []byte(`version: 1
+	mustWrite("game.yaml", []byte(`version: 2
 name: AssetTest
 id: dev.example.assettest
 appVersion: 1.0.0

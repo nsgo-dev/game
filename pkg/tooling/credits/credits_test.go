@@ -17,7 +17,7 @@ import (
 )
 
 // sampleProject declares an atlas, a texture, an audio file and the manifest of the folder they are written to, which also holds a font and a map written by hand.
-const sampleProject = `version: 1
+const sampleProject = `version: 2
 name: Sample
 id: dev.example.sample
 appVersion: '1'
@@ -134,7 +134,7 @@ func TestAssetsBeforeTheManifestFolderExists(t *testing.T) {
 }
 
 // fontModelProject declares a font and a model whose inputs live outside the manifest's folder, the model naming a buffer and an image beside it and embedding another image as a data URI.
-const fontModelProject = `version: 1
+const fontModelProject = `version: 2
 name: Sample
 id: dev.example.sample
 appVersion: '1'

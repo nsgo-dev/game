@@ -105,8 +105,8 @@ func TestHUDLayoutColorVisionToggleAndSimulatedContrast(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mustWrite("game.yaml", "version: 1\nid: dev.example.cvdhud\nname: cvd-hud\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\ndisplay:\n  width: 640\n  height: 360\n")
-	mustWrite("locales/en.yaml", "version: 1\nlocale: en\nstrings:\n  hud.hp: HP 100\n")
+	mustWrite("game.yaml", "version: 2\nid: dev.example.cvdhud\nname: cvd-hud\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\ndisplay:\n  width: 640\n  height: 360\n")
+	mustWrite("locales/en.yaml", "version: 2\nlocale: en\nstrings:\n  hud.hp: HP 100\n")
 	mustWrite("screens/hud.screen.yaml", `version: 1
 name: hud
 designWidth: 640

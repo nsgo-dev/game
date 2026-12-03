@@ -14,7 +14,7 @@ import (
 )
 
 // glyphFontProject declares a font target that bakes a folder of glyph images.
-const glyphFontProject = `version: 1
+const glyphFontProject = `version: 2
 name: Sample
 id: dev.example.sample
 appVersion: '1'

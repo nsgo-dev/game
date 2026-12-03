@@ -37,7 +37,7 @@ func ExampleBuilder_Build() {
 		fmt.Println(err)
 		return
 	}
-	f := project.MustParse([]byte(`version: 1
+	f := project.MustParse([]byte(`version: 2
 name: Example
 id: dev.example.assets
 appVersion: '1'

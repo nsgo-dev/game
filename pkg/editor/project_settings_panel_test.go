@@ -42,7 +42,7 @@ func writeProjectSettingsFixture(t *testing.T) string {
 	}
 	// Include a second autoload scene and a missing plugin in game.yaml alongside comments.
 	gameYAML := `# Hand-authored project file with comments.
-version: 1
+version: 2
 name: Demo
 id: dev.example.demo
 appVersion: 1.0.0
@@ -56,8 +56,9 @@ autoload:
       path: scenes/room.yaml
     - name: hall
       path: scenes/hall.yaml
-editor:
-  plugins: [absent]
+plugins:
+  - name: absent
+    module: example.com/absent
 `
 	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
@@ -198,8 +199,12 @@ func TestProjectSettingsPanelEditSaveSyncAndUndo(t *testing.T) {
 	if saved.Autoload == nil || saved.Autoload.MainScene != "hall" {
 		t.Fatalf("saved Autoload = %+v, want mainScene hall", saved.Autoload)
 	}
-	if saved.Editor == nil || !slices.Equal(saved.Editor.Plugins, []string{"absent", "tools"}) {
-		t.Fatalf("saved Editor.Plugins = %+v, want [absent tools]", saved.Editor)
+	var savedPluginNames []string
+	for _, p := range saved.Plugins {
+		savedPluginNames = append(savedPluginNames, p.Name)
+	}
+	if !slices.Equal(savedPluginNames, []string{"absent", "tools"}) {
+		t.Fatalf("saved Plugins = %+v, want [absent tools]", saved.Plugins)
 	}
 
 	nsgoBytes, err := os.ReadFile(filepath.Join(dir, project.NSGoFileName))
@@ -262,7 +267,7 @@ func TestProjectSettingsPanelEditSaveSyncAndUndo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("project.Check after Undo+Save: %v", err)
 	}
-	if restored.Name != "Demo" || restored.Window.Appearance != "" || restored.Display != nil || restored.Autoload.MainScene != "room" || !slices.Equal(restored.Editor.Plugins, []string{"absent"}) {
+	if restored.Name != "Demo" || restored.Window.Appearance != "" || restored.Display != nil || restored.Autoload.MainScene != "room" || !slices.Equal(restored.Plugins, []project.Plugin{{Name: "absent", Module: "example.com/absent"}}) {
 		t.Fatalf("restored game.yaml = %+v", restored)
 	}
 	nsgoAfterUndo, err := os.ReadFile(filepath.Join(dir, project.NSGoFileName))
@@ -524,8 +529,8 @@ func TestProjectSettingsWindowDisplayAutoloadAndPluginsAllFields(t *testing.T) {
 	app.Settle()
 	app.Press("id:project-settings-missing-plugin-remove-absent")
 	app.Settle()
-	if len(ed.MissingPlugins()) != 0 || ed.Project.Editor != nil {
-		t.Fatalf("removing missing plugin failed: missing=%v editor=%+v", ed.MissingPlugins(), ed.Project.Editor)
+	if len(ed.MissingPlugins()) != 0 || len(ed.Project.Plugins) != 0 {
+		t.Fatalf("removing missing plugin failed: missing=%v plugins=%+v", ed.MissingPlugins(), ed.Project.Plugins)
 	}
 
 	// Save, verify ProjectCanonicalSavePending becomes false, then reopen and verify it resets to true.

@@ -13,7 +13,7 @@ import (
 	"github.com/nsgo-dev/nsgo/gamepad"
 )
 
-const fullContextsVectorsTriggersYAML = `version: 1
+const fullContextsVectorsTriggersYAML = `version: 2
 name: Contexts Demo
 id: dev.nsgo.contexts
 appVersion: 0.1.0
@@ -186,7 +186,7 @@ func TestInputContextsVectorsTriggersRoundTripAndBindInput(t *testing.T) {
 }
 
 func TestInputContextsVectorsTriggersValidationRefused(t *testing.T) {
-	base := `version: 1
+	base := `version: 2
 name: Test
 id: dev.nsgo.test
 appVersion: 0.1.0
@@ -425,7 +425,7 @@ input:
 }
 
 func TestBindInputPreservesActionAssistAcrossTopLevelAndContext(t *testing.T) {
-	raw := `version: 1
+	raw := `version: 2
 name: Assist Context
 id: dev.nsgo.assistctx
 appVersion: 0.1.0

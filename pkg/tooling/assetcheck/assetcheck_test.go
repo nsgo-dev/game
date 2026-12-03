@@ -584,7 +584,7 @@ func yamlLines(data []byte) int {
 }
 
 // gameHead is the smallest valid game.yaml, which the cases extend.
-const gameHead = "version: 1\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\n"
+const gameHead = "version: 2\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\n"
 
 func TestReferencesBetweenProjectFiles(t *testing.T) {
 	const enemy = "version: 2\nuid: enemy00000001\nlayers:\n  - name: a\n    objects:\n      - id: body\n"
@@ -657,7 +657,7 @@ files:
 		{"assets", func(fsys fstest.MapFS) {
 			fsys["game.yaml"].Data = append(fsys["game.yaml"].Data, "assets:\n  atlases:\n    - name: ui\n      in: art/ui\n      out: gen/atlases\n    - name: hud\n      in: art\n      out: gen/atlases\n  textures:\n    - in: art/stone.png\n      out: gen/stone.ktx2\n"...)
 		}, []string{`game.yaml:16: assets atlas in "art/ui": not found`}},
-		{"invalid game.yaml", func(fsys fstest.MapFS) { fsys["game.yaml"].Data = []byte("version: 1\n") }, nil},
+		{"invalid game.yaml", func(fsys fstest.MapFS) { fsys["game.yaml"].Data = []byte("version: 2\n") }, nil},
 		{"broken index", func(fsys fstest.MapFS) {
 			fsys["game.index.yaml"].Data = append(fsys["game.index.yaml"].Data, "    size: 3\n"...)
 		}, []string{`game.index.yaml:9: field size not found in type refs.IndexEntry`}},
@@ -760,7 +760,7 @@ overrides:
 func TestCheckVerifiesScaledAtlasVariants(t *testing.T) {
 	png32 := pngBytes(t, 32, 32)
 	png16 := pngBytes(t, 16, 16)
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: Scaled
 id: dev.example.scaled
 appVersion: '1'

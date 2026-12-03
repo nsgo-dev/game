@@ -259,7 +259,7 @@ func TestProbeBoundsHandlesUndoRedoAndCancel(t *testing.T) {
 
 func TestBakeProbesRejectsUnsafePaths(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 1\nname: ProbeSafety\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 2\nname: ProbeSafety\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ed, err := editor.New(nil, nil)
@@ -296,7 +296,7 @@ func TestBakeProbesRejectsUnsafePaths(t *testing.T) {
 func TestBakeProbesRebakeFallbackLitMissingTargetAndStandaloneScene(t *testing.T) {
 	// 1 & 2: Project scene with NO explicit 3D lights and NO environment, plus pre-set missing output paths.
 	projDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(projDir, "game.yaml"), []byte("version: 1\nname: ProbeRegressions\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(projDir, "game.yaml"), []byte("version: 2\nname: ProbeRegressions\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	sz := [3]float32{8, 6, 8}

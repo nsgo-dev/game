@@ -261,7 +261,7 @@ func TestModelImportPreviewShowsGLBAndPlaysEachAnimation(t *testing.T) {
 	dir := t.TempDir()
 	shipGLB := buildAnimatedTestGLB(t)
 
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: ModelPreviewFixture
 id: dev.example.modelpreview
 appVersion: 1.0.0
@@ -483,7 +483,7 @@ func TestModelImportScaleWritesSidecarAndRebuildsOnlyThatModel(t *testing.T) {
 	shipGLB := buildAnimatedTestGLB(t)
 	crateGLB := buildAnimatedTestGLB(t)
 
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: ModelBuildFixture
 id: dev.example.modelbuild
 appVersion: 1.0.0
@@ -699,7 +699,7 @@ func TestModelImportPreviewSkinnedAndMorphGLTF(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: KhronosPreviewFixture
 id: dev.example.khronospreview
 appVersion: 1.0.0
@@ -795,7 +795,7 @@ func TestModelImportPreviewRefusesSymlinkExternalBufferAndPlayMode(t *testing.T)
 	}
 
 	dir := t.TempDir()
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: SymlinkModelTest
 id: dev.example.symlinkmodel
 appVersion: 1.0.0

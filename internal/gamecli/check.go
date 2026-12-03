@@ -68,8 +68,13 @@ func defineCheck(a *app, fs *flag.FlagSet) func() error {
 			fmt.Fprintln(a.stderr, problem)
 		}
 		var nonEditorCmdNote bool
+		var pluginProblems []string
 		root, inProject := editorcmd.ProjectRoot(dir)
 		if inProject {
+			pluginProblems = checkPluginSyncForProject(a, root)
+			for _, problem := range pluginProblems {
+				fmt.Fprintln(a.stderr, problem)
+			}
 			run, ok, err := projectEditor(root)
 			if err != nil {
 				return err
@@ -80,13 +85,19 @@ func defineCheck(a *app, fs *flag.FlagSet) func() error {
 				if err != nil {
 					return err
 				}
-				switch len(generatedProblems) {
+				switch total := len(generatedProblems) + len(pluginProblems); total {
 				case 0:
 					return nil
 				case 1:
+					if len(pluginProblems) == 1 {
+						return errors.New("1 generated plugin file problem")
+					}
 					return errors.New("1 generated asset problem")
 				default:
-					return fmt.Errorf("%d generated asset problems", len(generatedProblems))
+					if len(generatedProblems) == 0 {
+						return fmt.Errorf("%d generated plugin file problems", total)
+					}
+					return fmt.Errorf("%d generated file problems", total)
 				}
 			}
 			if p, err := build.ImportDir(filepath.Join(root, "cmd", "editor"), 0); err == nil && p.Name == "main" {
@@ -115,7 +126,7 @@ func defineCheck(a *app, fs *flag.FlagSet) func() error {
 		if inProject {
 			fmt.Fprintln(a.stderr, "check: note: skipped typed data table checks without a compatible project editor command; run `game generate editor` and register row types to enable them")
 		}
-		problemCount := len(report.Problems) + len(generatedProblems)
+		problemCount := len(report.Problems) + len(generatedProblems) + len(pluginProblems)
 		switch n := problemCount; n {
 		case 0:
 		case 1:

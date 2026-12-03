@@ -18,7 +18,7 @@ Extend `editor.Plugin` with module identity, compatibility checks, lifecycle tra
   - Plugins turning on receive `OnEnable` in **project order**, firing exactly once per transition. Reopening a project (even at the same path) disables all active plugins first and clears per-session disable errors before enabling the newly opened project's plugins.
   - Returning a non-nil error from `OnEnable` records the plugin in `sessionDisabledPlugins` (excluding it from `ActivePlugins()`, `PluginEnabled()`, UI docks, tools, commands, and `Events` without firing `OnDisable`), leaves `game.yaml` unmodified (`ProjectDirty()` unchanged), and reports the error in `Editor.Status`. Removing the plugin from `projectPlugins()` or reopening a project clears its session-disable entry so a later enable retries `OnEnable`.
 - **Non-blocking event delivery**: Active plugins receive `Events(ed, ev)` on the editor goroutine in project order after each state change and `notify()` completes: `EventProjectOpened`, `EventSceneOpened` (`Scene` set to project-relative path), `EventSceneSaved` (`Scene` set to project-relative path), `EventSelectionChanged`, `EventPlayStarted`, `EventPlayStopped`, and `EventProjectEdited`.
-- **Single-point migration seam for #1274**: All active/problem/lifecycle queries continue reading through `Editor.projectPlugins()` so #1274 can switch from `editor.plugins` to top-level `plugins:` in one place.
+- **Project plugin list integration**: All active/problem/lifecycle queries read through `Editor.projectPlugins()`, which reads top-level `plugins:` in `game.yaml` v2 (see [game-yaml-v2-and-plugin-sync](2026-12-01-game-yaml-v2-and-plugin-sync.md)).
 
 ## Alternatives considered
 

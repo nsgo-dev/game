@@ -26,7 +26,7 @@ func TestAgentComposerMacOSScreenshots(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(`version: 1
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(`version: 2
 name: dungeon-run
 id: com.example.dungeonrun
 appVersion: 0.1.0

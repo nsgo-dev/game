@@ -1,4 +1,4 @@
-// Command editor is Field Medic's scene editor: the game layer's editor with the health component registered and the health plugin (package healthplugin) built in, which game.yaml turns on under editor.plugins. go tool game editor registers no plugins, so a game whose scenes are edited with its own plugins ships an editor command like this one, and go tool game editor runs it on the project.
+// Command editor is Field Medic's scene editor: the game layer's editor with the health component registered and the health plugin (package healthplugin) built in, which game.yaml turns on under plugins:. go tool game editor registers no plugins, so a game whose scenes are edited with its own plugins ships an editor command like this one, and go tool game editor runs it on the project.
 //
 // It takes the command line of package editorcmd, as go tool game editor does. Run it from examples/fieldmedic with go run ./cmd/editor, or name the project directory, its game.yaml or one of its scene files, then optionally an animation clip and the object to play it on: go run ./cmd/editor path/to/fieldmedic.
 package main

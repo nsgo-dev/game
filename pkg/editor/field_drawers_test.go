@@ -140,12 +140,13 @@ func writeDrawerProject(t *testing.T, plugins []string, sceneYAML string, extraF
 	t.Helper()
 	dir := t.TempDir()
 	var b strings.Builder
-	b.WriteString("version: 1\nname: DrawerTest\nid: dev.nsgo.game.drawertest\nappVersion: 0.1.0\nwindow:\n  width: 960\n  height: 540\n")
+	b.WriteString("version: 2\nname: DrawerTest\nid: dev.nsgo.game.drawertest\nappVersion: 0.1.0\nwindow:\n  width: 960\n  height: 540\n")
 	b.WriteString("autoload:\n  mainScene: main\n  scenes:\n    - name: main\n      path: scenes/main.scene.yaml\n")
 	if len(plugins) > 0 {
-		b.WriteString("editor:\n  plugins: [")
-		b.WriteString(strings.Join(plugins, ", "))
-		b.WriteString("]\n")
+		b.WriteString("plugins:\n")
+		for _, p := range plugins {
+			b.WriteString("  - name: " + p + "\n    module: example.com/" + p + "\n")
+		}
 	}
 	files := map[string]string{
 		"game.yaml":              b.String(),

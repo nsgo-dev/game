@@ -135,7 +135,7 @@ func TestCodeReviewMacOSScreenshots(t *testing.T) {
 	if err := os.WriteFile(scenePath, []byte(macosPlayModeScene), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 1\nname: dungeon-run\nstartScene: scenes/level_02.scene.yaml\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 2\nname: dungeon-run\nstartScene: scenes/level_02.scene.yaml\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "prefabs", "slime.prefab.yaml"), []byte(macosCodeReviewPrefabOrig), 0o644); err != nil {

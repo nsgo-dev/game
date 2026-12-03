@@ -819,7 +819,7 @@ type componentGizmoDrag3DState struct {
 }
 
 // componentGizmo3D returns the active 3D component gizmo for component: the first active plugin
-// in editor.plugins order that registers one, falling back to the editor's built-in 3D component gizmos.
+// in game.yaml plugins: order that registers one, falling back to the editor's built-in 3D component gizmos.
 func (e *Editor) componentGizmo3D(component string) *ComponentGizmo3D {
 	if e == nil {
 		return nil

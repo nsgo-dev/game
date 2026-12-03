@@ -101,7 +101,7 @@ layers:
 func TestReviewConflictsAndYAMLEditMacOSScreenshots(t *testing.T) {
 	dir := t.TempDir()
 	for rel, content := range map[string]string{
-		"game.yaml": `version: 1
+		"game.yaml": `version: 2
 name: review-conflicts
 id: dev.nsgo.review-conflicts
 appVersion: 1.0.0

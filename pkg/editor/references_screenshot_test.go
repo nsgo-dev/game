@@ -16,7 +16,7 @@ import (
 func TestReferencesSafeRenameMacOSScreenshots(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		"game.yaml": `version: 1
+		"game.yaml": `version: 2
 name: Dungeon Run
 id: dev.example.dungeon
 appVersion: 1.0.0

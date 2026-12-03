@@ -44,7 +44,7 @@ export interface Snippet {
   html: string
 }
 
-export type PlaygroundSchemaId = 'vars.v1' | 'game.v1' | 'touchlayout.v1'
+export type PlaygroundSchemaId = 'vars.v1' | 'game.v2' | 'touchlayout.v1'
 
 // A file of a playground example, as its source tab lists it.
 export interface PlaygroundFile {

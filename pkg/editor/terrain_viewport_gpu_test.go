@@ -179,7 +179,7 @@ func setupTerrainSceneProject(t *testing.T) (string, *Editor) {
 	}
 	write("scenes/level.scene.yaml", sceneYAML)
 
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: Island Demo
 id: dev.example.island
 appVersion: 1.0.0

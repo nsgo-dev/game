@@ -19,7 +19,7 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-const navMeshTestProjectYAML = `version: 1
+const navMeshTestProjectYAML = `version: 2
 name: NavMesh 3D Game
 id: dev.nsgo.nav3d
 appVersion: 0.1.0

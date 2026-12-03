@@ -11,7 +11,7 @@ import (
 
 func TestAssetUsageUnreferencedAndMissing(t *testing.T) {
 	fsys := fstest.MapFS{
-		"game.yaml": {Data: []byte(`version: 1
+		"game.yaml": {Data: []byte(`version: 2
 name: DungeonRun
 id: dev.nsgo.dungeon
 appVersion: 0.1.0
@@ -113,7 +113,7 @@ func TestAssetUsageRootDirRefAndNilProject(t *testing.T) {
 	}
 
 	fsys := fstest.MapFS{
-		"game.yaml": {Data: []byte(`version: 1
+		"game.yaml": {Data: []byte(`version: 2
 name: DirAtlas
 id: dev.nsgo.diratlas
 appVersion: 0.1.0
@@ -179,7 +179,7 @@ export default function () { return <View><Text>hi</Text></View>; }
 `
 
 	fsys := fstest.MapFS{
-		"game.yaml": {Data: []byte(`version: 1
+		"game.yaml": {Data: []byte(`version: 2
 name: ModTSX
 id: dev.nsgo.modtsx
 appVersion: 0.1.0

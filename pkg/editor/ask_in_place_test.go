@@ -26,7 +26,7 @@ func newAskInPlaceProjectEditor(t *testing.T) *editor.Editor {
 	if err := os.MkdirAll(filepath.Join(dir, "scenes"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	gameYAML := []byte(`version: 1
+	gameYAML := []byte(`version: 2
 name: dungeon-run
 id: com.example.dungeonrun
 appVersion: 0.1.0

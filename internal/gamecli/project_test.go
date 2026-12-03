@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const projectTestYAML = `version: 1
+const projectTestYAML = `version: 2
 name: Demo
 id: dev.example.demo
 appVersion: 1.2.0
@@ -90,7 +90,7 @@ func TestProjectSyncCreatesAMissingNSGo(t *testing.T) {
 }
 
 func TestProjectFmtRewritesToCanonicalForm(t *testing.T) {
-	messy := "# A comment.\nversion: 1\nid: dev.example.demo\nname: Demo\nappVersion: 1.2.0\nwindow: {height: 360, width: 640}\nexport: {presets: [{platform: macos, targets: [macos_arm64]}, {platform: web}]}\n"
+	messy := "# A comment.\nversion: 2\nid: dev.example.demo\nname: Demo\nappVersion: 1.2.0\nwindow: {height: 360, width: 640}\nexport: {presets: [{platform: macos, targets: [macos_arm64]}, {platform: web}]}\n"
 	dir := writeProjectTestDir(t, map[string]string{"game.yaml": messy})
 	if code, _, stderr := runProject(t, "-check", "fmt", dir); code != 1 || !strings.Contains(stderr, "game project: ") || !strings.Contains(stderr, "run game project fmt") {
 		t.Fatalf("-check fmt of a file out of canonical form = %d, %q", code, stderr)
@@ -149,7 +149,7 @@ func TestProjectUsageErrors(t *testing.T) {
 	if code, _, _ := runProject(t, "check", t.TempDir()); code != 1 {
 		t.Fatalf("check of a directory without game.yaml exit %d, want 1", code)
 	}
-	bad := writeProjectTestDir(t, map[string]string{"game.yaml": "version: 1\n"})
+	bad := writeProjectTestDir(t, map[string]string{"game.yaml": "version: 2\n"})
 	for _, verb := range []string{"fmt", "sync", "targets"} {
 		if code, _, _ := runProject(t, verb, bad); code != 1 {
 			t.Fatalf("%s of an invalid game.yaml exit %d, want 1", verb, code)

@@ -24,7 +24,7 @@ func TestDepsCommandListsSceneDependencies(t *testing.T) {
 		}
 	}
 
-	writeFile("game.yaml", "version: 1\nname: Demo\n")
+	writeFile("game.yaml", "version: 2\nname: Demo\n")
 	writeFile("sprites/hero.json", `{"frames":{"idle":{"frame":{"x":0,"y":0,"w":16,"h":16},"sourceSize":{"w":16,"h":16}}},"meta":{"image":"hero.png","scale":"1"}}`)
 	writeFile("sprites/hero.png", "PNG")
 	writeFile("tiles/ground.tileset.yaml", "version: 1\ntileWidth: 16\ntileHeight: 16\nimage: tiles/ground.png\ncolumns: 2\ntileCount: 4\n")

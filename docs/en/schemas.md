@@ -24,7 +24,8 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | 3D grid map, version 1 | `https://nsgo.games/schemas/gridmap.v1.json` | `*.gridmap.yaml`, read by `world3d.ParseGridMap` and `world3d.LoadGridMapFS` |
 | 3D foliage layers, version 1 | `https://nsgo.games/schemas/foliage.v1.json` | `*.foliage.yaml`, read by `world3d.ParseFoliage` and `world3d.LoadFoliageFS` |
 | Navigation mesh, version 1 | `https://nsgo.games/schemas/navmesh.v1.json` | `*.navmesh.yaml` that `game navmesh` bakes and a scene's `navMesh` names, read by `navbake3d.Parse` and `navbake3d.LoadFS` ([navbake3d](navbake3d.md)) |
-| Project file, version 1 | `https://nsgo.games/schemas/game.v1.json` | `game.yaml` at the project's root, read by `project.Parse` |
+| Project file, version 1 | `https://nsgo.games/schemas/game.v1.json` | `game.yaml` (version 1, with `editor.plugins`), read and upgraded to version 2 by `project.Parse` |
+| Project file, version 2 | `https://nsgo.games/schemas/game.v2.json` | `game.yaml` at the project's root, read by `project.Parse` |
 | Plugin manifest, version 1 | `https://nsgo.games/schemas/plugin.v1.json` | `plugin.yaml` at the root of a Go plugin module, read by `manifest.Parse` and `manifest.ParseFS` ([Plugins](plugins.md)) |
 | Behavior tree, version 1 | `https://nsgo.games/schemas/bt.v1.json` | `*.bt.yaml`, read by `ai.ParseBehaviorTree` and `ai.LoadBehaviorTreeFS` |
 | AI state tree, version 1 | `https://nsgo.games/schemas/statetree.v1.json` | `*.statetree.yaml`, read by `ai.ParseStateTree` and `ai.LoadStateTreeFS` |

@@ -1,4 +1,4 @@
-version: 1
+version: 2
 name: Cave Run
 id: dev.nsgo.game.examples.caverun
 appVersion: 0.1.0
@@ -110,8 +110,11 @@ export:
     - platform: windows
       targets: [windows_x64]
     - platform: web
-editor:
-  plugins: [health, waypoints]
+plugins:
+  - name: health
+    module: example.com/caverun
+  - name: waypoints
+    module: example.com/waypoints
 assets:
   cache: build/assets-cache.yaml
   atlases:

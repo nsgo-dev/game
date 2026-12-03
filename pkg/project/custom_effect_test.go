@@ -43,7 +43,7 @@ func TestProjectCustomBusEffectParseEncodeAndRuntime(t *testing.T) {
 		t.Fatalf("RegisterEffect: %v", err)
 	}
 
-	input := []byte(`version: 1
+	input := []byte(`version: 2
 name: Demo
 id: dev.nsgo.demo
 appVersion: 0.1.0
@@ -114,7 +114,7 @@ audio:
 }
 
 func TestProjectCustomBusEffectValidationErrors(t *testing.T) {
-	base := `version: 1
+	base := `version: 2
 name: Demo
 id: dev.nsgo.demo
 appVersion: 0.1.0

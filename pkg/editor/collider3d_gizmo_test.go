@@ -393,10 +393,10 @@ func TestFitCollider3DToModelBoundsAndInspectorButton(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "terrain", "h.png"), pngBuf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "terrain", "ground.terrain.yaml"), []byte("version: 1\nheightmap: terrain/h.png\ncellSize: 2\nheightScale: 4\nlayers:\n  - name: grass\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "terrain", "ground.terrain.yaml"), []byte("version: 2\nheightmap: terrain/h.png\ncellSize: 2\nheightScale: 4\nlayers:\n  - name: grass\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 1\nname: FitTest\nid: dev.nsgo.fittest\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 2\nname: FitTest\nid: dev.nsgo.fittest\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	sceneYAML := `version: 3

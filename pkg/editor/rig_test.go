@@ -426,7 +426,7 @@ func TestPlaceRigInSceneAndMoveFileRefRewrite(t *testing.T) {
 	if err := os.WriteFile(rigAbs, runnerBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gameYAML := "version: 1\nname: RigDemo\nid: dev.example.rigdemo\nappVersion: 0.1.0\nwindow:\n  title: RigDemo\n  width: 640\n  height: 360\n"
+	gameYAML := "version: 2\nname: RigDemo\nid: dev.example.rigdemo\nappVersion: 0.1.0\nwindow:\n  title: RigDemo\n  width: 640\n  height: 360\n"
 	if err := os.WriteFile(filepath.Join(root, "game.yaml"), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +516,7 @@ func TestRigPanelUIWorkflow(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "rigs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "game.yaml"), []byte("version: 1\nname: UIRig\nid: dev.example.uirig\nappVersion: 0.1.0\nwindow:\n  title: UIRig\n  width: 640\n  height: 360\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "game.yaml"), []byte("version: 2\nname: UIRig\nid: dev.example.uirig\nappVersion: 0.1.0\nwindow:\n  title: UIRig\n  width: 640\n  height: 360\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "rigs", "runner.skel.yaml"), runnerBytes, 0o644); err != nil {
@@ -628,7 +628,7 @@ func TestRigProjectSwitchUnsavedAndSymlinkSafety(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(dir, "rigs"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		yaml := "version: 1\nname: " + name + "\nid: dev.example." + strings.ToLower(name) + "\nappVersion: 0.1.0\nwindow:\n  title: " + name + "\n  width: 640\n  height: 360\n"
+		yaml := "version: 2\nname: " + name + "\nid: dev.example." + strings.ToLower(name) + "\nappVersion: 0.1.0\nwindow:\n  title: " + name + "\n  width: 640\n  height: 360\n"
 		if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(yaml), 0o644); err != nil {
 			t.Fatal(err)
 		}

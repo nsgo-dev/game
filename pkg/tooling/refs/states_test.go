@@ -10,7 +10,7 @@ import (
 
 func TestScanAndPlanMoveFollowsStatesAndClips(t *testing.T) {
 	fsys := fstest.MapFS{
-		"game.yaml": &fstest.MapFile{Data: []byte("version: 1\nname: Knight\nid: dev.nsgo.knight\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"game.yaml": &fstest.MapFile{Data: []byte("version: 2\nname: Knight\nid: dev.nsgo.knight\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
 		"scenes/level.scene.yaml": &fstest.MapFile{Data: []byte(`version: 1
 name: Level
 layers:

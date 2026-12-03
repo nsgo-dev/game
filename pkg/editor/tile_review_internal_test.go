@@ -45,7 +45,7 @@ tiles:
   - id: 1
     name: dirt
 `))
-	write("game.yaml", []byte(`version: 1
+	write("game.yaml", []byte(`version: 2
 name: cache-test
 id: dev.nsgo.cache
 appVersion: 1.0.0

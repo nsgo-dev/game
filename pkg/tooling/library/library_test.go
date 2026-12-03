@@ -30,7 +30,7 @@ func TestMain(m *testing.M) { nsgotest.Main(m) }
 var repoLibrary = filepath.Join("..", "..", "..", "library")
 
 // minimalProject is a game.yaml with nothing but what Parse requires.
-const minimalProject = "version: 1\nname: Cave Run\nid: dev.example.caverun\nappVersion: 0.1.0\nwindow:\n  width: 320\n  height: 180\n"
+const minimalProject = "version: 2\nname: Cave Run\nid: dev.example.caverun\nappVersion: 0.1.0\nwindow:\n  width: 320\n  height: 180\n"
 
 // newProject writes a project directory holding game.yaml with content and returns its path.
 func newProject(t *testing.T, content string) string {
@@ -417,18 +417,32 @@ files: [waypoints.yaml]
 plugins: [health, waypoints]
 `
 
-// TestPluginPackTurnsPluginsOn installs a plugin pack into a project that already turns one of its plugins on: only the other is recorded as the pack's, and removing the pack keeps the project's own.
-func TestPluginPackTurnsPluginsOn(t *testing.T) {
+// TestPluginPackRequiresListedPlugins refuses installing a plugin pack when game.yaml lacks a plugin it names (hinting to run game plugin add), and installs cleanly when all named plugins are listed under plugins:, leaving plugins: intact on removal.
+func TestPluginPackRequiresListedPlugins(t *testing.T) {
 	lib, _ := newLibrary(t, testPack{manifest: toolsPack, files: map[string]string{"waypoints.yaml": "version: 1\n"}})
-	dir := newProject(t, minimalProject+"editor:\n  plugins: [health]\n")
-	if _, err := library.Install(dir, fetch(t, lib, "level-tools"), "tools/level"); err != nil {
+	pack := fetch(t, lib, "level-tools")
+
+	// Missing waypoints under plugins: is refused with a hint to run game plugin add.
+	missingDir := newProject(t, minimalProject+"plugins:\n  - name: health\n    module: example.com/health\n")
+	if _, err := library.Install(missingDir, pack, "tools/level"); err == nil || !strings.Contains(err.Error(), "waypoints") || !strings.Contains(err.Error(), "game plugin add") {
+		t.Fatalf("install without waypoints = %v, want error naming waypoints and game plugin add", err)
+	}
+
+	// With both plugins listed under plugins:, install succeeds and records them on the pack; removal keeps plugins: intact.
+	withPlugins := minimalProject + "plugins:\n  - name: health\n    module: example.com/health\n  - name: waypoints\n    module: example.com/waypoints\n"
+	dir := newProject(t, withPlugins)
+	if _, err := library.Install(dir, pack, "tools/level"); err != nil {
 		t.Fatal(err)
 	}
 	f := readProjectFile(t, dir)
-	if !reflect.DeepEqual(f.Editor.Plugins, []string{"health", "waypoints"}) {
-		t.Fatalf("plugins = %v", f.Editor.Plugins)
+	wantPlugins := []project.Plugin{
+		{Name: "health", Module: "example.com/health"},
+		{Name: "waypoints", Module: "example.com/waypoints"},
 	}
-	if rec := f.FindPack("level-tools"); rec == nil || rec.Dir != "tools/level" || !reflect.DeepEqual(rec.Plugins, []string{"waypoints"}) {
+	if !reflect.DeepEqual(f.Plugins, wantPlugins) {
+		t.Fatalf("plugins = %+v, want %+v", f.Plugins, wantPlugins)
+	}
+	if rec := f.FindPack("level-tools"); rec == nil || rec.Dir != "tools/level" || !reflect.DeepEqual(rec.Plugins, []string{"health", "waypoints"}) {
 		t.Fatalf("record = %+v", rec)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "tools", "level", "waypoints.yaml")); err != nil {
@@ -437,8 +451,8 @@ func TestPluginPackTurnsPluginsOn(t *testing.T) {
 	if _, err := library.Remove(dir, "level-tools"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(filepath.Join(dir, project.FileName)); string(got) != minimalProject+"editor:\n  plugins: [health]\n" {
-		t.Fatalf("game.yaml after the removal = %q", got)
+	if got, _ := os.ReadFile(filepath.Join(dir, project.FileName)); string(got) != withPlugins {
+		t.Fatalf("game.yaml after the removal = %q, want %q", got, withPlugins)
 	}
 }
 

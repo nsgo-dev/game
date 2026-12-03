@@ -1,11 +1,11 @@
 # Project File
 
-`github.com/nsgo-dev/game/pkg/project` reads, checks, writes and applies `game.yaml`, the one file at a game's root that holds its settings: its name, id and version, its window and virtual resolution, its input map, its audio buses, the scenes and resources it loads at startup, its export presets per platform, the editor plugins it turns on, its asset pipeline and the library packs installed into it. The game reads it at startup, the [`game project`](cli.md#project) command checks and applies it, `game release` reads its export presets, `game assets` builds its asset targets, and the editor opens, edits and saves it.
+`github.com/nsgo-dev/game/pkg/project` reads, checks, writes and applies `game.yaml`, the one file at a game's root that holds its settings: its name, id and version, its window and virtual resolution, its input map, its audio buses, the scenes and resources it loads at startup, its export presets per platform, the Go plugins it turns on, its asset pipeline and the library packs installed into it. The game reads it at startup, the [`game project`](cli.md#project) command checks and applies it, [`game plugin`](cli.md#plugin) manages its plugins and generated wiring files, `game release` reads its export presets, `game assets` builds its asset targets, and the editor opens, edits and saves it.
 
 ## The file
 
 ```yaml
-version: 1
+version: 2
 name: Cave Run
 id: dev.nsgo.game.examples.caverun
 appVersion: 0.1.0
@@ -120,8 +120,11 @@ export:
     - platform: windows
       targets: [windows_x64]
     - platform: web
-editor:
-  plugins: [health]
+plugins:
+  - name: healthkit
+    module: example.com/healthkit
+  - name: health
+    module: example.com/caverun
 assets:
   atlases:
     - name: ui
@@ -148,7 +151,7 @@ assets:
 
 | Field | What it holds |
 | --- | --- |
-| `version` | The schema version, `1`. |
+| `version` | The schema version, `2`. A version 1 file is still read and upgraded in memory to version 2, and saving it writes version 2 (see [Migrating from version 1 to version 2](#migrating-from-version-1-to-version-2)). |
 | `name`, `id`, `appVersion` | The game's display name, its reverse-DNS identifier and its release version. |
 | `origin` | Where the project was copied from: `kind` (`template` for a template `game new` embeds, or `example`, `directory` or `pack`), `source` (the template's Go module, or the module path in the copied directory's `go.mod`, never the path it was copied from) and, for a template, `path`, its name, such as `cards2d`. `keep` lists the [template residue warnings](cli.md#check) `game check` leaves out for a deliberate as-is copy: `rules`, `data`, `name`, `readme` and `credits`; any other value is refused with its line. |
 | `window` | The main window's starting content size in points (`width`, `height`, both required), its resize limits (`minWidth`, `minHeight`, `maxWidth`, `maxHeight`; 0 is no limit), `resizable` (true when left out), an optional `title`, a `fullscreen` startup request, and `appearance` (`light` or `dark`; left out, the app follows the system), plus `titleBar` (`hidden` by default or `system`), which `main.go` hands to NSGo with `nsgo.WindowTitleBar(Project.TitleBar(), 0)`. |
@@ -158,12 +161,12 @@ assets:
 | `physics` | Project-wide 2D and 3D physics defaults: `gravity2D` (`x`, `y`), `gravity3D` (`x`, `y`, `z`), `solverIterations2D`, `solverIterations3D`, named collision `layers` mapping human-readable `name`s (such as `player`, `walls`, `coins`) to unique bit indices `0..31` (`LayerMask`), and `ldtkIntGrid` rules mapping LDtk IntGrid identifiers/group names (`name`) or numeric values (`value`) to `solid`, `oneWay`, and custom `flags` bits (`File.LDtkOptions`, applied automatically by `project.Resolver` when `sceneformat.Build` loads `.ldtk` sources). |
 | `autoload` | The `scenes` (scene format YAML files) and other `resources` loaded at startup, each with a unique `name` and a slash-separated `path` inside the project, and the `mainScene` the game starts in. |
 | `export` | The build `output` directory and one preset per platform: primary targets (`macos`, `windows`, `linux`, `ios`, `android`, `web`) and experimental targets (`tvos`, `watchos`, `harmonyos`, `miniprogram`; see [Platform support](platforms.md#experimental-targets)), each with the NSGo build `targets` of that platform to build; a preset without targets builds the platform name, which NSGo expands to its default targets. `game release` prints one warning per experimental platform built (and `-strict` turns that warning into an error for CI), while the scene editor marks experimental presets with an Experimental badge without blocking the build. |
-| `editor` | The scene editor's settings: `plugins`, the [editor plugins](editor.md#editor-plugins-492-898) it turns on for this project, in the order their panels and tools appear. A plugin is Go code built into the editor binary; this list only turns it on. |
+| `plugins` | The Go plugins enabled for this project, in activation order. Each entry records `name` (1 to 64 lower-case ASCII letters, digits and `-`, starting with a letter or digit, unique) and `module` (the plugin's Go module path, or the project's own module path for a hand-wired plugin). Versions come solely from `go.mod`. [`game plugin`](cli.md#plugin) manages this list and generates `plugins_gen.go` and `editor_plugins_gen.go`. |
 | `assets` | The targets `game assets` builds, each list optional: `atlases` packed from a folder of PNG images (`name`, `in`, `out` and `padding`, `extrude`, `maxWidth`, `maxHeight`, `scale` or `scales`, `trim`), `textures` encoded into KTX2 (`in`, `out`, `format` `rgba8`, `bc1`, `bc3`, `bc7`, `etc2`, `etc2-rgba`, `astc4x4` or `uastc`, `mipmaps`, `srgb`), `audio` converted from WAV (`in`, `out`, `format` `wav`, `aac` or `mp3`, `rate`, `channels`, `peakDB` or `rmsDB`, `bitrate`), `fonts` baked from TrueType or OpenType, or from a folder of PNG glyph images, into AngelCode BMFonts (`in`, `out` a `.fnt` file, `size`, `chars`, `padding`, and for a glyph folder `glyphs`, `spacing`, `align`), `models` packed from glTF into single GLB files (`in`, `out`, `scale`, `animations`, `textureFormat` `uastc` to convert model textures to `KHR_texture_basisu` KTX2), `dataTables` filtered from canonical YAML data tables through registered Go row types (`in`, `out`, `side` `client` or `server`, run through the project's editor command and failing on any unregistered table under `in`), the `manifest` generated last (`in`, `out`, `package`, `prefix`, `embed`, `embedDir`), and the build `cache` path, `.game/assets-cache.yaml` when left out. Paths are slash-separated and inside the project. An image, a sound, a font or a model may also carry its own settings in an import settings sidecar beside it (`hero.png.import.yaml`), which override its target's, and any asset its author and license, which `game release` lists in the credits file it ships. [Command Line](cli.md#assets) says what each setting does. |
 | `navigation` | The settings and agent types [`game navmesh`](cli.md#navmesh) bakes a scene's [navigation meshes](navbake3d.md) with: the voxel `cellSize` and `cellHeight`, `minRegionArea`, `maxEdgeLength`, `maxSimplificationError`, `maxVertsPerPoly` (3 to 12), `detailSampleDistance` (at least `cellSize`) and `detailSampleMaxError`, and the `agents`, each with a unique `name` and its `radius`, `height`, `maxSlope` (degrees, below 90) and `maxClimb`. A size left out takes navbake3d's default, and without agents one called `default` is baked. |
 | `tags` | The project's [gameplay tag registry](tags.md): `file`, the slash-separated path inside the project to a version 1 YAML tag registry (such as `data/tags.yaml`). Omitting `tags` uses `tags.yaml` at the project root when present. `game check` validates tags across gameplay YAML files against it, and `game mv` updates `tags.file` when the registry moves. |
 | `l10n` | Localization configuration for the project: `assetManifests`, a list of unique slash-separated paths inside the project to version 1 YAML [localized asset manifests](l10n.md#asset-manifests) (such as `l10n/assets.yaml`). `game check` validates each manifest, reports missing variant files as errors, and lists missing per-locale variants from `CheckMissing` against the project's string-table locales as warnings; `game mv` updates moved manifest paths and variant paths inside manifests; `game index` tracks them in `game.index.yaml`. |
-| `packs` | The packs installed from an [asset and plugin library](library.md), each with its `name`, `kind` (`asset`, `plugin` or `template`), `packVersion` (a strict semantic version without a leading `v`, such as `1.0.0`), `sha256` digest, the `dir` its `files` were written to, and the autoload `scenes` and `resources` and editor `plugins` the install added, which must still be in the file. `game library` and the editor's library panel write it; no two packs may claim the same file, entry or plugin. |
+| `packs` | The packs installed from an [asset and plugin library](library.md), each with its `name`, `kind` (`asset`, `plugin` or `template`), `packVersion` (a strict semantic version without a leading `v`, such as `1.0.0`), `sha256` digest, the `dir` its `files` were written to, the autoload `scenes` and `resources` the install added, and the `plugins` (referencing `plugins[].name`) the pack uses, all of which must still be in the file. `game library` and the editor's library panel write it; no two packs may claim the same file or autoload entry, and a pack naming a plugin not listed under `plugins:` is refused with a hint to run `game plugin add`. |
 
 `Parse` refuses unknown fields, other versions, a trailing YAML document, duplicate names, actions an axis reads but nobody declares, a main scene that is not autoloaded, paths that leave the project, targets of another platform, values out of range, and asset targets that write the same file, write over `game.yaml` or a file a target reads, or write where another target's scan reads, and says which field is wrong. `Encode` validates a `File` and writes 2-space YAML in a fixed key order that `Parse` reads back unchanged. A person may write the file in any YAML style and with comments; `game project fmt` rewrites it in the canonical form, which keeps no comments.
 
@@ -312,9 +315,22 @@ go tool game project targets [dir]
 
 `dir` is the project root, the current directory when left out. Inside a project, `go tool game project` runs the same command without an installed `nsgo`. A failed check exits with 1, and a wrong call, such as `-check` with `check` or `targets`, or `-check` after the verb, with 2.
 
+## Migrating from version 1 to version 2
+
+`game.yaml` version 2 replaces `editor.plugins` (a bare list of plugin names) with the top-level `plugins:` list of `{name, module}` entries, and removes the `editor:` section. `project.Parse` still reads a version 1 file and upgrades it in memory: the `editor` section goes, and each name under `editor.plugins` becomes a `plugins:` entry wired by hand in the project's own module, taken to be the project's `id` since `Parse` has no `go.mod` to read. It refuses the same mistakes in a version 1 file as before, such as an unknown field or a top-level `plugins:`, and `project.Encode`, the editor's Save and every tool that writes `game.yaml` write version 2. `game check` skips the generated plugin files for a version 1 file. Version 1 support is for projects not yet migrated and for templates pinned to an engine that reads only version 1; `game migrate` rewrites the file with each plugin's real module.
+
+Run `go tool game migrate [dir]` to upgrade a project in place:
+
+```sh
+go tool game migrate           # upgrades ./game.yaml in place to canonical v2
+go tool game migrate -check    # exits 1 in CI if game.yaml is still v1
+```
+
+For each name in `editor.plugins`, `game migrate` looks for an imported Go module whose `plugin.yaml` declares that name and records its module path; otherwise it records the project's own module path from `go.mod` (a hand-wired plugin). The emptied `editor` section is dropped, and running `game migrate` again on a version 2 file is a no-op. If your project previously generated `editor.go` with a hand-written `var editorPlugins []editor.Plugin`, remove that declaration from `editor.go` and run `go tool game plugin sync` so `editor_plugins_gen.go` owns the slice.
+
 ## In the editor
 
-`Editor.OpenProject(path)` opens a `game.yaml`, or the directory holding one, and the main scene it names, and empties the undo history. `EditProject(label, edit)` changes a copy of the project and keeps it when it validates, as one undoable step. `SaveProject()` writes the project in canonical form and syncs the `nsgo.yaml` beside it. The toolbar's Save button saves the project when it was edited, before the scene and even when the scene has no file to save to, and leaves an unedited `game.yaml` as written, comments included. `SetPluginEnabled(name, on)` adds a plugin to `editor.plugins` or removes it as such a step. With `Editor.ProjectAssets` set, opening a project makes the editor's resolver a `project.Resolver` over its directory, so its scenes draw its own atlases, and `OpenProjectScene(path, scene)` opens the project with another of its scenes in place of the main one. `go tool game editor <dir>` opens a project from the command line that way, through the project's own editor command when it has one (`game generate editor`, see [Command Line](cli.md#generate)). `MoveFile(from, to)` moves a file of the project and rewrites the references to it (see Stable references below).
+`Editor.OpenProject(path)` opens a `game.yaml`, or the directory holding one, and the main scene it names, and empties the undo history. `EditProject(label, edit)` changes a copy of the project and keeps it when it validates, as one undoable step. `SaveProject()` writes the project in canonical form and syncs the `nsgo.yaml` beside it. The toolbar's Save button saves the project when it was edited, before the scene and even when the scene has no file to save to, and leaves an unedited `game.yaml` as written, comments included. `SetPluginEnabled(name, on)` adds a plugin entry to `plugins:` or removes it as such a step without touching generated plugin files, so turning a plugin off and hitting Undo requires no rebuild (run `game plugin sync` afterwards when you want `plugins_gen.go` and `editor_plugins_gen.go` updated). With `Editor.ProjectAssets` set, opening a project makes the editor's resolver a `project.Resolver` over its directory, so its scenes draw its own atlases, and `OpenProjectScene(path, scene)` opens the project with another of its scenes in place of the main one. `go tool game editor <dir>` opens a project from the command line that way, through the project's own editor command when it has one (`game generate editor`, see [Command Line](cli.md#generate)). `MoveFile(from, to)` moves a file of the project and rewrites the references to it (see Stable references below).
 
 ## Game brief
 

@@ -72,7 +72,7 @@ func setupLiveProblemFixture(t *testing.T) (*editor.Editor, string) {
 	t.Helper()
 	dir := t.TempDir()
 	writeFixtureFiles(t, dir, map[string]string{
-		project.FileName: `version: 1
+		project.FileName: `version: 2
 name: DungeonRun
 id: dev.example.dungeonrun
 appVersion: 1.0.0
@@ -856,7 +856,7 @@ connections:
     handler: open
 `
 	writeFixtureFiles(t, dir, map[string]string{
-		project.FileName: `version: 1
+		project.FileName: `version: 2
 name: RenameParity
 id: dev.example.renameparity
 appVersion: 1.0.0

@@ -7,7 +7,7 @@ import (
 )
 
 func TestL10nSectionRoundTripCloneAndPathRefs(t *testing.T) {
-	src := `version: 1
+	src := `version: 2
 name: Voice Game
 id: dev.example.voicegame
 appVersion: 0.1.0
@@ -73,7 +73,7 @@ l10n:
 		"l10n:\n  assetManifests:\n    - assets.yaml\n    - assets.yaml\n",
 		"l10n:\n  unknownField: true\n",
 	}
-	const head = "version: 1\nname: Voice Game\nid: dev.example.voicegame\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	const head = "version: 2\nname: Voice Game\nid: dev.example.voicegame\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
 	for _, tc := range badCases {
 		if _, err := project.Parse([]byte(head + tc)); err == nil {
 			t.Errorf("expected error for:\n%s", tc)

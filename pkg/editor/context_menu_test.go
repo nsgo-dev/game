@@ -559,7 +559,7 @@ layers:
 func TestObjectContextMenuForeignOverridesDynamicShortcutsModalAndLifecycleGuards(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		"game.yaml": `version: 1
+		"game.yaml": `version: 2
 name: Override Menu
 id: dev.example.overridemenu
 appVersion: 1.0.0

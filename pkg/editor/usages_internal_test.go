@@ -10,7 +10,7 @@ import (
 func TestUsagePreviewCacheAvoidsDiskRereadAcrossKeystrokes(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		"game.yaml": `version: 1
+		"game.yaml": `version: 2
 name: Cache Test
 id: dev.example.cache
 appVersion: 1.0.0

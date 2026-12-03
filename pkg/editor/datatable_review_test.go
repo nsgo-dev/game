@@ -104,7 +104,7 @@ func openShopReviewFixture(t *testing.T) (*editor.Editor, string, string, []byte
 	if err := os.WriteFile(filepath.Join(scenesDir, "level_01.scene.yaml"), []byte("version: 2\nname: level_01\nvirtualWidth: 320\nvirtualHeight: 180\nlayers:\n  - name: main\n    objects: []\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 1\nname: dungeon-run\nid: dev.nsgo.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 320\n  height: 180\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 2\nname: dungeon-run\nid: dev.nsgo.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 320\n  height: 180\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	dataDir := filepath.Join(dir, "data")
@@ -645,7 +645,7 @@ func TestDataTableReviewHardeningEdgeCases(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(scenesDir, "level_01.scene.yaml"), []byte("version: 2\nname: level_01\nvirtualWidth: 320\nvirtualHeight: 180\nlayers:\n  - name: main\n    objects: []\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 1\nname: edge-test\nid: dev.nsgo.edgetest\nappVersion: 0.1.0\nwindow:\n  width: 320\n  height: 180\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 2\nname: edge-test\nid: dev.nsgo.edgetest\nappVersion: 0.1.0\nwindow:\n  width: 320\n  height: 180\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

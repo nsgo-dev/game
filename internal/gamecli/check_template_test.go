@@ -124,7 +124,7 @@ func TestTemplateResidueKeepAndOtherOrigins(t *testing.T) {
 		return b
 	}
 	gameYAML := func(origin string) []byte {
-		return []byte("version: 1\nname: Shmup Game\nid: dev.example.bulletgarden\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\norigin: " + origin + "\n")
+		return []byte("version: 2\nname: Shmup Game\nid: dev.example.bulletgarden\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\norigin: " + origin + "\n")
 	}
 	files := fstest.MapFS{
 		"README.md":       {Data: read("README.md")},
@@ -184,7 +184,7 @@ func TestTemplateResidueKeepAndOtherOrigins(t *testing.T) {
 }
 
 func TestOriginRefusesUnknownKeepWithItsLine(t *testing.T) {
-	_, err := project.Parse([]byte("version: 1\nname: Game\nid: dev.example.game\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\norigin:\n  kind: template\n  source: github.com/nsgo-dev/game/template\n  keep: [readme, wat]\n"))
+	_, err := project.Parse([]byte("version: 2\nname: Game\nid: dev.example.game\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\norigin:\n  kind: template\n  source: github.com/nsgo-dev/game/template\n  keep: [readme, wat]\n"))
 	var le *loaderr.Error
 	if !errors.As(err, &le) {
 		t.Fatalf("err = %v, want a *loaderr.Error", err)

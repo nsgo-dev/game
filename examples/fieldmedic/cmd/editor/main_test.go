@@ -46,7 +46,7 @@ func TestNewRefusesAProjectListingPluginsItLacks(t *testing.T) {
 			t.Fatal(err)
 		}
 		if name == "game.yaml" {
-			data = []byte(strings.Replace(string(data), "plugins: [health]", "plugins: [health, terrain]", 1))
+			data = append(data, []byte("  - name: terrain\n    module: example.com/terrain\n")...)
 		}
 		path := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

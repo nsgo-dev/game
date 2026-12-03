@@ -13,8 +13,8 @@ import (
 
 func TestModelPreviewPausedOrbitDoesNotRebuildRenderer(t *testing.T) {
 	dir := t.TempDir()
-	gameYAML := "version: 1\nname: SkinnedOrbit\nid: dev.example.skinnedorbit\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: room\n  scenes:\n    - name: room\n      path: scenes/room.scene.yaml\n"
-	nsgoYAML := "version: 1\nname: SkinnedOrbit\n"
+	gameYAML := "version: 2\nname: SkinnedOrbit\nid: dev.example.skinnedorbit\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: room\n  scenes:\n    - name: room\n      path: scenes/room.scene.yaml\n"
+	nsgoYAML := "version: 2\nname: SkinnedOrbit\n"
 	if err := os.MkdirAll(filepath.Join(dir, "scenes"), 0o755); err != nil {
 		t.Fatal(err)
 	}

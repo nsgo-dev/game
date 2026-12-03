@@ -328,7 +328,7 @@ func TestViewport3DLoadsHDRSkyFromProject(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "scenes", "hdr.scene.yaml"), sceneBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gameYAML := "version: 1\nname: HDRTest\nid: dev.example.hdrtest\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: hdr\n  scenes:\n    - name: hdr\n      path: scenes/hdr.scene.yaml\n"
+	gameYAML := "version: 2\nname: HDRTest\nid: dev.example.hdrtest\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: hdr\n  scenes:\n    - name: hdr\n      path: scenes/hdr.scene.yaml\n"
 	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}

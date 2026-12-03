@@ -111,7 +111,7 @@ func TestInstallResourceKindAndBusEffectEndToEnd(t *testing.T) {
 	}
 
 	// Load and run the same plugin bus effect via game.yaml (project.Parse).
-	projDoc := []byte(`version: 1
+	projDoc := []byte(`version: 2
 name: Demo
 id: dev.nsgo.demo
 appVersion: 0.1.0

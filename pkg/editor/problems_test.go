@@ -64,7 +64,7 @@ const fixtureAtlasJSON = `{
 }
 `
 
-const fixtureProjectYAML = `version: 1
+const fixtureProjectYAML = `version: 2
 name: Fixture
 id: dev.example.fixture
 appVersion: 1.0.0
@@ -311,7 +311,7 @@ func TestProblemsPanelPressSelectsNonSceneInFileBrowser(t *testing.T) {
 // matches assetcheck.CheckWith using that registry.
 func TestProblemsParityWithGameCheck(t *testing.T) {
 	dir := t.TempDir()
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: Parity
 id: dev.example.parity
 appVersion: 1.0.0
@@ -432,7 +432,7 @@ func TestProblemsProjectCheckIssues(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: PackCheck
 id: dev.example.packcheck
 appVersion: 1.0.0

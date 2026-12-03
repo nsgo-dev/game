@@ -15,11 +15,11 @@ func TestTitleBarDefaultsHiddenAndSystemRestores(t *testing.T) {
 	if got := nilFile.TitleBar(); got != core.TitleBarHidden {
 		t.Fatalf("nil file title bar = %v, want hidden", got)
 	}
-	omitted := MustParse([]byte("version: 1\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\n"))
+	omitted := MustParse([]byte("version: 2\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\n"))
 	if got := omitted.TitleBar(); got != core.TitleBarHidden {
 		t.Fatalf("default title bar = %v, want hidden", got)
 	}
-	explicitHiddenSrc := []byte("version: 1\nname: G\nid: dev.example.g\nappVersion: \"1\"\nwindow:\n  width: 1\n  height: 1\n  titleBar: hidden\n")
+	explicitHiddenSrc := []byte("version: 2\nname: G\nid: dev.example.g\nappVersion: \"1\"\nwindow:\n  width: 1\n  height: 1\n  titleBar: hidden\n")
 	explicitHidden := MustParse(explicitHiddenSrc)
 	if got := explicitHidden.TitleBar(); got != core.TitleBarHidden {
 		t.Fatalf("explicit hidden title bar = %v, want hidden", got)
@@ -32,7 +32,7 @@ func TestTitleBarDefaultsHiddenAndSystemRestores(t *testing.T) {
 		t.Fatalf("hidden round-trip mismatch:\ngot:\n%s\nwant:\n%s", encodedHidden, explicitHiddenSrc)
 	}
 
-	systemSrc := []byte("version: 1\nname: G\nid: dev.example.g\nappVersion: \"1\"\nwindow:\n  width: 1\n  height: 1\n  titleBar: system\n")
+	systemSrc := []byte("version: 2\nname: G\nid: dev.example.g\nappVersion: \"1\"\nwindow:\n  width: 1\n  height: 1\n  titleBar: system\n")
 	system := MustParse(systemSrc)
 	if got := system.TitleBar(); got != core.TitleBarDefault {
 		t.Fatalf("system title bar = %v, want default", got)
@@ -45,7 +45,7 @@ func TestTitleBarDefaultsHiddenAndSystemRestores(t *testing.T) {
 		t.Fatalf("system round-trip mismatch:\ngot:\n%s\nwant:\n%s", encodedSystem, systemSrc)
 	}
 
-	if _, err := Parse([]byte("version: 1\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1, titleBar: custom}\n")); err == nil {
+	if _, err := Parse([]byte("version: 2\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1, titleBar: custom}\n")); err == nil {
 		t.Fatal("Parse accepted invalid window.titleBar")
 	} else {
 		le, ok := loaderr.As(err)
@@ -55,7 +55,7 @@ func TestTitleBarDefaultsHiddenAndSystemRestores(t *testing.T) {
 	}
 }
 
-const runtimeYAML = `version: 1
+const runtimeYAML = `version: 2
 name: Demo
 id: dev.nsgo.demo
 appVersion: 0.1.0

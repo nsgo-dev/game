@@ -28,7 +28,7 @@ func TestReviewMacOSScreenshots(t *testing.T) {
 		return b
 	}
 
-	writeFile("game.yaml", `version: 1
+	writeFile("game.yaml", `version: 2
 name: dungeon-run
 id: dev.nsgo.dungeon-run
 appVersion: 1.0.0

@@ -80,7 +80,7 @@ func writeReviewConflictFile(t *testing.T, p, content string) {
 func newReviewConflictFixture(t *testing.T) (*editor.Editor, string) {
 	t.Helper()
 	dir := t.TempDir()
-	writeReviewConflictFile(t, filepath.Join(dir, "game.yaml"), `version: 1
+	writeReviewConflictFile(t, filepath.Join(dir, "game.yaml"), `version: 2
 name: conflict-demo
 id: dev.nsgo.conflict-demo
 appVersion: 1.0.0

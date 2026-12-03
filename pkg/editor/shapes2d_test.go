@@ -410,7 +410,7 @@ func TestPluginToolReceivesDragAndHoverCallbacksWithCanvasCoords(t *testing.T) {
 	var events []event
 
 	dir := writeEditorProject(t)
-	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(projectYAML+"editor:\n  plugins: [handles]\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(projectYAML+"plugins:\n  - name: handles\n    module: example.com/handles\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

@@ -142,7 +142,7 @@ func TestGameYAMLAssets(t *testing.T) {
 
 func TestGameYAMLThatDoesNotParse(t *testing.T) {
 	fsys := project()
-	fsys["game.yaml"] = &fstest.MapFile{Data: []byte("version: 1\nautoload:\n  scenes:\n    - name: room\n      path: scenes/room.scene.yaml\n")}
+	fsys["game.yaml"] = &fstest.MapFile{Data: []byte("version: 2\nautoload:\n  scenes:\n    - name: room\n      path: scenes/room.scene.yaml\n")}
 	p := scan(t, fsys)
 	if got := checkList(p); len(got) != 1 || !strings.HasPrefix(got[0], "game.yaml:1: project: ") {
 		t.Fatalf("problems: %v", got)

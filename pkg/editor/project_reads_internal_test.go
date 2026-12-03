@@ -19,7 +19,7 @@ import (
 // TestMoveFileWaitsForTheProblemCheckToLetGoOfTheProject moves a directory, and undoes the move, while the background problem check holds a file inside it open: the move cancels the check and waits for it to close the file before renaming the directory, which Windows refuses while any file below it is open, and the check runs again afterwards.
 func TestMoveFileWaitsForTheProblemCheckToLetGoOfTheProject(t *testing.T) {
 	dir := t.TempDir()
-	gameYAML := "version: 1\nname: Hold\nid: dev.example.hold\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\n"
+	gameYAML := "version: 2\nname: Hold\nid: dev.example.hold\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\n"
 	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}

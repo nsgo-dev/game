@@ -19,7 +19,7 @@ import (
 // design/editor/AskInPlace.dc.html, Checkpoints.dc.html, and Spec.dc.html.
 func TestHistoryPanelMacOSScreenshots(t *testing.T) {
 	dir := t.TempDir()
-	projYAML := "version: 1\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
+	projYAML := "version: 2\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
 	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(projYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}

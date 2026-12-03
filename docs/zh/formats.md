@@ -18,10 +18,10 @@
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 项目根目录的 `game.yaml` | `version: 1` | `project.Parse`、`project.Encode` | [项目文件](project.md)；Schema 为 `https://nsgo.games/schemas/game.v1.json`（音频总线效果亦支持由 `sound.RegisterEffect` 提供的 `custom` 分支 `{type: <插件>.<名称>, params: {...}}`） |
+| 项目根目录的 `game.yaml` | `version: 2`，或 `version: 1`（读取后在内存中升级） | `project.Parse`、`project.Encode` | [项目文件](project.md)；Schema 为 `https://nsgo.games/schemas/game.v1.json`、`https://nsgo.games/schemas/game.v2.json`（音频总线效果亦支持由 `sound.RegisterEffect` 提供的 `custom` 分支 `{type: <插件>.<名称>, params: {...}}`） |
 
 ```yaml
-version: 1
+version: 2
 name: Cave Run
 id: dev.nsgo.game.examples.caverun
 appVersion: 0.1.0

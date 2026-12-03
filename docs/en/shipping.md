@@ -14,7 +14,7 @@ In a project made with `game new`, `game.yaml` owns the name, identifier, player
 
 <!-- shipping-project: game.yaml -->
 ```yaml
-version: 1
+version: 2
 name: My Game
 id: com.example.mygame
 appVersion: 1.0.0

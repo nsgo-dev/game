@@ -44,7 +44,7 @@ type Options struct {
 	DataTables *datatable.Registry
 	// Custom registers custom screen widget builders by kind (ScreenBuildOptions.Custom) so -check reports unregistered custom screen node kinds.
 	Custom map[string]func(gameui.ScreenNodeDoc) gameui.CustomWidget
-	// Plugins are the editor plugins built into the command, which a project turns on under editor.plugins in its game.yaml.
+	// Plugins are the editor plugins built into the command, which a project turns on under plugins: in its game.yaml.
 	Plugins []editor.Plugin
 	// AppName is the editor's name in its window title (editor.Editor.AppName); empty means the editor's default.
 	AppName string

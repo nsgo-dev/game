@@ -277,7 +277,7 @@ func newAssetGenTestProject(t *testing.T) (*editor.Editor, string) {
 	if err := os.WriteFile(filepath.Join(dir, project.NSGoFileName), []byte("name: dungeon-run\nid: dev.example.dungeon\nversion: 0.1.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gameYAML := `version: 1
+	gameYAML := `version: 2
 name: dungeon-run
 id: dev.example.dungeon
 appVersion: 0.1.0

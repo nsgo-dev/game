@@ -129,7 +129,7 @@ func TestCloneKeepsNewAudioEffects(t *testing.T) {
 }
 
 func TestProjectAudioEffectsRoundTripSidechainAndUnknownFields(t *testing.T) {
-	const header = "version: 1\nname: Demo\nid: dev.nsgo.demo\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	const header = "version: 2\nname: Demo\nid: dev.nsgo.demo\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
 	validYAML := header + `audio:
   buses:
     - name: dialogue

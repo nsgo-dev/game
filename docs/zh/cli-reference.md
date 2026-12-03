@@ -314,6 +314,32 @@ go tool game project [flags] check|fmt|sync|targets [dir]
 | --- | --- | --- |
 | `-check` |  | with fmt, fail unless game.yaml is in canonical form, and with sync, fail unless nsgo.yaml agrees with game.yaml, without rewriting either |
 
+## game migrate
+
+Upgrade a version 1 game.yaml to version 2, moving editor.plugins into top-level plugins:.
+
+```sh
+go tool game migrate [flags] [dir | game.yaml]
+```
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-check` |  | exit 1 if game.yaml needs migration without modifying it |
+| `-in string` |  | project directory or game.yaml path (alternative to the positional argument; defaults to the current directory) |
+
+## game plugin
+
+Add, remove, list or sync Go plugins declared in game.yaml.
+
+```sh
+go tool game plugin [flags] add <module>[@version] | remove <name> | list | sync [-check]
+```
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-check` |  | for sync, exit 1 when generated plugin files are stale without writing them |
+| `-project string` | `.` | project directory holding game.yaml and go.mod |
+
 ## game dev
 
 Run the game with nsgo dev, reloading its assets in the running game when they are saved.

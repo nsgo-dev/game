@@ -50,7 +50,7 @@ layers:
 
 	// Valid baked files pass with zero problems.
 	goodFS := fstest.MapFS{
-		"game.yaml":               {Data: []byte("version: 1\nname: ProbeCheck\nid: dev.example.probes\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\n")},
+		"game.yaml":               {Data: []byte("version: 2\nname: ProbeCheck\nid: dev.example.probes\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\n")},
 		"scenes/room.scene.yaml":  {Data: []byte(sceneYAML)},
 		"probes/room.hdr":         {Data: hdrBuf.Bytes()},
 		"probes/room.probes.yaml": {Data: gridYAML},
@@ -65,7 +65,7 @@ layers:
 
 	// Corrupt HDR cubemap and corrupt light probe YAML are reported against their files.
 	badFS := fstest.MapFS{
-		"game.yaml":               {Data: []byte("version: 1\nname: ProbeCheck\nid: dev.example.probes\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\n")},
+		"game.yaml":               {Data: []byte("version: 2\nname: ProbeCheck\nid: dev.example.probes\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\n")},
 		"scenes/room.scene.yaml":  {Data: []byte(sceneYAML)},
 		"probes/room.hdr":         {Data: []byte("not an hdr")},
 		"probes/room.probes.yaml": {Data: []byte("version: 1\nunknownKey: 1\n")},

@@ -25,7 +25,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-const buildReleaseScreenshotGameYAML = `version: 1
+const buildReleaseScreenshotGameYAML = `version: 2
 name: dungeon-run
 id: dev.dungeonrun.game
 appVersion: 0.4.0

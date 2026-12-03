@@ -10,7 +10,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/project"
 )
 
-const presetFeaturesYAML = `version: 1
+const presetFeaturesYAML = `version: 2
 name: Demo
 id: dev.nsgo.demo
 appVersion: 0.1.0
@@ -29,7 +29,7 @@ export:
       features: [mobile]
 `
 
-const presetOverridesYAML = `version: 1
+const presetOverridesYAML = `version: 2
 name: Cave Run
 id: dev.nsgo.caverun
 appVersion: 1.0.0
@@ -180,7 +180,7 @@ func TestFileForMergesOverridesInFeatureOrder(t *testing.T) {
 	}
 
 	// Later feature wins when two features override the same field.
-	f2 := project.MustParse([]byte(`version: 1
+	f2 := project.MustParse([]byte(`version: 2
 name: Order
 id: dev.nsgo.order
 appVersion: 1.0.0
@@ -243,7 +243,7 @@ func TestPresetFeatureFieldsRefused(t *testing.T) {
 }
 
 func TestOverridesValidationRefusesUnknownFeaturesAndFields(t *testing.T) {
-	base := `version: 1
+	base := `version: 2
 name: Demo
 id: dev.nsgo.demo
 appVersion: 0.1.0

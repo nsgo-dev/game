@@ -191,3 +191,25 @@ if !m.SupportsPlatform("web") {
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/plugin.v1.json
 ```
+
+## 在游戏项目中使用插件
+
+项目在版本 2 的 `game.yaml` 顶层 `plugins:` 下用 `{name, module}` 条目声明启用的插件，版本完全由 `go.mod` 解析：
+
+```yaml
+version: 2
+plugins:
+  - name: healthkit
+    module: example.com/healthkit
+```
+
+使用 `game plugin` 管理项目插件（见 [命令行工具](cli.md#plugin) 与 [项目文件](project.md#从版本-1-迁移到版本-2)）：
+
+```sh
+go tool game plugin add example.com/healthkit@v0.2.0
+go tool game plugin list
+go tool game plugin sync
+go tool game plugin remove healthkit
+```
+
+`game plugin add` 会运行 `go get`、读取该模块的 `plugin.yaml`（校验 `api`、`engine`、`requires` 与 `conflicts`）、更新 `game.yaml`、通过 `go get -tool` 注册 `entries.cli` 工具并执行 `game plugin sync`。`game plugin sync` 根据 `game.yaml` 与已安装模块的 `plugin.yaml` 生成 `plugins_gen.go`（`runtimePlugins []gameplugin.Plugin`）与 `editor_plugins_gen.go`（`//go:build gameeditor`，`editorPlugins []editor.Plugin`）；当生成文件缺失或过期时，`game check` 会直接报错提示重新同步。

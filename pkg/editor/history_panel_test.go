@@ -42,7 +42,7 @@ func buildHistoryAcceptanceScene() *sceneformat.SceneDoc {
 // Also verifies day grouping, saved markers, All/You/Agent filter tabs, and ⌘Y / toolbar tooltip.
 func TestHistoryPanelAcceptancePreviewAndNonDestructiveRestore(t *testing.T) {
 	dir := t.TempDir()
-	projYAML := "version: 1\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
+	projYAML := "version: 2\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
 	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(projYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestHistoryPanelAcceptancePreviewAndNonDestructiveRestore(t *testing.T) {
 // Set NSGO_HISTORY_SCREENSHOT_DIR=/tmp/history-shots to export PNGs for visual inspection.
 func TestHistoryPanelScreenshots(t *testing.T) {
 	dir := t.TempDir()
-	projYAML := "version: 1\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
+	projYAML := "version: 2\nname: dungeon-run\nid: dev.example.dungeonrun\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
 	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(projYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +415,7 @@ func TestHistoryPanelScreenshots(t *testing.T) {
 // Dark <-> Light and EN <-> ZH switches must update cleanly in place.
 func TestHistoryPanelZeroRemountFocusAndLiveThemeSwitch(t *testing.T) {
 	dir := t.TempDir()
-	projYAML := "version: 1\nname: remount-check\nid: dev.example.remount\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
+	projYAML := "version: 2\nname: remount-check\nid: dev.example.remount\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: level_01\n  scenes:\n    - name: level_01\n      path: scenes/level_01.scene.yaml\n"
 	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte(projYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}

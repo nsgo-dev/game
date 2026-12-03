@@ -19,6 +19,7 @@ import (
 
 	"github.com/nsgo-dev/game/internal/semver"
 	"github.com/nsgo-dev/game/internal/yamlzero"
+	"github.com/nsgo-dev/game/pkg/gameplugin/manifest"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/nsgo/core"
@@ -29,14 +30,17 @@ import (
 const FileName = "game.yaml"
 
 // CurrentVersion is the project file schema version this package reads and writes.
-const CurrentVersion = 1
+const CurrentVersion = 2
 
-// SchemaURL is where the JSON Schema of version 1 project files (game.yaml) is published.
-const SchemaURL = "https://nsgo.games/schemas/game.v1.json"
+// SchemaURL is where the JSON Schema of version 2 project files (game.yaml) is published.
+const SchemaURL = "https://nsgo.games/schemas/game.v2.json"
+
+// SchemaURLV1 is where the JSON Schema of version 1 project files is published; Parse still reads them (FileVersion1).
+const SchemaURLV1 = "https://nsgo.games/schemas/game.v1.json"
 
 // File is the root of a versioned game.yaml project file.
 type File struct {
-	// Version is the schema version; it must equal CurrentVersion (1).
+	// Version is the schema version; it must equal CurrentVersion (2).
 	Version int `yaml:"version" schema:"required"`
 	// Name is the game's display name, which nsgo.yaml's name follows.
 	Name string `yaml:"name" schema:"required"`
@@ -64,8 +68,8 @@ type File struct {
 	Autoload *Autoload `yaml:"autoload,omitempty"`
 	// Export holds the build output directory and the export presets per platform, which nsgo.yaml's build section follows; nil leaves nsgo.yaml without them.
 	Export *Export `yaml:"export,omitempty"`
-	// Editor holds the scene editor's settings for this project; nil uses its defaults.
-	Editor *Editor `yaml:"editor,omitempty"`
+	// Plugins lists the Go plugins enabled for this project, in activation order. Each entry records the plugin's name and Go module path; its version is whatever go.mod requires.
+	Plugins []Plugin `yaml:"plugins,omitempty"`
 	// Assets declares the atlases, textures, audio, fonts, models and asset manifest game assets builds; nil declares none.
 	Assets *Assets `yaml:"assets,omitempty"`
 	// Navigation holds the settings and agent types game navmesh bakes a scene's navigation meshes with (see the navbake3d package); nil bakes one agent type called DefaultNavAgent with the default settings.
@@ -1085,10 +1089,12 @@ func parseByteSize(raw string) (int64, error) {
 	return num * mult, nil
 }
 
-// Editor is the scene editor's settings for one project.
-type Editor struct {
-	// Plugins names the editor plugins the scene editor turns on for this project, in the order their panels and tools appear. A plugin is Go code built into the editor binary (editor.Plugin), so this list only turns plugins on; each name is unique and has no spaces or control characters.
-	Plugins []string `yaml:"plugins,omitempty,flow"`
+// Plugin enables one Go plugin for the project. A listed plugin is on, and the order of File.Plugins is its activation order in the runtime and editor. Its version is whatever go.mod requires and is not recorded here.
+type Plugin struct {
+	// Name uniquely identifies the plugin: 1 to 64 lower-case ASCII letters, digits and '-', starting with a letter or digit.
+	Name string `yaml:"name" schema:"required,minLength=1"`
+	// Module is the Go module path providing the plugin, or the project's own module path for a plugin wired by hand.
+	Module string `yaml:"module" schema:"required,minLength=1"`
 }
 
 // DefaultNavAgent names the agent type game navmesh bakes for when game.yaml declares none.
@@ -1146,7 +1152,7 @@ const (
 // PackKinds are the kinds a Pack may have, in the order the tools list them.
 var PackKinds = []string{PackAsset, PackPlugin, PackTemplate}
 
-// Pack is one library pack installed into the project. Its files are Dir joined with each of Files, and Scenes, Resources and Plugins name the autoload entries and editor plugins the install added, which must still be in the file; an entry or plugin the project held before the install is not the pack's and is not listed.
+// Pack is one library pack installed into the project. Its files are Dir joined with each of Files, Scenes and Resources name the autoload entries the install added (which must still be in the file; an entry the project held before the install is not the pack's and is not listed), and Plugins names the plugins from File.Plugins that the pack uses.
 type Pack struct {
 	// Name identifies the pack in its library: lower-case ASCII letters, digits and '-', starting with a letter or digit.
 	Name string `yaml:"name" schema:"required"`
@@ -1164,7 +1170,7 @@ type Pack struct {
 	Scenes []string `yaml:"scenes,omitempty,flow"`
 	// Resources names the autoload resources the install added.
 	Resources []string `yaml:"resources,omitempty,flow"`
-	// Plugins names the editor plugins the install turned on.
+	// Plugins names the plugins listed under File.Plugins that the pack uses.
 	Plugins []string `yaml:"plugins,omitempty,flow"`
 }
 
@@ -1175,6 +1181,16 @@ func (p *Pack) Paths() []string {
 		out[i] = path.Join(p.Dir, f)
 	}
 	return out
+}
+
+// FindPlugin returns the enabled plugin entry called name, or nil.
+func (f *File) FindPlugin(name string) *Plugin {
+	for i := range f.Plugins {
+		if f.Plugins[i].Name == name {
+			return &f.Plugins[i]
+		}
+	}
+	return nil
 }
 
 // FindPack returns the installed pack called name, or nil.
@@ -1193,9 +1209,9 @@ func Bool(v bool) *bool { return &v }
 // Float32 returns a pointer to v for optional fields such as Bus.Volume and Audio.Master.
 func Float32(v float32) *float32 { return &v }
 
-const fixProject = "check game.yaml against the project schema (version: 1 with name, id, appVersion, and window)"
+const fixProject = "check game.yaml against the project schema (version: 2 with name, id, appVersion, and window)"
 
-// Parse decodes a YAML project file and validates it. Unknown fields and trailing YAML documents are refused.
+// Parse decodes a YAML project file and validates it. Unknown fields and trailing YAML documents are refused. A version 1 file is read and upgraded in memory to version 2, so Encode always writes version 2: its editor section goes, and each plugin it named under editor.plugins becomes a plugins entry wired by hand in the project's own module, which Parse, having no go.mod, takes to be the project's ID. game migrate rewrites the file on disk with each plugin's real module.
 func Parse(data []byte) (*File, error) {
 	f, err := parse(data)
 	if err != nil {
@@ -1204,14 +1220,76 @@ func Parse(data []byte) (*File, error) {
 	return f, nil
 }
 
+// FileVersion1 is the version 1 project file that Parse reads and upgrades: version 2's fields except plugins, which version 1 refuses, plus the editor section that version 2 replaced with plugins.
+type FileVersion1 struct {
+	File `yaml:",inline"`
+	// Editor is the scene editor's settings, which version 2 removed.
+	Editor *EditorVersion1 `yaml:"editor,omitempty"`
+}
+
+// EditorVersion1 is version 1's editor section.
+type EditorVersion1 struct {
+	// Plugins names the editor plugins the project turns on, in the order their panels and tools appear; each becomes a version 2 plugins entry. Each name is unique and has no spaces or control characters.
+	Plugins []string `yaml:"plugins,omitempty,flow"`
+}
+
+// IsVersion1 reports whether data is a YAML mapping whose version is the integer 1, a file Parse upgrades in memory and game migrate rewrites as version 2.
+func IsVersion1(data []byte) bool {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return false
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return false
+	}
+	root := doc.Content[0]
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "version" {
+			val := root.Content[i+1]
+			return val.Kind == yaml.ScalarNode && val.ShortTag() == "!!int" && val.Value == "1"
+		}
+	}
+	return false
+}
+
+// version1Upgrade turns a decoded version 1 file into version 2: version becomes 2, the editor section goes, and each name under editor.plugins becomes a plugins entry with module ownModule, the module of a plugin wired by hand in the project.
+func version1Upgrade(v1 *FileVersion1, ownModule string) (*File, error) {
+	if len(v1.File.Plugins) > 0 {
+		return nil, loaderr.Errorf("plugins", "list version 1 plugins under editor.plugins, or run `game migrate` to upgrade game.yaml to version 2", "project: version 1 has no top-level plugins; it lists plugins under editor.plugins")
+	}
+	f := v1.File
+	f.Version = CurrentVersion
+	if v1.Editor != nil && len(v1.Editor.Plugins) > 0 {
+		if err := manifest.ValidateModulePath(ownModule); err != nil {
+			return nil, loaderr.Errorf("editor.plugins", "run `game migrate` to upgrade game.yaml to version 2 with each plugin's module", "project: cannot upgrade editor.plugins of version 1 in memory: the project's module %q: %v", ownModule, err)
+		}
+		f.Plugins = make([]Plugin, 0, len(v1.Editor.Plugins))
+		for _, name := range v1.Editor.Plugins {
+			f.Plugins = append(f.Plugins, Plugin{Name: name, Module: ownModule})
+		}
+	}
+	return &f, nil
+}
+
 func parse(data []byte) (*File, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, loaderr.Errorf("", fixProject, "project: empty project file")
 	}
+	v1 := IsVersion1(data)
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	var f File
-	if err := dec.Decode(&f); err != nil {
+	if v1 {
+		var old FileVersion1
+		if err := dec.Decode(&old); err != nil {
+			return nil, fmt.Errorf("project: decode: %w", err)
+		}
+		upgraded, err := version1Upgrade(&old, old.ID)
+		if err != nil {
+			return nil, err
+		}
+		f = *upgraded
+	} else if err := dec.Decode(&f); err != nil {
 		return nil, fmt.Errorf("project: decode: %w", err)
 	}
 	var extra any
@@ -1412,8 +1490,8 @@ func (f *File) Clone() *File {
 		}
 		c.Export = &e
 	}
-	if f.Editor != nil {
-		c.Editor = &Editor{Plugins: append([]string(nil), f.Editor.Plugins...)}
+	if f.Plugins != nil {
+		c.Plugins = slices.Clone(f.Plugins)
 	}
 	c.Assets = f.Assets.clone()
 	if f.Navigation != nil {
@@ -1463,10 +1541,13 @@ func clonePtr[T any](p *T) *T {
 	return &v
 }
 
-// Validate checks that f conforms to the version 1 schema.
+// Validate checks that f conforms to the version 2 schema.
 func Validate(f *File) error {
 	if f == nil {
 		return loaderr.Errorf("", fixProject, "project: nil project file")
+	}
+	if f.Version == 1 {
+		return loaderr.Errorf("version", "run `game migrate` to upgrade game.yaml from version 1 to version 2", "project: version 1 is no longer supported; run `game migrate` to upgrade to version %d", CurrentVersion)
 	}
 	if f.Version != CurrentVersion {
 		return loaderr.Errorf("version", fmt.Sprintf("set version: %d", CurrentVersion), "project: unsupported version %d (want %d)", f.Version, CurrentVersion)
@@ -1532,8 +1613,8 @@ func Validate(f *File) error {
 			return err
 		}
 	}
-	if f.Editor != nil {
-		if err := validateEditor(f.Editor); err != nil {
+	if len(f.Plugins) > 0 {
+		if err := validatePlugins(f.Plugins); err != nil {
 			return err
 		}
 	}
@@ -2934,17 +3015,20 @@ func cloneAssetDelivery(d *AssetDelivery) *AssetDelivery {
 	return out
 }
 
-func validateEditor(e *Editor) error {
-	seen := make(map[string]struct{}, len(e.Plugins))
-	for i, name := range e.Plugins {
-		field := fmt.Sprintf("editor.plugins[%d]", i)
-		if err := validateNameAt(field, fmt.Sprintf("editor plugin %d", i), name); err != nil {
-			return err
+func validatePlugins(plugins []Plugin) error {
+	seen := make(map[string]struct{}, len(plugins))
+	for i, p := range plugins {
+		prefix := fmt.Sprintf("plugins[%d]", i)
+		if err := manifest.ValidateName(p.Name); err != nil {
+			return loaderr.Errorf(prefix+".name", "use 1 to 64 lower-case ASCII letters, digits and '-', starting with a letter or digit", "project: plugin %d: %v", i, err)
 		}
-		if _, dup := seen[name]; dup {
-			return loaderr.Errorf(field, "remove duplicate editor plugin names", "project: editor plugin %q is listed twice", name)
+		if _, dup := seen[p.Name]; dup {
+			return loaderr.Errorf(prefix+".name", "remove duplicate plugin entries", "project: plugin %q is listed twice", p.Name)
 		}
-		seen[name] = struct{}{}
+		seen[p.Name] = struct{}{}
+		if err := manifest.ValidateModulePath(p.Module); err != nil {
+			return loaderr.Errorf(prefix+".module", "set module to a valid Go module path, such as \"example.com/healthkit\"", "project: plugin %q: %v", p.Name, err)
+		}
 	}
 	return nil
 }
@@ -3004,7 +3088,6 @@ func validatePacks(f *File) error {
 		}{
 			{"scenes", "autoload scene", p.Scenes, func(n string) bool { return f.Autoload != nil && hasEntry(f.Autoload.Scenes, n) }},
 			{"resources", "autoload resource", p.Resources, func(n string) bool { return f.Autoload != nil && hasEntry(f.Autoload.Resources, n) }},
-			{"plugins", "editor plugin", p.Plugins, func(n string) bool { return f.Editor != nil && slices.Contains(f.Editor.Plugins, n) }},
 		} {
 			for j, n := range ref.names {
 				rPath := fmt.Sprintf("%s.%s[%d]", prefix, ref.field, j)
@@ -3016,6 +3099,17 @@ func validatePacks(f *File) error {
 					return err
 				}
 			}
+		}
+		seenPlugins := make(map[string]struct{}, len(p.Plugins))
+		for j, n := range p.Plugins {
+			rPath := fmt.Sprintf("%s.plugins[%d]", prefix, j)
+			if f.FindPlugin(n) == nil {
+				return loaderr.Errorf(rPath, "run `game plugin add <module>` to add the plugin to plugins: in game.yaml", "%s: references plugin %q, which is not listed under plugins: in game.yaml (run `game plugin add <module>`)", where, n)
+			}
+			if _, dup := seenPlugins[n]; dup {
+				return loaderr.Errorf(rPath, "remove duplicate plugin references in packs[].plugins", "%s: lists plugin %q twice", where, n)
+			}
+			seenPlugins[n] = struct{}{}
 		}
 	}
 	return nil

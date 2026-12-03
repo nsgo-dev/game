@@ -278,7 +278,7 @@ func TestTerrainEditorSaveMatchesGameLoadAndRender(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "nsgo.yaml"), []byte("name: TerrainDemo\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 1\nid: dev.example.terraindemo\nname: TerrainDemo\nappVersion: 0.1.0\nwindow:\n  width: 1280\n  height: 720\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 2\nid: dev.example.terraindemo\nname: TerrainDemo\nappVersion: 0.1.0\nwindow:\n  width: 1280\n  height: 720\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "materials"), 0o755); err != nil {

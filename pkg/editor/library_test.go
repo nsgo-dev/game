@@ -122,14 +122,21 @@ func writePluginLibrary(t *testing.T) string {
 	return dir
 }
 
-// TestInstallPackTurnsItsPluginsOn installs a plugin pack: the registered plugin it names turns on, and the status bar names the one the editor lacks.
-func TestInstallPackTurnsItsPluginsOn(t *testing.T) {
-	ed := newPluginEditor(t, writePluginProject(t))
+// TestInstallPackRequiresListedPlugins refuses installing a plugin pack when game.yaml lacks a plugin it names (hinting to run game plugin add), and installs cleanly when all named plugins are listed under plugins:.
+func TestInstallPackRequiresListedPlugins(t *testing.T) {
 	lib := openLibrary(t, writePluginLibrary(t))
 	p, err := lib.Fetch(context.Background(), "health-tools")
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Without plugins listed in game.yaml, InstallPack refuses with a hint to run game plugin add.
+	edEmpty := newPluginEditor(t, writePluginProject(t))
+	if err := edEmpty.InstallPack(p); err == nil || !strings.Contains(err.Error(), "game plugin add") {
+		t.Fatalf("InstallPack without plugins = %v, want error hinting game plugin add", err)
+	}
+
+	// With both plugins listed in game.yaml, InstallPack succeeds, reports missing binary plugin paths, and RemovePack keeps plugins: intact.
+	ed := newPluginEditor(t, writePluginProject(t, "health", "paths"))
 	if err := ed.InstallPack(p); err != nil {
 		t.Fatal(err)
 	}
@@ -145,8 +152,8 @@ func TestInstallPackTurnsItsPluginsOn(t *testing.T) {
 	if err := ed.RemovePack("health-tools"); err != nil {
 		t.Fatal(err)
 	}
-	if got := ed.ActivePlugins(); got != nil {
-		t.Fatalf("after the removal ActivePlugins = %v", got)
+	if got := ed.ActivePlugins(); !slices.Equal(got, []string{"health"}) {
+		t.Fatalf("after pack removal ActivePlugins = %v, want [health] kept", got)
 	}
 }
 

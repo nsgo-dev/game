@@ -59,7 +59,7 @@ func writePlayMarksProject(t *testing.T) (string, *editor.Editor) {
 	t.Helper()
 	dir := t.TempDir()
 	writeFixtureFiles(t, dir, map[string]string{
-		project.FileName: `version: 1
+		project.FileName: `version: 2
 name: dungeon-run
 id: dev.example.dungeonrun
 appVersion: 1.0.0

@@ -7,7 +7,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"reflect"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
@@ -107,7 +108,7 @@ func (p PluginProblem) String() string {
 	return fmt.Sprintf("%s (%s)", p.Name, p.Kind)
 }
 
-// Plugin extends the scene editor with panels, component inspectors and viewport tools. Go has no portable way to load code at run time, so a plugin is Go code built into the editor binary: the binary registers it with Editor.RegisterPlugin, and a project turns it on by naming it under editor.plugins in its game.yaml (project.Editor). A registered plugin the open project does not name stays off.
+// Plugin extends the scene editor with panels, component inspectors and viewport tools. Go has no portable way to load code at run time, so a plugin is Go code built into the editor binary: the binary registers it with Editor.RegisterPlugin, and a project turns it on by naming it under plugins: in its game.yaml (project.Plugin). A registered plugin the open project does not name stays off.
 //
 // A plugin changes the scene only through the editor's methods, such as SetComponentField and MoveObject, or by executing its own Command on Editor.History, so every edit it makes can be undone.
 //
@@ -454,7 +455,7 @@ type ContextAction struct {
 	Run func(ed *Editor, t ContextRef) error
 }
 
-// RegisterPlugin makes p available to the editor. It is on while the open project names it under editor.plugins in game.yaml, or after SetPluginEnabled turns it on. RegisterPlugin refuses a name that is empty, has spaces or control characters or is already registered, an invalid Module path, an API other than gameplugin.APIVersion (ErrPluginAPIMismatch), an invalid or unsatisfied Engine constraint against the linked github.com/nsgo-dev/game version (ErrPluginEngineUnsatisfied; a "(devel)" build skips the check with a status note), a panel, inspector, tool, command, context action or agent tool without its ID/Name, title, label, component, valid Target, valid Action or function, a panel or tool ID or component name with control characters, a command or context action ID with spaces or control characters, an agent tool, context action or command with Action whose full MCP tool name ("plugin.<plugin>.<name>") is invalid or collides with another tool, an agent tool whose InputSchema is not a JSON Schema object with type "object", a panel with an unknown dock, two panels, inspectors, tools, commands, context actions or agent tools of p with the same ID/Name or component, and any command whose shortcut is invalid or clashes with an already-registered shortcut. An API mismatch or unsatisfied engine constraint is recorded so PluginProblems reports it if the open project lists p.Name. The editor keeps a copy of p's lists.
+// RegisterPlugin makes p available to the editor. It is on while the open project names it under plugins: in game.yaml, or after SetPluginEnabled turns it on. RegisterPlugin refuses a name that is empty, fails manifest.ValidateName or is already registered, an invalid Module path, an API other than gameplugin.APIVersion (ErrPluginAPIMismatch), an invalid or unsatisfied Engine constraint against the linked github.com/nsgo-dev/game version (ErrPluginEngineUnsatisfied; a "(devel)" build skips the check with a status note), a panel, inspector, tool, command, context action or agent tool without its ID/Name, title, label, component, valid Target, valid Action or function, a panel or tool ID or component name with control characters, a command or context action ID with spaces or control characters, an agent tool, context action or command with Action whose full MCP tool name ("plugin.<plugin>.<name>") is invalid or collides with another tool, an agent tool whose InputSchema is not a JSON Schema object with type "object", a panel with an unknown dock, two panels, inspectors, tools, commands, context actions or agent tools of p with the same ID/Name or component, and any command whose shortcut is invalid or clashes with an already-registered shortcut. An API mismatch or unsatisfied engine constraint is recorded so PluginProblems reports it if the open project lists p.Name. The editor keeps a copy of p's lists.
 func (e *Editor) RegisterPlugin(p Plugin) error {
 	if err := validatePluginName(p.Name); err != nil {
 		return err
@@ -904,13 +905,13 @@ func hasControl(s string) bool {
 	return strings.IndexFunc(s, unicode.IsControl) >= 0
 }
 
-// validatePluginName applies the rule project.Validate applies to the names under editor.plugins, so every registered plugin can be named there.
+// validatePluginName applies the rule project.Validate applies to the names under plugins:, so every registered plugin can be named there.
 func validatePluginName(name string) error {
 	if name == "" {
 		return errors.New("editor: plugin has no name")
 	}
-	if strings.IndexFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
-		return fmt.Errorf("editor: plugin name %q must have no spaces or control characters", name)
+	if err := manifest.ValidateName(name); err != nil {
+		return fmt.Errorf("editor: %w", err)
 	}
 	return nil
 }
@@ -924,7 +925,7 @@ func (e *Editor) RegisteredPlugins() []string {
 	return names
 }
 
-// ActivePlugins returns the names of the plugins that are on: those the open project names under editor.plugins that are registered, in the project's order. Without a project, no plugin is on.
+// ActivePlugins returns the names of the plugins that are on: those the open project names under plugins: that are registered, in the project's order. Without a project, no plugin is on.
 func (e *Editor) ActivePlugins() []string {
 	var names []string
 	for _, p := range e.activePlugins() {
@@ -944,13 +945,18 @@ func (e *Editor) PluginVersion(name string) string {
 	} else if prob, ok := e.pluginRegProblems[name]; ok {
 		mod = prob.Module
 	}
+	if mod == "" && e.Project != nil {
+		if entry := e.Project.FindPlugin(name); entry != nil {
+			mod = entry.Module
+		}
+	}
 	if mod == "" {
 		return ""
 	}
 	return e.readModuleVersion(mod)
 }
 
-// PluginProblems returns every plugin listed by the open project under editor.plugins that cannot run, in the project's order: plugins missing from this editor binary (PluginProblemMissing), plugins whose API version does not match gameplugin.APIVersion (PluginProblemAPIMismatch), and plugins whose Engine constraint is not satisfied by the linked github.com/nsgo-dev/game version (PluginProblemEngineUnsatisfied). Without an open project, it returns nil.
+// PluginProblems returns every plugin listed by the open project under plugins: that cannot run, in the project's order: plugins missing from this editor binary (PluginProblemMissing), plugins whose API version does not match gameplugin.APIVersion (PluginProblemAPIMismatch), and plugins whose Engine constraint is not satisfied by the linked github.com/nsgo-dev/game version (PluginProblemEngineUnsatisfied). Without an open project, it returns nil.
 func (e *Editor) PluginProblems() []PluginProblem {
 	if e == nil {
 		return nil
@@ -964,8 +970,15 @@ func (e *Editor) PluginProblems() []PluginProblem {
 			problems = append(problems, prob)
 			continue
 		}
+		var mod string
+		if e.Project != nil {
+			if entry := e.Project.FindPlugin(name); entry != nil {
+				mod = entry.Module
+			}
+		}
 		problems = append(problems, PluginProblem{
 			Name:   name,
+			Module: mod,
 			Kind:   PluginProblemMissing,
 			Detail: "plugin is not built into this editor",
 		})
@@ -973,7 +986,7 @@ func (e *Editor) PluginProblems() []PluginProblem {
 	return problems
 }
 
-// MissingPlugins returns the names the open project lists under editor.plugins that no registered plugin has, in the project's order: plugins this editor binary was built without. It is a thin wrapper over PluginProblems filtered to PluginProblemMissing.
+// MissingPlugins returns the names the open project lists under plugins: that no registered plugin has, in the project's order: plugins this editor binary was built without. It is a thin wrapper over PluginProblems filtered to PluginProblemMissing.
 func (e *Editor) MissingPlugins() []string {
 	var names []string
 	for _, prob := range e.PluginProblems() {
@@ -992,7 +1005,7 @@ func (e *Editor) PluginEnabled(name string) bool {
 	return e.activePlugin(name) != nil
 }
 
-// SetPluginEnabled turns the registered plugin name on or off for the open project by adding it to or removing it from editor.plugins in game.yaml, as one undoable step that SaveProject writes. A plugin turned on goes last; turning off the last one removes the editor section when nothing else is left in it, including a section the author wrote, and Undo puts it back. It returns ErrNoProject without a project, ErrPlaying while playing, and an error for a name that is not registered when turning it on; turning off a plugin the project names but this editor lacks is allowed.
+// SetPluginEnabled turns the registered plugin name on or off for the open project by adding it to or removing it from plugins: in game.yaml, as one undoable step that SaveProject writes. A plugin turned on goes last, using its registered Module (or the project's go.mod module path when unset); turning off the last one clears plugins: without touching generated plugin files, and Undo puts it back without requiring a rebuild. It returns ErrNoProject without a project, ErrPlaying while playing, and an error for a name that is not registered when turning it on; turning off a plugin the project names but this editor lacks is allowed.
 func (e *Editor) SetPluginEnabled(name string, on bool) error {
 	if e.playing {
 		return ErrPlaying
@@ -1000,12 +1013,17 @@ func (e *Editor) SetPluginEnabled(name string, on bool) error {
 	if e.Project == nil {
 		return ErrNoProject
 	}
-	if on && e.plugin(name) == nil {
+	p := e.plugin(name)
+	if on && p == nil {
 		return fmt.Errorf("editor: plugin %q is not registered (registered: %s)", name, strings.Join(e.RegisteredPlugins(), ", "))
 	}
 	listed := slices.Contains(e.projectPlugins(), name)
 	if listed == on {
 		return nil
+	}
+	var mod string
+	if on {
+		mod = e.resolvePluginModule(p)
 	}
 	label := "Turn off plugin " + name
 	if on {
@@ -1013,21 +1031,49 @@ func (e *Editor) SetPluginEnabled(name string, on bool) error {
 	}
 	return e.EditProject(label, func(f *project.File) {
 		if on {
-			if f.Editor == nil {
-				f.Editor = &project.Editor{}
-			}
-			f.Editor.Plugins = append(f.Editor.Plugins, name)
+			f.Plugins = append(f.Plugins, project.Plugin{Name: name, Module: mod})
 			return
 		}
-		f.Editor.Plugins = slices.DeleteFunc(f.Editor.Plugins, func(n string) bool { return n == name })
-		if len(f.Editor.Plugins) == 0 {
-			f.Editor.Plugins = nil
-			// An editor section left with nothing in it goes too, so game.yaml has no empty editor: {} after the last plugin is turned off.
-			if reflect.DeepEqual(*f.Editor, project.Editor{}) {
-				f.Editor = nil
-			}
+		f.Plugins = slices.DeleteFunc(f.Plugins, func(entry project.Plugin) bool { return entry.Name == name })
+		if len(f.Plugins) == 0 {
+			f.Plugins = nil
 		}
 	})
+}
+
+func (e *Editor) resolvePluginModule(p *Plugin) string {
+	if p != nil && p.Module != "" {
+		return p.Module
+	}
+	if e.ProjectPath != "" {
+		if mod := readGoModModulePath(filepath.Join(filepath.Dir(e.ProjectPath), "go.mod")); mod != "" && manifest.ValidateModulePath(mod) == nil {
+			return mod
+		}
+	}
+	if e.Project != nil && manifest.ValidateModulePath(e.Project.ID) == nil {
+		return e.Project.ID
+	}
+	return "local"
+}
+
+func readGoModModulePath(goModPath string) string {
+	data, err := os.ReadFile(goModPath)
+	if err != nil {
+		return ""
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "//") {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(line, "module "); ok {
+			fields := strings.Fields(rest)
+			if len(fields) > 0 {
+				return strings.Trim(fields[0], `"`)
+			}
+		}
+	}
+	return ""
 }
 
 // SetPluginTool makes the tool id of the plugin that is on the active viewport tool; Tool becomes ToolPlugin. Choosing another tool with SetTool, or turning the plugin off, ends it.
@@ -1369,10 +1415,14 @@ func (e *Editor) plugin(name string) *Plugin {
 }
 
 func (e *Editor) projectPlugins() []string {
-	if e.Project == nil || e.Project.Editor == nil {
+	if e.Project == nil || len(e.Project.Plugins) == 0 {
 		return nil
 	}
-	return e.Project.Editor.Plugins
+	names := make([]string, len(e.Project.Plugins))
+	for i, p := range e.Project.Plugins {
+		names[i] = p.Name
+	}
+	return names
 }
 
 func (e *Editor) readModuleVersion(modulePath string) string {
@@ -1969,7 +2019,7 @@ func (e *Editor) ensureViewModeForPluginTool(plugin, id string) {
 	}
 }
 
-// pluginComponentGizmo3D returns the ComponentGizmo3D of the first active plugin in editor.plugins order that handles component.
+// pluginComponentGizmo3D returns the ComponentGizmo3D of the first active plugin in game.yaml plugins: order that handles component.
 func (e *Editor) pluginComponentGizmo3D(component string) *ComponentGizmo3D {
 	for _, p := range e.activePlugins() {
 		for i := range p.Gizmos3D {

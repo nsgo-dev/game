@@ -1,4 +1,4 @@
-version: 1
+version: 2
 name: Field Medic
 id: dev.nsgo.game.examples.fieldmedic
 appVersion: 0.1.0
@@ -19,5 +19,6 @@ export:
     - platform: android
     - platform: web
     - platform: ios
-editor:
-  plugins: [health]
+plugins:
+  - name: health
+    module: github.com/nsgo-dev/game/examples/fieldmedic

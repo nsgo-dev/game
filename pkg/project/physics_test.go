@@ -18,7 +18,7 @@ import (
 )
 
 func TestPhysicsRoundTripAndRuntimeConfiguration(t *testing.T) {
-	const raw = `version: 1
+	const raw = `version: 2
 name: Physics Demo
 id: dev.nsgo.physdemo
 appVersion: 0.1.0
@@ -137,7 +137,7 @@ func TestPhysicsValidationRejectsInvalidSettings(t *testing.T) {
 
 func TestLoadAutoloadsRejectsMisspelledPhysicsLayerWithFileAndLine(t *testing.T) {
 	fsys := fstest.MapFS{
-		"game.yaml": &fstest.MapFile{Data: []byte(`version: 1
+		"game.yaml": &fstest.MapFile{Data: []byte(`version: 2
 name: Demo
 id: dev.nsgo.demo
 appVersion: 0.1.0
@@ -185,7 +185,7 @@ layers:
 }
 
 func TestPhysicsLDtkIntGridProjectSettingsAndSceneResolver(t *testing.T) {
-	const gameYAML = `version: 1
+	const gameYAML = `version: 2
 name: LDtk Demo
 id: dev.nsgo.ldtkdemo
 appVersion: 0.1.0

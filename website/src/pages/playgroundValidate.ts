@@ -2,7 +2,7 @@
 // Validates against the exact published schemas in website/public/schemas/ and formats
 // errors identically to pkg/loaderr ("file:line:column: field: problem; expected E; fix: F").
 
-import gameSchema from '../../public/schemas/game.v1.json'
+import gameSchema from '../../public/schemas/game.v2.json'
 import touchLayoutSchema from '../../public/schemas/touchlayout.v1.json'
 import varsSchema from '../../public/schemas/vars.v1.json'
 import type { PlaygroundSchemaId } from '../content/types'
@@ -639,7 +639,7 @@ interface JsonSchema {
 
 const PUBLISHED_SCHEMAS: Record<PlaygroundSchemaId, JsonSchema> = {
   'vars.v1': varsSchema as unknown as JsonSchema,
-  'game.v1': gameSchema as unknown as JsonSchema,
+  'game.v2': gameSchema as unknown as JsonSchema,
   'touchlayout.v1': touchLayoutSchema as unknown as JsonSchema,
 }
 

@@ -15,7 +15,7 @@ import (
 
 const testPackSHA = "0000000000000000000000000000000000000000000000000000000000000000"
 
-const packGameYAML = `version: 1
+const packGameYAML = `version: 2
 name: Dungeon
 id: dev.example.dungeon
 appVersion: 0.1.0

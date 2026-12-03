@@ -9,7 +9,7 @@ import (
 
 func TestScanLightmapSidecarRefs(t *testing.T) {
 	fsys := fstest.MapFS{
-		"game.yaml": {Data: []byte("version: 1\nname: LM\nid: dev.example.lm\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\n")},
+		"game.yaml": {Data: []byte("version: 2\nname: LM\nid: dev.example.lm\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\n")},
 		"scenes/room.scene.yaml": {Data: []byte(`version: 4
 lightmaps: scenes/room.lightmaps.yaml
 layers:

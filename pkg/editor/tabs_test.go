@@ -24,7 +24,7 @@ func writeTabbedInstanceProject(t *testing.T) (*editor.Editor, string) {
 	dir := t.TempDir()
 	atlasJSON := `{"frames":{"hero":{"frame":{"x":0,"y":0,"w":16,"h":16}},"torch":{"frame":{"x":16,"y":0,"w":16,"h":16}}},"meta":{"image":"actors.png"}}`
 	files := map[string]string{
-		project.FileName: `version: 1
+		project.FileName: `version: 2
 name: Tabbed Demo
 id: dev.nsgo.tabbed
 appVersion: 0.1.0

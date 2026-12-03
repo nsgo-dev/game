@@ -177,7 +177,7 @@ func TestAssetDrawerMacOSScreenshots(t *testing.T) {
 		"o........o", "oo.oooo.oo", "oMoMMMMoMo", ".oMRMMRMo.", "..oMMMMo..", "...o..o...",
 	}
 
-	write("game.yaml", []byte(`version: 1
+	write("game.yaml", []byte(`version: 2
 name: dungeon-run
 id: dev.nsgo.dungeonrun
 appVersion: 0.1.0

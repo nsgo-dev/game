@@ -24,7 +24,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-const mcpFixtureProject = `version: 1
+const mcpFixtureProject = `version: 2
 name: Fixture
 id: dev.example.fixture
 appVersion: 1.0.0

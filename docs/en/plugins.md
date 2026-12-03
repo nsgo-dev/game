@@ -191,3 +191,25 @@ The published JSON Schema for `plugin.yaml` is at `https://nsgo.games/schemas/pl
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/plugin.v1.json
 ```
+
+## Adding plugins to a game project
+
+Projects list enabled plugins in `game.yaml` (version 2) under top-level `plugins:` as `{name, module}` entries, with versions resolved solely by `go.mod`:
+
+```yaml
+version: 2
+plugins:
+  - name: healthkit
+    module: example.com/healthkit
+```
+
+Manage plugins from the CLI with `game plugin` (see [CLI](cli.md#plugin) and [Project](project.md#migrating-from-version-1-to-version-2)):
+
+```sh
+go tool game plugin add example.com/healthkit@v0.2.0
+go tool game plugin list
+go tool game plugin sync
+go tool game plugin remove healthkit
+```
+
+`game plugin add` runs `go get`, reads the module's `plugin.yaml` (checking `api`, `engine`, `requires`, and `conflicts`), updates `game.yaml`, registers any `entries.cli` tools via `go get -tool`, and runs `game plugin sync`. `game plugin sync` generates `plugins_gen.go` (`runtimePlugins []gameplugin.Plugin`) and `editor_plugins_gen.go` (`//go:build gameeditor`, `editorPlugins []editor.Plugin`) directly from `game.yaml` and the installed `plugin.yaml` manifests; `game check` reports when either generated file is missing or stale.

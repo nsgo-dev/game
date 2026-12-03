@@ -22,7 +22,7 @@ func TestSceneParameterAssetRefsMoveAndBindRename(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("game.yaml", "version: 1\nid: dev.example.demo\nname: Demo\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")
+	write("game.yaml", "version: 2\nid: dev.example.demo\nname: Demo\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")
 	write("models/bot.glb", "glb")
 	write("models/alt.glb", "glb")
 	write("scenes/enemy.scene.yaml", `version: 4

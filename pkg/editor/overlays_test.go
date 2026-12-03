@@ -303,13 +303,13 @@ func TestViewportOverlaysAllSevenBuiltinsAndCounts(t *testing.T) {
 }
 
 func TestViewportOverlaysPluginAndCustomRegistration(t *testing.T) {
-	dir := writePluginProject(t, "ai_debug")
+	dir := writePluginProject(t, "ai-debug")
 	ed := newPluginEditor(t, dir)
 	ed.SetCanvasSize(320, 180)
 
 	drawnCount := 0
 	if err := ed.RegisterPlugin(editor.Plugin{
-		Name: "ai_debug",
+		Name: "ai-debug",
 		API:  gameplugin.APIVersion,
 		Overlays: []editor.ViewportOverlay{
 			{

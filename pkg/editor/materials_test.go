@@ -87,7 +87,7 @@ func writeMaterialProject(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{
-		"game.yaml": "version: 1\nname: MatDemo\nid: dev.example.matdemo\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: main\n  scenes:\n    - name: main\n      path: scenes/main.scene.yaml\n",
+		"game.yaml": "version: 2\nname: MatDemo\nid: dev.example.matdemo\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: main\n  scenes:\n    - name: main\n      path: scenes/main.scene.yaml\n",
 		"scenes/main.scene.yaml": `version: 2
 name: Main
 virtualWidth: 320
@@ -674,7 +674,7 @@ func TestMaterialSymlinkContainmentAndGuards(t *testing.T) {
 	writeCheckerPNG(t, secretPNG)
 
 	projDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(projDir, "game.yaml"), []byte("version: 1\nname: SymProj\nid: dev.example.symproj\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: main\n  scenes:\n    - name: main\n      path: scenes/main.scene.yaml\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(projDir, "game.yaml"), []byte("version: 2\nname: SymProj\nid: dev.example.symproj\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: main\n  scenes:\n    - name: main\n      path: scenes/main.scene.yaml\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(projDir, "scenes"), 0o755); err != nil {
@@ -751,7 +751,7 @@ func TestMaterialSymlinkContainmentAndGuards(t *testing.T) {
 
 func TestMaterialCrossTabUndoIsolationDemoResetAndPreviewCache(t *testing.T) {
 	projDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(projDir, "game.yaml"), []byte("version: 1\nname: TabMatProj\nid: dev.example.tabmatproj\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: a\n  scenes:\n    - name: a\n      path: scenes/a.scene.yaml\n    - name: b\n      path: scenes/b.scene.yaml\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(projDir, "game.yaml"), []byte("version: 2\nname: TabMatProj\nid: dev.example.tabmatproj\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nautoload:\n  mainScene: a\n  scenes:\n    - name: a\n      path: scenes/a.scene.yaml\n    - name: b\n      path: scenes/b.scene.yaml\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(projDir, "scenes"), 0o755); err != nil {

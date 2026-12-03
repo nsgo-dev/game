@@ -22,7 +22,7 @@ import (
 func writeMinimalProjectForBrief(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	gameYAML := "version: 1\nname: Dungeon Run\nid: dev.nsgo.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	gameYAML := "version: 2\nname: Dungeon Run\nid: dev.nsgo.dungeonrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
 	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(gameYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}

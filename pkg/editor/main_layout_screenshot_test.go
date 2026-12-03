@@ -10,7 +10,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-const mainLayoutProjectYAML = `version: 1
+const mainLayoutProjectYAML = `version: 2
 name: Dungeon
 id: dev.example.dungeon
 appVersion: 1.0.0

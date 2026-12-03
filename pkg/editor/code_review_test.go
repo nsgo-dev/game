@@ -203,7 +203,7 @@ func setupCodeReviewProject(t *testing.T) (string, *editor.Editor) {
 		}
 	}
 	mustWrite("go.mod", "module example.com/dungeonrun\n\ngo 1.24\n")
-	mustWrite("game.yaml", "version: 1\nname: dungeon-run\nstartScene: scenes/level_02.scene.yaml\n")
+	mustWrite("game.yaml", "version: 2\nname: dungeon-run\nstartScene: scenes/level_02.scene.yaml\n")
 	mustWrite("prefabs/slime.prefab.yaml", testPrefabOriginal)
 	mustWrite("gameplay/patrol.go", testPatrolOriginal)
 

@@ -18,10 +18,10 @@ The files a game's author writes are YAML, apart from those under JSON files and
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `game.yaml` at the project's root | `version: 1` | `project.Parse`, `project.Encode` | [Project File](project.md); schema `https://nsgo.games/schemas/game.v1.json` (audio bus effects also accept a `custom` arm `{type: <plugin>.<name>, params: {...}}` backed by `sound.RegisterEffect`) |
+| `game.yaml` at the project's root | `version: 2`, or `version: 1` (read and upgraded in memory) | `project.Parse`, `project.Encode` | [Project File](project.md); schemas `https://nsgo.games/schemas/game.v1.json`, `https://nsgo.games/schemas/game.v2.json` (audio bus effects also accept a `custom` arm `{type: <plugin>.<name>, params: {...}}` backed by `sound.RegisterEffect`) |
 
 ```yaml
-version: 1
+version: 2
 name: Cave Run
 id: dev.nsgo.game.examples.caverun
 appVersion: 0.1.0

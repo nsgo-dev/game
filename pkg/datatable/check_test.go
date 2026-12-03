@@ -349,7 +349,7 @@ plurals:
 
 	t.Run("all keys present and empty cells allowed", func(t *testing.T) {
 		files := fstest.MapFS{
-			"game.yaml":       {Data: []byte("version: 1\nname: Demo\nid: dev.example.demo\n")},
+			"game.yaml":       {Data: []byte("version: 2\nname: Demo\nid: dev.example.demo\n")},
 			"locales/en.yaml": {Data: []byte(enTable)},
 			"locales/ja.yaml": {Data: []byte(jaTable)},
 			"data/items.yaml": {Data: []byte("version: 1\nrows:\n  - id: potion\n    name: item.potion.name\n    desc: \"\"\n    tags: [item.tag.heal, item.arrows, \"\"]\n  - id: empty_desc\n    name: item.potion.name\n    tags: []\n")},
@@ -370,7 +370,7 @@ rows:
       - item.tag.missing
 `
 		files := fstest.MapFS{
-			"game.yaml":       {Data: []byte("version: 1\nname: Demo\nid: dev.example.demo\n")},
+			"game.yaml":       {Data: []byte("version: 2\nname: Demo\nid: dev.example.demo\n")},
 			"locales/en.yaml": {Data: []byte(enTable)},
 			"locales/ja.yaml": {Data: []byte(jaTable)},
 			"data/items.yaml": {Data: []byte(itemsYAML)},

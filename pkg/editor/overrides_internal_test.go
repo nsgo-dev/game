@@ -12,7 +12,7 @@ import (
 func TestCountSceneInstancesCachesDiskScansAndOverlaysAllTabs(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		project.FileName: `version: 1
+		project.FileName: `version: 2
 name: Cache Demo
 id: dev.nsgo.cache
 appVersion: 0.1.0

@@ -20,7 +20,7 @@ func TestGenerateEditor(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	wantOut := []string{"components.go", "editor.go", "editor_test.go", "main.go"}
+	wantOut := []string{"components.go", "editor.go", "editor_plugins_gen.go", "editor_test.go", "main.go"}
 	for i := range wantOut {
 		wantOut[i] = filepath.Join(dir, wantOut[i])
 	}
@@ -31,9 +31,18 @@ func TestGenerateEditor(t *testing.T) {
 		t.Errorf("main.go:\n%s\nwant:\n%s", got, want)
 	}
 	src := readFile(t, dir, "editor.go")
-	for _, want := range []string{"//go:build gameeditor\n\npackage main\n", "var editorPlugins []editor.Plugin", "editorcmd.Main(editorOptions())", "editorcmd.Options{Components: Components, Plugins: editorPlugins}"} {
+	for _, want := range []string{"//go:build gameeditor\n\npackage main\n", "editorcmd.Main(editorOptions())", "editorcmd.Options{Components: Components, Plugins: editorPlugins}"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("editor.go lacks %q:\n%s", want, src)
+		}
+	}
+	if strings.Contains(src, "var editorPlugins") {
+		t.Errorf("editor.go should not declare editorPlugins:\n%s", src)
+	}
+	genPlugins := readFile(t, dir, editorPluginsGenFile)
+	for _, want := range []string{"//go:build gameeditor", pluginSyncHeader, "var editorPlugins = []editor.Plugin{}"} {
+		if !strings.Contains(genPlugins, want) {
+			t.Errorf("editor_plugins_gen.go lacks %q:\n%s", want, genPlugins)
 		}
 	}
 	if test := readFile(t, dir, "editor_test.go"); !strings.HasPrefix(test, "//go:build gameeditor\n") || !strings.Contains(test, "func TestEditorOpensTheProject(") {

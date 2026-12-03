@@ -115,7 +115,7 @@ func TestPathRefs(t *testing.T) {
 	}
 
 	// A file Parse refuses is refused.
-	if _, err := project.PathRefs([]byte("version: 1\nautoload:\n  scenes: []\n")); err == nil {
+	if _, err := project.PathRefs([]byte("version: 2\nautoload:\n  scenes: []\n")); err == nil {
 		t.Fatal("PathRefs accepted an invalid project file")
 	}
 }

@@ -10,7 +10,7 @@ import (
 
 func TestCheckSceneParametersReportsMissingDeclarationAndAsset(t *testing.T) {
 	fsys := fstest.MapFS{
-		"game.yaml": {Data: []byte("version: 1\nname: Demo\n")},
+		"game.yaml": {Data: []byte("version: 2\nname: Demo\n")},
 		"scenes/enemy.scene.yaml": {Data: []byte(`version: 4
 parameters:
   - name: speed
@@ -68,7 +68,7 @@ layers:
 
 func TestCheckInheritingBrokenBaseParameterPointsToInheritsLine(t *testing.T) {
 	fsys := fstest.MapFS{
-		"game.yaml": {Data: []byte("version: 1\nname: Demo\n")},
+		"game.yaml": {Data: []byte("version: 2\nname: Demo\n")},
 		"scenes/base.scene.yaml": {Data: []byte(`version: 4
 layers:
   - name: main

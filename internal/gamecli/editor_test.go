@@ -180,7 +180,7 @@ func TestOpenArgsOpensASavedSceneAndAnExistingClip(t *testing.T) {
 	}
 }
 
-const layeredProjectYAML = `version: 1
+const layeredProjectYAML = `version: 2
 name: Cave
 id: dev.example.cave
 appVersion: 1.0.0

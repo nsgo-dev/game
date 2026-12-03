@@ -78,7 +78,7 @@ func writeAssetDrawerFixture(t *testing.T) string {
 		}
 	}
 
-	writeFile("game.yaml", []byte(`version: 1
+	writeFile("game.yaml", []byte(`version: 2
 name: DungeonRun
 id: dev.nsgo.dungeon
 appVersion: 0.1.0
