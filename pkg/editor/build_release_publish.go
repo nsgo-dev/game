@@ -318,6 +318,8 @@ type ReleaseUploadItem struct {
 	Err               string              `json:"err,omitempty"`
 	// AppID is the mini program AppID from nsgo.yaml's miniprogram.appid for a WeChat or Douyin destination, empty for other destinations or when nsgo.yaml sets none. It is not a secret.
 	AppID string `json:"appId,omitempty"`
+	// Description is a WeChat or Douyin upload's version description (SetReleaseUploadDescription).
+	Description string `json:"description,omitempty"`
 }
 
 // ReleaseUploadReviewSnapshot is a thread-safe value copy of the Review uploads confirmation dialog state.
@@ -352,6 +354,12 @@ type ReleaseUploadRequest struct {
 	Credential       PublishCredential
 	// AppID is the mini program AppID from nsgo.yaml for a WeChat or Douyin destination, empty otherwise.
 	AppID string
+	// MiniProgramAction is what a WeChat or Douyin request asks the developer tool to do: MiniProgramUpload, the zero value, or MiniProgramPreview.
+	MiniProgramAction MiniProgramAction
+	// Description is a mini program upload's version description, at most MaxMiniProgramDescriptionLen characters.
+	Description string
+	// PreviewQRPath is where a MiniProgramPreview request writes the vendor's PNG QR image.
+	PreviewQRPath string
 }
 
 // ReleaseUploadProgress reports incremental upload progress for one artifact.
@@ -367,6 +375,8 @@ type ReleaseUploadResult struct {
 	Version     string
 	URL         string
 	Message     string
+	// QRExpiresAt is when a mini program preview's QR image stops working, when the tool reports it.
+	QRExpiresAt time.Time
 }
 
 // ReleaseUploader uploads a single user-confirmed release artifact to a store destination.
@@ -1038,6 +1048,8 @@ func (e *Editor) StorePublishCredential(dest PublishDestination, account, secret
 	e.buildRelease.uploadReview.keychainEditorOpen = false
 	e.buildRelease.rev++
 	e.buildRelease.mu.Unlock()
+	// A newer key has not been refused yet.
+	e.clearMiniProgramKeyRejected(dest)
 	e.Status = fmt.Sprintf("Saved %s credential to system keychain", dest.DisplayName())
 	e.notify()
 	return nil
@@ -1090,6 +1102,7 @@ func (e *Editor) DeletePublishCredential(dest PublishDestination) error {
 	}
 	e.buildRelease.rev++
 	e.buildRelease.mu.Unlock()
+	e.clearMiniProgramKeyRejected(dest)
 	e.notify()
 	return nil
 }
@@ -1638,10 +1651,11 @@ func (e *Editor) executeConfirmedReleaseUploads(
 		}
 		if provider, ok := miniProgramProvider(item.Destination); ok {
 			if err := ValidateMiniProgramPreflight(MiniProgramPreflight{
-				Provider:  provider,
-				AppID:     item.AppID,
-				Version:   item.Version,
-				UploadKey: secret,
+				Provider:    provider,
+				AppID:       item.AppID,
+				Version:     item.Version,
+				Description: item.Description,
+				UploadKey:   secret,
 			}); err != nil {
 				if firstErr == nil {
 					firstErr = err
@@ -1670,6 +1684,7 @@ func (e *Editor) executeConfirmedReleaseUploads(
 			SizeBytes:        item.SizeBytes,
 			ReleaseNotesPath: notesAbs,
 			AppID:            item.AppID,
+			Description:      item.Description,
 			Credential: PublishCredential{
 				Destination: item.Destination,
 				Account:     item.CredentialAccount,
@@ -1677,7 +1692,11 @@ func (e *Editor) executeConfirmedReleaseUploads(
 			},
 		}
 
+		_, mini := miniProgramProvider(item.Destination)
 		res, uerr := uploader.Upload(ctx, req, func(p ReleaseUploadProgress) {
+			if mini {
+				p.Message = scrubMiniProgramText(p.Message, []string{secret})
+			}
 			frac := clampUploadFraction(p.Fraction)
 			e.updateUploadItemLocked(run, item.Platform, func(it *ReleaseUploadItem) {
 				it.Progress = frac
@@ -1695,6 +1714,10 @@ func (e *Editor) executeConfirmedReleaseUploads(
 					it.StatusMessage = "Cancelled"
 				})
 			} else {
+				if mini {
+					uerr = errors.New(scrubMiniProgramText(uerr.Error(), []string{secret}))
+					e.noteMiniProgramUploadFailure(item.Destination, uerr.Error())
+				}
 				if firstErr == nil {
 					firstErr = uerr
 				}
@@ -1709,6 +1732,9 @@ func (e *Editor) executeConfirmedReleaseUploads(
 		}
 
 		uploadedCount++
+		if mini {
+			e.clearMiniProgramKeyRejected(item.Destination)
+		}
 		msg := res.Message
 		if msg == "" {
 			msg = "Uploaded"
@@ -1818,6 +1844,14 @@ func (defaultReleaseUploader) Upload(ctx context.Context, req ReleaseUploadReque
 	if err != nil {
 		return ReleaseUploadResult{}, err
 	}
+	redact := func(text string) string { return redactSecrets(text, secrets) }
+	_, mini := miniProgramProvider(req.Destination)
+	if mini {
+		redact = func(text string) string { return scrubMiniProgramText(text, secrets) }
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, miniProgramToolTimeout)
+		defer cancel()
+	}
 
 	bin, cmdArgs := resolveNSGoPublishCommand(projectDir, publishArgs)
 	cmd := exec.CommandContext(ctx, bin, cmdArgs...)
@@ -1832,6 +1866,7 @@ func (defaultReleaseUploader) Upload(ctx context.Context, req ReleaseUploadReque
 		lastFrac    = 0.10
 		lastURL     string
 		lastMessage string
+		qrExpiresAt time.Time
 	)
 	const maxBufferedLines = 64
 
@@ -1840,8 +1875,13 @@ func (defaultReleaseUploader) Upload(ctx context.Context, req ReleaseUploadReque
 		if cleaned == "" {
 			return
 		}
-		cleaned = redactSecrets(cleaned, secrets)
+		cleaned = redact(cleaned)
 		mu.Lock()
+		if mini {
+			if at, ok := parseMiniProgramQRExpiry(cleaned); ok {
+				qrExpiresAt = at
+			}
+		}
 		linesSeen++
 		if len(lines) >= maxBufferedLines {
 			copy(lines, lines[1:])
@@ -1896,13 +1936,17 @@ func (defaultReleaseUploader) Upload(ctx context.Context, req ReleaseUploadReque
 	capturedLines := slices.Clone(lines)
 	resultURL := lastURL
 	resultMsg := lastMessage
+	expiresAt := qrExpiresAt
 	mu.Unlock()
 
 	if runErr != nil {
 		if ctx.Err() != nil {
+			if mini && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return ReleaseUploadResult{}, fmt.Errorf("nsgo publish (%s): the developer tool did not finish within %s", req.DestinationLabel, miniProgramToolTimeout)
+			}
 			return ReleaseUploadResult{}, ctx.Err()
 		}
-		detail := formatPublishFailureMessage(capturedLines, runErr, secrets)
+		detail := redact(formatPublishFailureMessage(capturedLines, runErr, secrets))
 		return ReleaseUploadResult{}, fmt.Errorf("nsgo publish (%s): %s", req.DestinationLabel, detail)
 	}
 
@@ -1924,7 +1968,18 @@ func (defaultReleaseUploader) Upload(ctx context.Context, req ReleaseUploadReque
 		Version:     req.Version,
 		URL:         resultURL,
 		Message:     resultMsg,
+		QRExpiresAt: expiresAt,
 	}, nil
+}
+
+// parseMiniProgramQRExpiry reads the line `nsgo publish miniprogram -preview` prints with the QR image's expiry, "expires <RFC 3339 time>".
+func parseMiniProgramQRExpiry(line string) (time.Time, bool) {
+	rest, ok := strings.CutPrefix(strings.ToLower(line), "expires ")
+	if !ok {
+		return time.Time{}, false
+	}
+	at, err := time.Parse(time.RFC3339, strings.ToUpper(strings.TrimSpace(rest)))
+	return at, err == nil
 }
 
 func resolveNSGoPublishCommand(projectDir string, publishArgs []string) (string, []string) {
@@ -2055,11 +2110,30 @@ func buildNSGoPublishArgs(req ReleaseUploadRequest) ([]string, error) {
 			provider = "douyin"
 			target = "miniprogram_douyin"
 		}
-		version := strings.TrimSpace(req.Version)
-		if version == "" || strings.HasPrefix(version, "-") {
-			return nil, fmt.Errorf("editor: invalid %s mini-program version %q", provider, req.Version)
+		args := []string{"publish", "miniprogram", "-target", target}
+		switch req.MiniProgramAction {
+		case MiniProgramPreview:
+			qr := strings.TrimSpace(req.PreviewQRPath)
+			if qr == "" {
+				return nil, fmt.Errorf("editor: a %s mini-program preview needs a QR image path", provider)
+			}
+			args = append(args, "-preview", "-qr="+qr)
+		case MiniProgramUpload:
+			version := strings.TrimSpace(req.Version)
+			if !isMajorMinorPatch(version) {
+				return nil, fmt.Errorf("editor: invalid %s mini-program version %q", provider, req.Version)
+			}
+			if err := ValidateMiniProgramDescription(req.Description); err != nil {
+				return nil, err
+			}
+			args = append(args, "-version", version)
+			if desc := strings.TrimSpace(req.Description); desc != "" {
+				// The = form keeps a description that starts with a dash a value, not a flag.
+				args = append(args, "-description="+desc)
+			}
+		default:
+			return nil, fmt.Errorf("editor: unknown mini-program action %q", req.MiniProgramAction)
 		}
-		args := []string{"publish", "miniprogram", "-target", target, "-version", version}
 		if p := strings.TrimSpace(req.ArtifactPath); p != "" {
 			args = append(args, safePositionalArg(projectRelativeArg(req.ProjectDir, p)))
 		}

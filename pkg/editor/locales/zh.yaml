@@ -1007,7 +1007,16 @@ strings:
   buildRelease.metaLine: 基于 {branch} 分支的 {commit} · 上次发布 {lastRelease}
   buildRelease.miniAppID: AppID {appid} · {track}
   buildRelease.miniAppIDMissing: 缺少 AppID：请在 nsgo.yaml 中设置 miniprogram.appid.{provider}
-  buildRelease.miniPreviewUnavailable: 手机预览二维码暂不可用：nsgo publish 还不能调用 {dest} 开发者工具的预览（nsgo-dev/nsgo#2723）
+  buildRelease.miniCheckIP: 检查上传 IP
+  buildRelease.miniDescription: 版本描述
+  buildRelease.miniIPAllowed: '{dest} 接受来自当前地址的上传'
+  buildRelease.miniIPChecking: 正在检查上传 IP…
+  buildRelease.miniIPRefused: '{dest} 拒绝了 {ip}：请把它加入上传 IP 白名单'
+  buildRelease.miniKeyRejected: '{dest} 拒绝了已保存的上传密钥：请保存新的密钥'
+  buildRelease.miniPreview: 手机预览
+  buildRelease.miniPreviewing: 正在预览…
+  buildRelease.miniQRExpires: '{time} 失效'
+  buildRelease.miniQRLabel: '{dest} 预览二维码'
   buildRelease.neverInProjectFiles: 绝不写入项目文件
   buildRelease.noBuiltPackage: 没有构建产物
   buildRelease.noPresets: 尚未配置任何导出预设。

@@ -62,7 +62,7 @@ func TestValidateMiniProgramPreflight(t *testing.T) {
 	}
 }
 
-// TestMiniProgramPresetDefaultsToItsDestination: opening Review uploads from the Build and Release screen, with no destination chosen through the API, points a miniprogram preset at the WeChat or Douyin destination its targets name (WeChat when it lists none, since NSGo then builds every mini program, WeChat first), shows that row with nsgo.yaml's AppID and the preview-unavailable line, and keeps a web preset on itch.io.
+// TestMiniProgramPresetDefaultsToItsDestination: opening Review uploads from the Build and Release screen, with no destination chosen through the API, points a miniprogram preset at the WeChat or Douyin destination its targets name (WeChat when it lists none, since NSGo then builds every mini program, WeChat first), shows that row with nsgo.yaml's AppID and its Preview on phone, Check upload IP and description controls, and keeps a web preset on itch.io.
 func TestMiniProgramPresetDefaultsToItsDestination(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -109,7 +109,9 @@ func TestMiniProgramPresetDefaultsToItsDestination(t *testing.T) {
 			for _, sel := range []string{
 				"id:build-review-uploads-list >> text:" + tc.dest.DisplayName(),
 				"id:build-review-uploads-list >> text:AppID " + tc.appID,
-				"id:build-upload-preview-unavailable-miniprogram",
+				"id:build-mini-preview-miniprogram",
+				"id:build-mini-ipcheck-miniprogram",
+				"id:build-mini-description-miniprogram",
 			} {
 				if !app.Exists(sel) {
 					t.Errorf("Review uploads has no %s", sel)
@@ -269,8 +271,8 @@ func TestMiniProgramAppIDSavedToNSGoYAMLKeyToKeychain(t *testing.T) {
 	if !app.Exists("id:build-upload-appid-missing-miniprogram") {
 		t.Fatal("Review uploads should say the AppID is missing from nsgo.yaml")
 	}
-	if !app.Exists("id:build-upload-preview-unavailable-miniprogram") {
-		t.Fatal("Review uploads should say the phone preview QR is not available yet")
+	if !app.Exists("id:build-mini-preview-miniprogram") {
+		t.Fatal("Review uploads should offer Preview on phone")
 	}
 
 	const uploadKey = "douyin-upload-key-0123456789"

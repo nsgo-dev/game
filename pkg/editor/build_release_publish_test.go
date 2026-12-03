@@ -993,6 +993,8 @@ func buildFakeCLI(t *testing.T, binDir, name string) string {
 import (
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1014,6 +1016,7 @@ func main() {
 		"NSGO_APP_STORE_KEY",
 		"NSGO_APP_STORE_KEY_ID",
 		"NSGO_APP_STORE_ISSUER",
+		"NSGO_MINIPROGRAM_APP_ID",
 	} {
 		if v := os.Getenv(k); v != "" {
 			env[k] = v
@@ -1056,6 +1059,30 @@ func main() {
 	case strings.HasPrefix(joined, "publish -target android"):
 		fmt.Fprintln(os.Stdout, "uploading App Bundle 45%")
 		fmt.Fprintln(os.Stdout, "committed dev.dungeonrun.game version code 4 to Google Play track internal")
+	case strings.HasPrefix(joined, "publish miniprogram "):
+		key := os.Getenv("NSGO_MINIPROGRAM_UPLOAD_KEY")
+		if failMsg := os.Getenv("FAKE_MINI_FAIL"); failMsg != "" {
+			// A careless tool echoes the key it was given, line by line, and the path it wrote it to.
+			for _, line := range strings.Split(key, "\n") {
+				fmt.Fprintln(os.Stderr, line)
+			}
+			fmt.Fprintln(os.Stderr, "using key file /home/dev/.cache/minigame/private."+os.Getenv("NSGO_MINIPROGRAM_APP_ID")+".key")
+			fmt.Fprintln(os.Stderr, failMsg)
+			os.Exit(1)
+		}
+		for _, a := range args {
+			if qr, ok := strings.CutPrefix(a, "-qr="); ok {
+				f, err := os.Create(qr)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(1)
+				}
+				_ = png.Encode(f, image.NewGray(image.Rect(0, 0, 21, 21)))
+				_ = f.Close()
+				fmt.Fprintln(os.Stdout, "expires 2026-12-03T10:25:00Z")
+			}
+		}
+		fmt.Fprintln(os.Stdout, "done")
 	case strings.HasPrefix(joined, "publish ios "):
 		fmt.Fprintln(os.Stderr, "uploading dev.dungeonrun.game 0.4.0 (4) to App Store Connect and waiting for processing")
 		fmt.Fprintln(os.Stderr, "Uploading 80%")

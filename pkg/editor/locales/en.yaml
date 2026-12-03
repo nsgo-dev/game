@@ -1007,7 +1007,16 @@ strings:
   buildRelease.metaLine: from {commit} on {branch} · last release {lastRelease}
   buildRelease.miniAppID: AppID {appid} · {track}
   buildRelease.miniAppIDMissing: 'No AppID: set miniprogram.appid.{provider} in nsgo.yaml'
-  buildRelease.miniPreviewUnavailable: 'Phone preview QR not available yet: nsgo publish cannot run the {dest} developer tool''s preview (nsgo-dev/nsgo#2723)'
+  buildRelease.miniCheckIP: Check upload IP
+  buildRelease.miniDescription: Version description
+  buildRelease.miniIPAllowed: '{dest} accepts uploads from this address'
+  buildRelease.miniIPChecking: Checking upload IP…
+  buildRelease.miniIPRefused: '{dest} refused {ip}: add it to the upload IP allowlist'
+  buildRelease.miniKeyRejected: '{dest} rejected the saved upload key: save a newer one'
+  buildRelease.miniPreview: Preview on phone
+  buildRelease.miniPreviewing: Previewing…
+  buildRelease.miniQRExpires: Expires {time}
+  buildRelease.miniQRLabel: '{dest} preview QR code'
   buildRelease.neverInProjectFiles: Never written to project files
   buildRelease.noBuiltPackage: No built package
   buildRelease.noPresets: No export presets configured yet.
