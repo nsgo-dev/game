@@ -3,6 +3,7 @@ package eos_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/online/eos"
 	"github.com/nsgo-dev/nsgo/core"
@@ -472,22 +473,36 @@ func TestOpenWithoutNativeLibraryReturnsErrUnavailable(t *testing.T) {
 // asyncGoroutineDriver completes callbacks on a background goroutine to test race-free engine-goroutine marshaling.
 type asyncGoroutineDriver struct {
 	fake
+	// fired receives once a background goroutine has returned from a done callback, so the test waits for the off-goroutine completion itself rather than guessing how many frames the scheduler needs to run it.
+	fired chan struct{}
 }
 
 func (d *asyncGoroutineDriver) Login(code string, done func(eos.Player, error)) {
 	go func() {
 		done(eos.Player{ProductUserID: "p-async", DisplayName: "Async"}, nil)
+		d.fired <- struct{}{}
 	}()
 }
 
 func (d *asyncGoroutineDriver) UnlockAchievement(id string, done func(error)) {
 	go func() {
 		done(nil)
+		d.fired <- struct{}{}
 	}()
 }
 
+// waitFired blocks until the driver's background goroutine has completed its callback, which has by then posted the result to the engine goroutine.
+func (d *asyncGoroutineDriver) waitFired(t *testing.T, what string) {
+	t.Helper()
+	select {
+	case <-d.fired:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("driver never completed the async %s callback", what)
+	}
+}
+
 func TestOffGoroutineCallbackMarshalingRaceSafe(t *testing.T) {
-	d := &asyncGoroutineDriver{}
+	d := &asyncGoroutineDriver{fired: make(chan struct{}, 1)}
 	var platform *eos.Platform
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		var err error
@@ -505,6 +520,7 @@ func TestOffGoroutineCallbackMarshalingRaceSafe(t *testing.T) {
 		}
 		loggedCh <- p
 	})
+	d.waitFired(t, "login")
 	for i := 0; i < 100; i++ {
 		app.Advance(1)
 		select {
@@ -523,6 +539,7 @@ loggedIn:
 	platform.UnlockAchievement("ACH_ASYNC", func(err error) {
 		doneCh <- err
 	})
+	d.waitFired(t, "unlock")
 	for i := 0; i < 100; i++ {
 		app.Advance(1)
 		select {
