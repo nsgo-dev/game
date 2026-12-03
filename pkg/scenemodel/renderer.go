@@ -411,6 +411,21 @@ type RendererOptions struct {
 	FogVolumeShadowSamples int
 }
 
+// ShadowMapInfo reports one shadow map's state after the most recent Renderer.Prepare or Renderer.PrepareScene call. Resolution is the map width and height in texels. Extent and TexelSize are populated for an active directional map and are zero for spot and point maps.
+type ShadowMapInfo struct {
+	Active     bool
+	Resolution uint32
+	Extent     float32
+	TexelSize  float32
+}
+
+// ShadowInfo reports which scene shadow maps were written for the most recent prepared frame. It is a snapshot and remains unchanged until the next Prepare call.
+type ShadowInfo struct {
+	Directional ShadowMapInfo
+	Spot        ShadowMapInfo
+	Point       ShadowMapInfo
+}
+
 // Shading says how Renderer shades the parts it draws (Renderer.SetShading).
 type Shading uint8
 
@@ -469,6 +484,7 @@ type Renderer struct {
 	dirShadowActive  bool
 	spotShadowActive bool
 	ptShadowActive   bool
+	dirShadowExtent  float32
 	dirShadowMask    uint32
 	spotShadowMask   uint32
 	ptShadowMask     uint32
@@ -1787,6 +1803,31 @@ func (r *Renderer) PrepareScene(cam *scene3d.Camera) (render3d.RenderStats, erro
 	return r.prepareScene(cam, true)
 }
 
+// ShadowInfo returns the shadow maps used by the most recent prepared frame. A zero value is returned for a nil renderer or before the first successful Prepare call.
+func (r *Renderer) ShadowInfo() ShadowInfo {
+	if r == nil {
+		return ShadowInfo{}
+	}
+	info := ShadowInfo{
+		Directional: ShadowMapInfo{Active: r.dirShadowActive, Extent: r.dirShadowExtent},
+		Spot:        ShadowMapInfo{Active: r.spotShadowActive},
+		Point:       ShadowMapInfo{Active: r.ptShadowActive},
+	}
+	if r.dirShadow != nil {
+		info.Directional.Resolution = r.dirShadow.Resolution()
+		if info.Directional.Resolution > 0 {
+			info.Directional.TexelSize = r.dirShadowExtent / float32(info.Directional.Resolution)
+		}
+	}
+	if r.spotShadow != nil {
+		info.Spot.Resolution = r.spotShadow.Config().Resolution
+	}
+	if r.pointShadow != nil {
+		info.Point.Resolution = r.pointShadow.Config().FaceResolution
+	}
+	return info
+}
+
 func (r *Renderer) prepareScene(cam *scene3d.Camera, writeGPU bool) (render3d.RenderStats, error) {
 	if r == nil || r.built == nil {
 		return render3d.RenderStats{}, errors.New("scenemodel: PrepareScene on a nil renderer")
@@ -1831,6 +1872,7 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 	}
 
 	r.dirShadowActive, r.ptShadowActive, r.spotShadowActive = false, false, false
+	r.dirShadowExtent = 0
 	r.dirShadowMask, r.ptShadowMask, r.spotShadowMask = 0, 0, 0
 	if useSceneShadows && r.shading != ShadingUnlit {
 		dirL, ptL, spotL := r.built.ShadowLights()
@@ -1840,6 +1882,9 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 				cfg.Resolution = r.dirShadow.Resolution()
 				cfg.Direction = dirL.Direction
 				if u, err := r.dirShadow.UpdateBounds(writeDev, cfg, bounds); err == nil {
+					if extent, extentErr := cfg.FitExtent(cfg.Direction, bounds); extentErr == nil {
+						r.dirShadowExtent = extent
+					}
 					r.dirShadowScratch = render3d.AppendShadowUniforms(r.dirShadowScratch[:0], u)
 					if writeGPU {
 						r.dev.WriteBuffer(r.dirShadowBuf, 0, r.dirShadowScratch)

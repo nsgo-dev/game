@@ -2,6 +2,7 @@ package scenemodel_test
 
 import (
 	"image"
+	"math"
 	"slices"
 	"testing"
 
@@ -113,6 +114,16 @@ layers:
 	cam := scene3d.NewOrthographicCamera(math3d.Vec3{Y: 1.2}, 6, 1, 0.1, 10)
 	cam.LookAt(math3d.Vec3Zero(), math3d.Vec3{Z: -1})
 	img := renderSceneWithShadows(t, r, sr, cam)
+	shadowInfo := r.ShadowInfo()
+	if !shadowInfo.Directional.Active {
+		t.Fatal("ShadowInfo.Directional.Active = false, want true")
+	}
+	if shadowInfo.Directional.Resolution == 0 || shadowInfo.Directional.Extent <= 0 || shadowInfo.Directional.TexelSize <= 0 {
+		t.Fatalf("ShadowInfo.Directional = %+v, want resolution, extent and texel size", shadowInfo.Directional)
+	}
+	if got := shadowInfo.Directional.Extent / float32(shadowInfo.Directional.Resolution); math.Abs(float64(got-shadowInfo.Directional.TexelSize)) > 1e-6 {
+		t.Fatalf("ShadowInfo directional texel size = %v, want extent/resolution = %v", shadowInfo.Directional.TexelSize, got)
+	}
 
 	proj := func(p math3d.Vec3) (int, int) {
 		clip := cam.ViewProj().MulVec4(p.Vec4(1))

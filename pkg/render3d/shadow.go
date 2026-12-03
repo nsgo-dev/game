@@ -216,15 +216,31 @@ func (c DirectionalShadowConfig) LightViewProj() (math3d.Mat4, error) {
 // FitBounds computes an orthographic light-space view-projection matrix (with [0, 1] NDC depth) framing sceneBounds along lightDir (falling back to c.Direction when lightDir is zero).
 //
 // Without c.TexelSnap the frustum hugs the bounds' light-space extent, which gives the most shadow-map texels per world unit but changes the texel size whenever the bounds or the light move. With c.TexelSnap the frustum width is the diameter of the bounds' bounding sphere plus a margin, rounded up to a multiple of a sixteenth of the next power of two: that width does not change as the light turns and changes only in coarse steps as the bounds grow or shrink, and the light-space XY center then snaps to whole texels, so between two fits with the same width every static world point moves by a whole number of texels and shadow edges do not shimmer. Every corner of sceneBounds stays inside [0, 1]^2 either way.
+// FitBounds computes an orthographic light-space view-projection matrix (with [0, 1] NDC depth) framing sceneBounds along lightDir (falling back to c.Direction when lightDir is zero).
+//
+// Without c.TexelSnap the frustum hugs the bounds' light-space extent, which gives the most shadow-map texels per world unit but changes the texel size whenever the bounds or the light move. With c.TexelSnap the frustum width is the diameter of the bounds' bounding sphere plus a margin, rounded up to a multiple of a sixteenth of the next power of two.
 func (c DirectionalShadowConfig) FitBounds(lightDir math3d.Vec3, sceneBounds math3d.AABB) (math3d.Mat4, error) {
+	lvp, _, err := c.fitBounds(lightDir, sceneBounds)
+	return lvp, err
+}
+
+// FitExtent returns the world-space width of the square orthographic frustum that FitBounds uses for sceneBounds. The returned texel size is FitExtent divided by the effective shadow-map resolution.
+//
+// The extent is the fitted width before projection and is therefore the value that determines how many world units one shadow texel covers. It is useful to report shadow quality without recovering a scale from the light-view projection matrix.
+func (c DirectionalShadowConfig) FitExtent(lightDir math3d.Vec3, sceneBounds math3d.AABB) (float32, error) {
+	_, extent, err := c.fitBounds(lightDir, sceneBounds)
+	return extent, err
+}
+
+func (c DirectionalShadowConfig) fitBounds(lightDir math3d.Vec3, sceneBounds math3d.AABB) (math3d.Mat4, float32, error) {
 	if lightDir != (math3d.Vec3{}) {
 		c.Direction = lightDir
 	}
 	if err := c.Validate(); err != nil {
-		return math3d.Mat4{}, err
+		return math3d.Mat4{}, 0, err
 	}
 	if sceneBounds.Empty() || !sceneBounds.IsFinite() {
-		return math3d.Mat4{}, fmt.Errorf("%w: scene bounds %+v must be non-empty and finite", ErrInvalidShadow, sceneBounds)
+		return math3d.Mat4{}, 0, fmt.Errorf("%w: scene bounds %+v must be non-empty and finite", ErrInvalidShadow, sceneBounds)
 	}
 	dir := c.Direction.Norm()
 	res := c.effectiveResolution()
@@ -233,7 +249,6 @@ func (c DirectionalShadowConfig) FitBounds(lightDir math3d.Vec3, sceneBounds mat
 
 	var extent, cx, cy float32
 	if c.TexelSnap {
-		// The bounding sphere's diameter does not depend on the light direction, and quantizing it keeps the texel size, and so the texel grid, fixed while the bounds move. Every corner lies within diameter/2 of the center in light space; a margin of at least one texel per side covers the half-texel shift of the snapped center, since extent*(1 - 1/res) >= diameter*(1 + 2/res)*(1 - 1/res) >= diameter.
 		diameter := max(sceneBounds.Max.Sub(sceneBounds.Min).Len(), 1e-3)
 		extent = quantizeShadowExtent(diameter * max(1.02, 1+2/float32(res)))
 		center := view.TransformPoint(sceneBounds.Center())
@@ -241,7 +256,6 @@ func (c DirectionalShadowConfig) FitBounds(lightDir math3d.Vec3, sceneBounds mat
 		cx = snapToTexel(center.X, texel)
 		cy = snapToTexel(center.Y, texel)
 	} else {
-		// Keep a small border margin so casters on the AABB boundary do not touch the clamped shadow edge.
 		extent = max(ls.Max.X-ls.Min.X, ls.Max.Y-ls.Min.Y, 1e-3) * 1.02
 		cx = (ls.Min.X + ls.Max.X) * 0.5
 		cy = (ls.Min.Y + ls.Max.Y) * 0.5
@@ -253,12 +267,11 @@ func (c DirectionalShadowConfig) FitBounds(lightDir math3d.Vec3, sceneBounds mat
 		depthSpan = 1e-3
 	}
 	zMargin := max(depthSpan*0.02, 1e-3)
-	// In light view space, larger Z is closer to the light and smaller (more negative) Z is farther along lightDir.
 	zNear := -ls.Max.Z - c.CasterPadding - zMargin
 	zFar := -ls.Min.Z + zMargin
 
 	proj := math3d.OrthoZO(cx-half, cx+half, cy-half, cy+half, zNear, zFar)
-	return proj.Mul(view), nil
+	return proj.Mul(view), extent, nil
 }
 
 // quantizeShadowExtent rounds v up to a multiple of a sixteenth of the next power of two at or above v, so a slowly growing or shrinking extent keeps the same value (and texel size) until it crosses a step, and the result is less than an eighth larger than v.

@@ -1282,3 +1282,28 @@ func BenchmarkEvaluateDirectionalShadow(b *testing.B) {
 	}
 	_ = sink
 }
+
+func TestDirectionalShadowFitExtentMatchesFitBounds(t *testing.T) {
+	bounds := math3d.AABB{Min: math3d.Vec3{X: -3, Y: -1, Z: -2}, Max: math3d.Vec3{X: 7, Y: 5, Z: 4}}
+	for _, snap := range []bool{false, true} {
+		cfg := render3d.DefaultDirectionalShadowConfig()
+		cfg.Direction = math3d.Vec3{X: -0.4, Y: -1, Z: -0.35}
+		cfg.Resolution = 512
+		cfg.TexelSnap = snap
+		lvp, err := cfg.FitBounds(cfg.Direction, bounds)
+		if err != nil {
+			t.Fatalf("TexelSnap=%v FitBounds: %v", snap, err)
+		}
+		extent, err := cfg.FitExtent(cfg.Direction, bounds)
+		if err != nil {
+			t.Fatalf("TexelSnap=%v FitExtent: %v", snap, err)
+		}
+		got := 2 / math3d.Vec3{X: lvp[0], Y: lvp[4], Z: lvp[8]}.Len()
+		if math.Abs(float64(got-extent)) > 1e-4*float64(extent) {
+			t.Errorf("TexelSnap=%v FitExtent=%v, matrix width=%v", snap, extent, got)
+		}
+		if extent <= 0 {
+			t.Errorf("TexelSnap=%v FitExtent=%v, want positive", snap, extent)
+		}
+	}
+}

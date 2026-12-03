@@ -97,6 +97,8 @@ A glTF material keeps all its maps in the part's `Material`: `BaseColorTexture`,
 
 `Renderer` draws a `Built` on a `gpu.Device`: it uploads every mesh, texture (routing `Texture.KTX2` through `render3d.LoadKTX2` in sRGB so compressed textures transcode directly to the device's block format and PNG/JPEG `Texture.Image` through `render3d.UploadTexture`), sky cubemap, IBL prefilter and shadow map once, records resident GPU texture memory in `RenderStats.TextureBytes`, and lights the scene through `render3d.ClusteredLightSystem`. Each frame, call `PrepareScene(cam)` to upload the camera, the scene's lights (`Built.SceneLights`), shadows, fog, IBL and tonemapping (or `Prepare(cam, lights)` to override with a custom `render3d.LightRig`), call `RecordShadows(frame)` before the main render pass when any light casts shadows, clear with `ClearColor(fallback)`, and call `DrawSky(pass)` followed by `Draw(pass)` inside the render pass. Call `SetViewport(width, height)` before `PrepareScene` when drawing into a target whose size differs from `dev.SurfaceSize()`; `ClusteredLights()` exposes the underlying `*render3d.ClusteredLightSystem` for mode inspection and per-frame stats, and `RendererOptions.ClusterConfig` overrides its defaults:
 
+After `PrepareScene` or `Prepare`, `r.ShadowInfo()` reports the active directional, spot and point maps, each map resolution, and the directional map's fitted world-space width and texel size.
+
 ```go
 r, err := scenemodel.NewRenderer(cx, dev, built, scenemodel.RendererOptions{})
 if err != nil {

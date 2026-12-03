@@ -938,6 +938,7 @@ mainPass.End()
 ```
 
 - **取景与纹素对齐**：`DirectionalShadowConfig.LightViewProj()` 以 `Target` 为中心构建宽 `OrthoSize`、深 `DepthRange` 的正交视锥（`Target` 位于深度 0.5）；`FitBounds(lightDir, sceneBounds)` 包围一个 `AABB`，并可通过 `CasterPadding` 向光源方向延伸。设置 `TexelSnap: true` 后阴影贴图的纹素网格在世界空间中保持固定：视锥尺寸取包围盒外接球直径并向上取整到较粗的步长，因此包围盒移动或光源转动时纹素大小不变，光源空间中心再对齐到整纹素，于是取景移动（例如 `UpdateBounds` 跟随相机）时静止阴影只按整纹素平移，边缘不会闪烁。不设 `TexelSnap` 时 `FitBounds` 紧贴包围盒在光源空间中的范围，每个世界单位得到最多纹素，但包围盒移动时阴影边缘会闪烁。
+- **拟合尺寸查询**：`DirectionalShadowConfig.FitExtent(lightDir, sceneBounds)` 返回 `FitBounds` 使用的世界空间宽度；用它除以 `Resolution` 即可得到每个阴影纹素对应的世界单位，无需从投影矩阵反推。
 - **硬阴影单次采样与 3x3 PCF**：`ShadowFilterHard` 使用最近邻比较采样器进行单次 `textureSampleCompareLevel` 采样；`ShadowFilterPCF3x3` 使用线性比较采样器对 9 个比较采样点求平均（每个采样点结合硬件 2x2 PCF 与 3x3 邻域），得到柔和半影。通过 `WriteUniforms`、`Update` 或 `UpdateBounds` 切换 `PCFKernel` 会动态切换 `BindGroup()`，无需分配内存或重建 GPU 资源。
 - **消除自阴影伪影与全后端兼容**：着色器中的斜率缩放 `DepthBias`（按 `1 + 2*(1 - NdotL)` 缩放）、世界空间 `NormalBias` 与硬件光栅深度偏移（`ShadowMapOptions.DepthBias` / `DepthBiasSlopeScale`）共同消除平面与掠射角表面的阴影痤疮。自定义着色器只需前置 `ShadowWGSL`（第 3 组已被占用时使用 `ShadowWGSLForGroup(n)`）并调用 `sample_directional_shadow(world_pos, world_normal)`；`LightWGSL` 的 `shade_pbr_shadowed` 接收该可见度并作用于第 0 个方向光。整个流程不依赖计算着色器或存储缓冲，可在包括 WebGL 2 与 OpenGL ES 3.0 在内的所有 NSGo 目标上运行。
 - **画质预设**：要遵循 `quality.Preset.Shadows`，在其关闭时跳过阴影 pass 并把 `Strength` 设为 0，如上例所示；`Strength` 为 0 时着色器直接返回完全可见，不再采样阴影贴图。
