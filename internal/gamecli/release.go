@@ -571,11 +571,19 @@ func defineRelease(a *app, fs *flag.FlagSet) func() error {
 			fmt.Fprintf(a.stdout, "wrote the credits of %d assets to %s\n", len(plan.Credits), name)
 		}
 		if plan.GeneratedContentPath != "" {
-			name, err := credits.WriteGeneratedContent(plan.OutputDir, plan.GeneratedAssets)
-			if err != nil {
-				return err
+			// Every preset's output ships its own disclosure, as it ships its own CREDITS.md.
+			writtenSummary := make(map[string]bool)
+			for _, pb := range builds {
+				if writtenSummary[pb.OutputDir] {
+					continue
+				}
+				writtenSummary[pb.OutputDir] = true
+				name, err := credits.WriteGeneratedContent(pb.OutputDir, plan.GeneratedAssets)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(a.stdout, "wrote the generated-content summary of %d assets to %s\n", len(plan.GeneratedAssets), name)
 			}
-			fmt.Fprintf(a.stdout, "wrote the generated-content summary of %d assets to %s\n", len(plan.GeneratedAssets), name)
 		}
 		return nil
 	}

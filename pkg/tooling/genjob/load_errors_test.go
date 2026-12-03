@@ -23,7 +23,7 @@ func TestParseLoadErrors(t *testing.T) {
 		loaderrtest.Expect(t, err, "", 5)
 	})
 	t.Run("unsupported version", func(t *testing.T) {
-		data := []byte(strings.Replace(string(base), "version: 1", "version: 2", 1))
+		data := []byte(strings.Replace(string(base), "version: 1", "version: 3", 1))
 		_, err := genjob.Parse(data)
 		loaderrtest.ExpectField(t, err, "", data, "version")
 	})

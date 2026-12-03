@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -16,8 +18,11 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Version is the job record schema version Parse reads and Encode writes.
-const Version = 1
+// Version is the newest job record schema version: the one new records are written in. Version 2 adds the secondary files of a candidate.
+const Version = 2
+
+// MinVersion is the oldest job record schema version Parse reads. Encode writes a record in the version it holds.
+const MinVersion = 1
 
 // State is the lifecycle state of a generation job.
 type State string
@@ -39,6 +44,17 @@ const (
 // Candidate records one validated output stored beside job.yaml.
 type Candidate struct {
 	FileName  string `yaml:"file"`
+	MediaType string `yaml:"mediaType"`
+	Bytes     int64  `yaml:"bytes"`
+	SHA256    string `yaml:"sha256"`
+	// Files lists the candidate's secondary outputs, such as a normal map, a material draft, a sprite atlas or a tileset draft, each stored beside job.yaml. Version 2 only.
+	Files []File `yaml:"files,omitempty"`
+}
+
+// File records one secondary output of a candidate stored beside job.yaml and the project-relative path it is written to when the candidate is picked.
+type File struct {
+	FileName  string `yaml:"file"`
+	Path      string `yaml:"path"`
 	MediaType string `yaml:"mediaType"`
 	Bytes     int64  `yaml:"bytes"`
 	SHA256    string `yaml:"sha256"`
@@ -126,6 +142,10 @@ func Encode(job *Job) ([]byte, error) {
 		}
 	}
 	cp.Candidates = append([]Candidate(nil), job.Candidates...)
+	for i := range cp.Candidates {
+		cp.Candidates[i].Files = append([]File(nil), cp.Candidates[i].Files...)
+		sort.Slice(cp.Candidates[i].Files, func(a, b int) bool { return cp.Candidates[i].Files[a].FileName < cp.Candidates[i].Files[b].FileName })
+	}
 	sort.Slice(cp.Candidates, func(i, j int) bool { return cp.Candidates[i].FileName < cp.Candidates[j].FileName })
 	var out bytes.Buffer
 	enc := yaml.NewEncoder(&out)
@@ -145,8 +165,8 @@ func Validate(job *Job) error {
 	if job == nil {
 		return loaderr.Errorf("", fixJob, "genjob: nil job")
 	}
-	if job.Version != Version {
-		return loaderr.Errorf("version", fmt.Sprintf("set version: %d", Version), "genjob: unsupported version %d (want %d)", job.Version, Version)
+	if job.Version < MinVersion || job.Version > Version {
+		return loaderr.Errorf("version", fmt.Sprintf("set version: %d", Version), "genjob: unsupported version %d (want %d..%d)", job.Version, MinVersion, Version)
 	}
 	if !idPattern.MatchString(job.RequestID) {
 		return loaderr.Errorf("requestId", "use 1 to 128 ASCII letters, digits, '-' or '_'", "genjob: requestId %q must be 1..128 ASCII letters, digits, '-' or '_'", job.RequestID)
@@ -172,23 +192,50 @@ func Validate(job *Job) error {
 	seenFiles := make(map[string]struct{}, len(job.Candidates))
 	for i, c := range job.Candidates {
 		at := loaderr.Path("candidates", i)
-		if strings.TrimSpace(c.FileName) == "" || strings.Contains(c.FileName, "/") || strings.Contains(c.FileName, "\\") || c.FileName == "." || c.FileName == ".." {
-			return loaderr.Errorf(loaderr.Join(at, "file"), "name a file beside job.yaml, without a directory", "genjob: candidates[%d].file must be a file name", i)
+		if err := validateStoredFile(at, fmt.Sprintf("candidates[%d]", i), c.FileName, c.MediaType, c.Bytes, c.SHA256, seenFiles); err != nil {
+			return err
 		}
-		key := strings.ToLower(c.FileName)
-		if _, exists := seenFiles[key]; exists {
-			return loaderr.Errorf(loaderr.Join(at, "file"), "give each candidate file a unique case-insensitive name", "genjob: duplicate candidate file %q", c.FileName)
+		if len(c.Files) > 0 && job.Version < 2 {
+			return loaderr.Errorf(loaderr.Join(at, "files"), "set version: 2 to record a candidate's secondary files, or remove files", "genjob: candidates[%d].files needs version 2", i)
 		}
-		seenFiles[key] = struct{}{}
-		if strings.TrimSpace(c.MediaType) == "" {
-			return loaderr.Errorf(loaderr.Join(at, "mediaType"), "set the candidate's media type, such as image/png", "genjob: candidates[%d].mediaType is required", i)
+		seenPaths := make(map[string]struct{}, len(c.Files))
+		for j, f := range c.Files {
+			fat := loaderr.Join(at, "files", j)
+			name := fmt.Sprintf("candidates[%d].files[%d]", i, j)
+			if err := validateStoredFile(fat, name, f.FileName, f.MediaType, f.Bytes, f.SHA256, seenFiles); err != nil {
+				return err
+			}
+			if clean := path.Clean(f.Path); f.Path == "" || clean != f.Path || clean == "." || !fs.ValidPath(clean) || strings.Contains(f.Path, "\\") {
+				return loaderr.Errorf(loaderr.Join(fat, "path"), "write path as a clean slash-separated path relative to the project root", "genjob: %s.path %q must be a clean project-relative path", name, f.Path)
+			}
+			key := strings.ToLower(f.Path)
+			if _, exists := seenPaths[key]; exists {
+				return loaderr.Errorf(loaderr.Join(fat, "path"), "give each secondary file of a candidate a unique case-insensitive path", "genjob: duplicate %s.path %q", name, f.Path)
+			}
+			seenPaths[key] = struct{}{}
 		}
-		if c.Bytes < 0 {
-			return loaderr.Errorf(loaderr.Join(at, "bytes"), "set bytes to the file's size", "genjob: candidates[%d].bytes must be non-negative", i)
-		}
-		if !isSHA256(c.SHA256) {
-			return loaderr.Errorf(loaderr.Join(at, "sha256"), "set sha256 to the file's SHA-256 in lowercase hexadecimal", "genjob: candidates[%d].sha256 must be 64 lowercase hexadecimal characters", i)
-		}
+	}
+	return nil
+}
+
+// validateStoredFile checks one file stored beside job.yaml: a bare file name unique among the job's files, a media type, a size and a SHA-256.
+func validateStoredFile(at, name, fileName, mediaType string, size int64, sum string, seen map[string]struct{}) error {
+	if strings.TrimSpace(fileName) == "" || strings.Contains(fileName, "/") || strings.Contains(fileName, "\\") || fileName == "." || fileName == ".." || strings.EqualFold(fileName, "job.yaml") {
+		return loaderr.Errorf(loaderr.Join(at, "file"), "name a file beside job.yaml, without a directory", "genjob: %s.file must be a file name", name)
+	}
+	key := strings.ToLower(fileName)
+	if _, exists := seen[key]; exists {
+		return loaderr.Errorf(loaderr.Join(at, "file"), "give each stored file a unique case-insensitive name", "genjob: duplicate candidate file %q", fileName)
+	}
+	seen[key] = struct{}{}
+	if strings.TrimSpace(mediaType) == "" {
+		return loaderr.Errorf(loaderr.Join(at, "mediaType"), "set the file's media type, such as image/png", "genjob: %s.mediaType is required", name)
+	}
+	if size < 0 {
+		return loaderr.Errorf(loaderr.Join(at, "bytes"), "set bytes to the file's size", "genjob: %s.bytes must be non-negative", name)
+	}
+	if !isSHA256(sum) {
+		return loaderr.Errorf(loaderr.Join(at, "sha256"), "set sha256 to the file's SHA-256 in lowercase hexadecimal", "genjob: %s.sha256 must be 64 lowercase hexadecimal characters", name)
 	}
 	return nil
 }

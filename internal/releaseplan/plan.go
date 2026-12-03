@@ -1361,6 +1361,9 @@ func WriteDryRun(w io.Writer, p *Plan) {
 			if b.CreditsPath != "" {
 				fmt.Fprintf(w, "# then writes the credits of %d assets to %s\n", len(p.Credits), b.CreditsPath)
 			}
+			if p.GeneratedContentPath != "" {
+				fmt.Fprintf(w, "# then writes the generated-content summary of %d assets to %s\n", len(p.GeneratedAssets), filepath.Join(b.OutputDir, credits.GeneratedContentFileName))
+			}
 		}
 		return
 	}

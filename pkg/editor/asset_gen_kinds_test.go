@@ -984,3 +984,101 @@ func TestAssetGenSecurityAndEdgeCases(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateAssetTexturesRecoveredAndRepicked(t *testing.T) {
+	ed, dir := newAssetGenTestProject(t)
+	defer ed.DisconnectAllAssetGenerators()
+	albedo := makeSolidPNG(t, 16, 16, color.RGBA{0x70, 0x7A, 0x88, 0xFF})
+	normal := makeSolidPNG(t, 16, 16, color.RGBA{0x80, 0x80, 0xFF, 0xFF})
+	calls := 0
+	tr := startCustomGeneratorServer(t, "tex-gen", "generate_texture", func(_ context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		calls++
+		cand := map[string]any{"mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(albedo), "license": "CC0-1.0", "commercialUse": true}
+		// The first prompt returns a normal map; the second returns none.
+		if calls == 1 {
+			cand["normalMap"] = base64.StdEncoding.EncodeToString(normal)
+		}
+		body, _ := json.Marshal(map[string]any{"model": "pbr-v1", "candidates": []any{cand}})
+		return &sdkmcp.CallToolResult{Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: string(body)}}}, nil
+	})
+	if err := ed.ConnectAssetGenerator(context.Background(), editor.GeneratorServerConfig{Name: "tex-gen", Kind: editor.AssetGenTextures}, tr); err != nil {
+		t.Fatal(err)
+	}
+	params := editor.GenerateAssetParams{TargetPath: "art/stone.png", Generator: "tex-gen", Prompt: "mossy stone", Count: 1}
+	if _, err := ed.GenerateAsset(context.Background(), params); err != nil {
+		t.Fatal(err)
+	}
+	// The same request again is served from the persisted job: the secondary files must come back with it.
+	req, err := ed.GenerateAsset(context.Background(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("generator called %d times, want the second request served from the job record", calls)
+	}
+	if len(req.Candidates) != 1 || len(req.Candidates[0].ExtraFiles) != 2 {
+		t.Fatalf("recovered candidate has %d secondary files, want normal map and material", len(req.Candidates[0].ExtraFiles))
+	}
+	if err := ed.PickGeneratedCandidate(req.ID, "A"); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"art/stone.png", "art/stone_normal.png", "art/stone.material.yaml", "art/stone.png.source.yaml"} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("recovered pick did not write %s: %v", rel, err)
+		}
+	}
+
+	// A new request for the same target without a normal map replaces the earlier pick and removes the map it no longer covers.
+	params.Prompt = "smooth stone"
+	req2, err := ed.GenerateAsset(context.Background(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.PickGeneratedCandidate(req2.ID, "A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "art", "stone_normal.png")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale normal map left after re-pick: %v", err)
+	}
+	srcBytes, err := os.ReadFile(filepath.Join(dir, "art", "stone.png.source.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := importsettings.ParseAssetSource(srcBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(src.Files, []string{"art/stone.material.yaml", "art/stone.png"}) && !slices.Equal(src.Files, []string{"art/stone.png", "art/stone.material.yaml"}) {
+		t.Fatalf("re-picked sidecar files = %v", src.Files)
+	}
+	// Undo of the re-pick brings the earlier normal map back.
+	ed.Undo()
+	if _, err := os.Stat(filepath.Join(dir, "art", "stone_normal.png")); err != nil {
+		t.Fatalf("Undo did not restore the earlier normal map: %v", err)
+	}
+}
+
+func TestSetGeneratorServerConfigsRejectsInvalidWithoutChangingSettings(t *testing.T) {
+	ed, _ := newAssetGenTestProject(t)
+	ed.SettingsPath = filepath.Join(t.TempDir(), "editor.yaml")
+	good := []editor.GeneratorServerConfig{{Name: "pixel-gen", Kind: editor.AssetGenImages, Command: "pixel-mcp"}}
+	if err := ed.SetGeneratorServerConfigs(good); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]editor.GeneratorServerConfig{
+		"space in name":      {Name: "pixel gen", Kind: editor.AssetGenImages},
+		"control in command": {Name: "pixel-gen", Kind: editor.AssetGenImages, Command: "pixel\x01mcp"},
+		"NUL in args":        {Name: "pixel-gen", Kind: editor.AssetGenImages, Args: []string{"a\x00b"}},
+	} {
+		if err := ed.SetGeneratorServerConfigs([]editor.GeneratorServerConfig{bad}); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+		if got := ed.Settings().Agent.Generators; len(got) != 1 || got[0].Name != "pixel-gen" || got[0].Command != "pixel-mcp" {
+			t.Fatalf("%s changed settings to %+v", name, got)
+		}
+	}
+	// A rejected list must not block later saves.
+	if err := ed.SetGeneratorServerConfigs(nil); err != nil {
+		t.Fatalf("save after rejected list: %v", err)
+	}
+}

@@ -479,7 +479,7 @@ derivedFrom:
   sha256: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
 ```
 
-Version 2 validates `kind` against the six generator families (`images`, `sound`, `textures`, `models`, `animation`, `tiles`) and requires `files` entries to be clean, unique project-relative paths; version 1 sidecars remain readable and can be upgraded with `MigrateAssetSource`. `sha256` identifies the picked primary asset, while `derivedFrom` identifies the parent candidate bytes when a variation or refinement was made.
+Version 2 validates `kind` against the six generator families (`images`, `sound`, `textures`, `models`, `animation`, `tiles`) and requires `files` entries to be clean, unique project-relative paths; version 1 sidecars remain readable and can be upgraded with `MigrateAssetSource`. `sha256` identifies the picked primary asset, while `derivedFrom` identifies the parent candidate bytes when a variation or refinement was made. Secondary files listed in `files` take the sidecar's license and have no hash of their own, so the release license check does not detect a secondary file replaced or edited after Pick. Picking another candidate for the same target removes the earlier pick's secondary files that the new sidecar no longer lists, in the same undoable step.
 
 <!-- format: tooling/refs -->
 ### Project index
@@ -4419,28 +4419,39 @@ agents:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `.game/generated/<request-id>/job.yaml` | `version: 1` (`genjob.Version`) | `genjob.Parse`, `genjob.Encode` | [Editor](editor.md) |
+| `.game/generated/<request-id>/job.yaml` | `version: 2` (`genjob.Version`); version 1 (`genjob.MinVersion`) is still read | `genjob.Parse`, `genjob.Encode` | [Editor](editor.md) |
 
-The record of one accepted generation request: its `requestId`, the `generator` and `tool` that serve it, the `kind` of asset and its `target` path, the canonical `parameters` sorted by name, the `fingerprint` of its inputs, its lifecycle `state` (`queued`, `running`, `completed`, `cancelled` or `failed`) and `phase`, and the `candidates` stored beside it, sorted by `file`, each with its media type, size and SHA-256. Unknown or duplicate fields, a second YAML document and any version other than 1 are refused.
+The record of one accepted generation request: its `requestId`, the `generator` and `tool` that serve it, the `kind` of asset and its `target` path, the canonical `parameters` sorted by name, the `fingerprint` of its inputs, its lifecycle `state` (`queued`, `running`, `completed`, `cancelled` or `failed`) and `phase`, and the `candidates` stored beside it, sorted by `file`, each with its media type, size and SHA-256. Version 2 adds a candidate's secondary outputs under `files`, sorted by `file`: each is stored beside `job.yaml` and records the clean project-relative `path` it is written to on Pick (a normal or roughness map, a `.material.yaml`, sprite atlas JSON or `.tileset.yaml` draft) with its media type, size and SHA-256; a version 1 record with `files` is refused. Unknown or duplicate fields, a second YAML document and any version other than 1 or 2 are refused.
 
 ```yaml
-version: 1
+version: 2
 requestId: req_123
-generator: pixel-gen
+generator: tex-gen
 tool: generate
-kind: images
-target: art/slime.png
+kind: textures
+target: art/stone.png
 parameters:
-  count: "2"
-  prompt: a slime
+  count: "1"
+  prompt: mossy stone
 fingerprint: 3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea
 state: completed
 phase: downloaded
 candidates:
-  - file: candidate-01.png
+  - file: candidate-a.png
     mediaType: image/png
     bytes: 10240
     sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+    files:
+      - file: candidate-a-1.png
+        path: art/stone_normal.png
+        mediaType: image/png
+        bytes: 8192
+        sha256: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
+      - file: candidate-a-2.yaml
+        path: art/stone.material.yaml
+        mediaType: application/yaml
+        bytes: 120
+        sha256: 2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae
 ```
 
 <!-- format: tooling/assetbuild -->

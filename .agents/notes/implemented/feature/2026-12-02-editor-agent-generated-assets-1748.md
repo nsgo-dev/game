@@ -23,7 +23,15 @@ Earlier incremental slices of `nsgo-dev/game#1748` (`.agents/notes/implemented/f
 3. **Version-2 additive schema bumps without breaking Go API compatibility**: `pkg/importsettings` keeps `AssetSourceVersion = 1` / `AssetSourceSchemaURL` unchanged and adds `AssetSourceCurrentVersion = 2` (`source.v2.json`) plus `MigrateAssetSource`. `pkg/editor` keeps `SettingsVersion = 1` / `SettingsSchemaURL` unchanged and adds `SettingsCurrentVersion = 2` (`editor-settings.v2.json`, adding `agent.generators` while v1 rejects it) plus `MigrateEditorSettings`. Keeping v1 constants intact avoids breaking `apidiffcheck` while allowing lossless round-trips of both v1 and v2 documents.
 4. **Multi-file credits and store disclosure**: `credits.Collect` indexes every path in `AssetSource.Files` against its sidecar's license, and `game release` writes a deterministic `GENERATED_CONTENT.md` (`credits.WriteGeneratedContent`) beside `CREDITS.md` whenever any `*.source.yaml` sidecar exists.
 
+5. **Recovery keeps secondary files**: a completed job is the source of truth after a restart and for a fingerprint dedup hit, so `pkg/tooling/genjob` moves to version 2 (`genjob.Version = 2`, `genjob.MinVersion = 1`) and records each candidate's secondary outputs under `files` (stored file name, project-relative `path`, media type, size, SHA-256). Recovery re-checks every file's size and hash, refuses a `path` outside the target's stem, re-validates the content (PNG decode, `resource.Material`, `tilemap.ParseTileset`, `sprite.LoadAtlas`), and restores the tile grid and sprite frame metadata from the drafts. Any failure drops the whole request rather than letting Pick write a partial set.
+6. **Re-pick removes stale secondary files**: Pick reads the existing sidecar for the target and, in the same undoable step, deletes the secondary files it listed that the new candidate does not produce, so no file is left without provenance. Undo restores them.
+7. **Secondary files have no hash of their own**: they inherit the sidecar's license, and only the primary file's `sha256` is checked. This keeps the v2 sidecar format as shipped in this change; per-file hashes in `files` would let release checks detect a replaced secondary file and are left for a later version.
+
 ## Alternatives considered
+
+### Re-derive secondary files at recovery from the primary bytes
+
+Strongest argument: no format change to `job.yaml`. Rejected: the normal and roughness maps are separate generator outputs, and the atlas and tileset drafts depend on wire parameters (frame size, fps, tile size, terrain mode) that the job record does not keep, so they cannot be rebuilt from the primary PNG alone.
 
 ### Mutate `AssetSourceVersion` and `SettingsVersion` constants from 1 to 2
 

@@ -1551,7 +1551,7 @@ func main() {
   - `tiles`：校验按瓦片网格整除的瓦片集 PNG，并生成由 `tilemap.ParseTileset` 校验且含地形规则的确定性 `.tileset.yaml` 草稿。
   在用户执行 **Pick** 之前不会向项目写入任何内容。
 - **持久化生成任务记录（`pkg/tooling/genjob`）**：已接受的请求使用严格的版本化 YAML 记录请求 ID、生成器与工具、规范化参数、输入指纹、生命周期状态与阶段、可选远程任务 ID 以及候选文件哈希。参数键和候选项按确定顺序编码，并拒绝未知字段、重复键、尾随文档、不安全文件名与无效哈希。
-  编辑器会将记录和已解码的候选字节以原子方式写入 `.game/generated/<request-id>/`，这个目录位于项目作者文件之外，并由模板忽略。重新打开项目时，编辑器从已完成记录重建生成资源栏，并在显示前验证每个文件的字节数和 SHA-256。输入指纹相同的请求会复用已完成记录，不会再次调用生成器。进程退出时仍处于 queued 或 running 的记录会变为 failed，且不会自动重新提交。failed 与 cancelled 记录必须明确执行“再次生成”。
+  编辑器会将记录和已解码的候选字节以原子方式写入 `.game/generated/<request-id>/`，这个目录位于项目作者文件之外，并由模板忽略。重新打开项目时，编辑器从已完成记录重建生成资源栏，并在显示前验证每个文件的字节数和 SHA-256，包括每个候选的次要文件（贴图、材质、图集和瓦片集草稿），因此恢复后的候选在 Pick 时写入的文件与之前完全相同。输入指纹相同的请求会复用已完成记录，不会再次调用生成器。进程退出时仍处于 queued 或 running 的记录会变为 failed，且不会自动重新提交。failed 与 cancelled 记录必须明确执行“再次生成”。
   生成器工具声明 `request_id` 或使用旧版私有参数集时，会收到稳定的 `request_id` 幂等键。服务器可返回 `remoteTask` 并配置 `statusTool`，编辑器使用相同请求 ID 轮询该任务直到候选项到达，每次轮询都有独立超时。关闭生成资源界面不会停止调用。明确点击 **Cancel** 才会取消调用并将任务记录为 cancelled。
 - **背景预览、`brief.yaml` 风格检查与音效试听**：图像、贴图、瓦片集、动画与 3D 模型候选均可在可切换背景（`PREVIEW ON`：Floor 3、Floor 1、Checker，`SetAssetGenPreviewBackground`）上预览，并按类型展示 `brief.yaml` 检查项（调色板、像素网格、尺寸、对比度、无缝平铺、3D 包围盒、三角形预算、贴图预算、动画片段、瓦片网格与地形规则）。音效候选展示波形、时长、RMS 响度（`dBFS`）、峰值与响度检查结果，并支持内存试听（`PlayGeneratedSoundCandidate`、`StopGeneratedSoundCandidate`）。包含 3D 模型候选与智能体推荐的前后截图位于 `docs/screenshots/generated-assets-3d/`。
 - **由简报锚定的提示与参考身份**：生成请求通过 `ComposeAssetPrompt` 按固定顺序组合用户提示、从简报加载的确定性风格摘要和资源类型的构图后缀，发给生成器的只有组合后的文本。请求在 `AssetGenerationRequest.Prompt` 中保留用户原本的提示，**Vary this**、**Refine**、**Regenerate N** 与 `.source.yaml` 的 `prompt` 都使用它；实际发送的文本保存在 `AssetGenerationRequest.ComposedPrompt` 中。`AssetReferenceHash` 返回生成器集成捕获的参考字节的小写 SHA-256 摘要，使来源记录可以识别实际使用的字节内容。

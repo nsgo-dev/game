@@ -9,9 +9,10 @@ import (
 
 func TestFormatConformance(t *testing.T) {
 	formattest.Run(t, formattest.Format[*genjob.Job]{
-		Decode: genjob.Parse,
-		Encode: genjob.Encode,
-		Files:  []string{"testdata/*.yaml"},
-		Doc:    "tooling/genjob",
+		Decode:     genjob.Parse,
+		Encode:     genjob.Encode,
+		Files:      []string{"testdata/*.yaml"},
+		Doc:        "tooling/genjob",
+		MaxVersion: genjob.Version,
 	})
 }

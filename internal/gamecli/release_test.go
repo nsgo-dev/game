@@ -945,6 +945,32 @@ func TestReleaseWritesGeneratedContentSummaryBesideCredits(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseWritesGeneratedContentSummaryForEveryPreset(t *testing.T) {
+	dir := newGameDir(t, "version: 1\nname: Demo\nid: dev.example.demo\nappVersion: 1.0.0\nwindow:\n  width: 640\n  height: 360\nexport:\n  output: dist\n  presets:\n    - name: steam\n      platform: web\n    - name: itch\n      platform: web\nassets:\n  textures:\n    - in: art/stone.png\n      out: resources/stone.ktx2\n")
+	if err := os.MkdirAll(filepath.Join(dir, "art"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "art", "stone.png"), []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "art", "stone.png.source.yaml"), []byte("version: 2\nkind: images\ngenerator: pixel-gen\nprompt: stone\nlicense: CC0-1.0\ncommercialUse: true\napprovedBy: kim\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	recordNSGo(t, nil)
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"release", dir}, a); code != 0 {
+		t.Fatalf("release exit %d (stderr: %s)", code, stderr)
+	}
+	for _, preset := range []string{"steam", "itch"} {
+		for _, name := range []string{"CREDITS.md", "GENERATED_CONTENT.md"} {
+			if _, err := os.Stat(filepath.Join(dir, "dist", preset, name)); err != nil {
+				t.Errorf("%s missing from the %s output: %v", name, preset, err)
+			}
+		}
+	}
+}
+
 func FuzzParseReleaseSettings(f *testing.F) {
 	f.Add([]byte("version: 2\nexport:\n  output: dist\n  presets:\n    - platform: macos\n    - platform: windows\n      targets: [windows_x64]\n"))
 	f.Add([]byte("version: 2\nexport: {presets: [{platform: web}]}\n"))

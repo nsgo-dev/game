@@ -479,7 +479,7 @@ derivedFrom:
   sha256: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
 ```
 
-版本 2 按六种生成器类型（`images`、`sound`、`textures`、`models`、`animation`、`tiles`）校验 `kind`，并要求 `files` 中的每项都是干净且不重复的项目相对路径；版本 1 旁注文件仍然可读，并可通过 `MigrateAssetSource` 升级。`sha256` 标识选中的主资源字节，`derivedFrom` 在生成变体或精修时标识父候选的字节。
+版本 2 按六种生成器类型（`images`、`sound`、`textures`、`models`、`animation`、`tiles`）校验 `kind`，并要求 `files` 中的每项都是干净且不重复的项目相对路径；版本 1 旁注文件仍然可读，并可通过 `MigrateAssetSource` 升级。`sha256` 标识选中的主资源字节，`derivedFrom` 在生成变体或精修时标识父候选的字节。`files` 中列出的次要文件沿用旁注文件的许可证，没有各自的哈希，因此发布时的许可证检查无法发现 Pick 之后被替换或编辑的次要文件。为同一目标选中另一个候选时，新旁注文件不再列出的上一次选中的次要文件会在同一个可撤销步骤中删除。
 
 <!-- format: tooling/refs -->
 ### 项目索引
@@ -4419,28 +4419,39 @@ agents:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `.game/generated/<request-id>/job.yaml` | `version: 1`（`genjob.Version`） | `genjob.Parse`、`genjob.Encode` | [编辑器](editor.md) |
+| `.game/generated/<request-id>/job.yaml` | `version: 2`（`genjob.Version`）；仍可读取版本 1（`genjob.MinVersion`） | `genjob.Parse`、`genjob.Encode` | [编辑器](editor.md) |
 
-一次已接受的生成请求的记录：`requestId`、处理它的 `generator` 与 `tool`、资源种类 `kind` 与目标路径 `target`、按名称排序的规范化 `parameters`、输入指纹 `fingerprint`、生命周期状态 `state`（`queued`、`running`、`completed`、`cancelled` 或 `failed`）与 `phase`，以及保存在其旁边、按 `file` 排序的 `candidates`，每项带有媒体类型、大小和 SHA-256。未知或重复字段、第二个 YAML 文档以及 1 以外的版本都会被拒绝。
+一次已接受的生成请求的记录：`requestId`、处理它的 `generator` 与 `tool`、资源种类 `kind` 与目标路径 `target`、按名称排序的规范化 `parameters`、输入指纹 `fingerprint`、生命周期状态 `state`（`queued`、`running`、`completed`、`cancelled` 或 `failed`）与 `phase`，以及保存在其旁边、按 `file` 排序的 `candidates`，每项带有媒体类型、大小和 SHA-256。版本 2 在 `files` 下按 `file` 排序记录候选的次要输出：每项保存在 `job.yaml` 旁边，并记录 Pick 时写入的干净项目相对路径 `path`（法线或粗糙度贴图、`.material.yaml`、精灵图集 JSON 或 `.tileset.yaml` 草稿）以及媒体类型、大小和 SHA-256；带 `files` 的版本 1 记录会被拒绝。未知或重复字段、第二个 YAML 文档以及 1 和 2 以外的版本都会被拒绝。
 
 ```yaml
-version: 1
+version: 2
 requestId: req_123
-generator: pixel-gen
+generator: tex-gen
 tool: generate
-kind: images
-target: art/slime.png
+kind: textures
+target: art/stone.png
 parameters:
-  count: "2"
-  prompt: a slime
+  count: "1"
+  prompt: mossy stone
 fingerprint: 3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea
 state: completed
 phase: downloaded
 candidates:
-  - file: candidate-01.png
+  - file: candidate-a.png
     mediaType: image/png
     bytes: 10240
     sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+    files:
+      - file: candidate-a-1.png
+        path: art/stone_normal.png
+        mediaType: image/png
+        bytes: 8192
+        sha256: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
+      - file: candidate-a-2.yaml
+        path: art/stone.material.yaml
+        mediaType: application/yaml
+        bytes: 120
+        sha256: 2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae
 ```
 
 <!-- format: tooling/assetbuild -->

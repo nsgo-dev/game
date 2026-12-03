@@ -7,11 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/resource"
+	"github.com/nsgo-dev/game/pkg/sprite"
+	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/game/pkg/tooling/genjob"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -81,30 +85,45 @@ func persistAssetGenJob(root string, req *AssetGenerationRequest, state genjob.S
 			"model": req.Model, "prompt": req.Prompt, "references": strings.Join(req.References, "\n"),
 		}, Fingerprint: fingerprint, State: state, Phase: phase, RemoteTask: req.RemoteTask, Error: failure,
 	}
-	for i, c := range req.Candidates {
-		ext := ".bin"
-		switch c.MimeType {
-		case "image/png":
-			ext = ".png"
-		case "audio/wav":
-			ext = ".wav"
-		case "model/gltf-binary":
-			ext = ".glb"
-		}
-		name := fmt.Sprintf("candidate-%s%s", c.ID, ext)
-		job.Candidates = append(job.Candidates, genjob.Candidate{FileName: name, MediaType: c.MimeType, Bytes: int64(len(c.CleanBytes)), SHA256: sha256Hex(c.CleanBytes)})
+	for _, c := range req.Candidates {
+		name := fmt.Sprintf("candidate-%s%s", c.ID, assetGenJobFileExt(c.MimeType))
+		jc := genjob.Candidate{FileName: name, MediaType: c.MimeType, Bytes: int64(len(c.CleanBytes)), SHA256: sha256Hex(c.CleanBytes)}
 		if len(c.CleanBytes) > 0 {
 			if err := writeAssetGenFile(filepath.Join(assetGenJobDir(root, req.ID), name), c.CleanBytes); err != nil {
 				return err
 			}
 		}
-		_ = i
+		// Secondary files (maps, material, atlas, tileset drafts) are stored too, so a candidate recovered after a restart or a dedup hit picks exactly what it would have picked before.
+		for k, f := range c.ExtraFiles {
+			extraName := fmt.Sprintf("candidate-%s-%d%s", c.ID, k+1, assetGenJobFileExt(f.MimeType))
+			if err := writeAssetGenFile(filepath.Join(assetGenJobDir(root, req.ID), extraName), f.Data); err != nil {
+				return err
+			}
+			jc.Files = append(jc.Files, genjob.File{FileName: extraName, Path: f.Path, MediaType: f.MimeType, Bytes: int64(len(f.Data)), SHA256: sha256Hex(f.Data)})
+		}
+		job.Candidates = append(job.Candidates, jc)
 	}
 	encoded, err := genjob.Encode(job)
 	if err != nil {
 		return err
 	}
 	return writeAssetGenFile(filepath.Join(assetGenJobDir(root, req.ID), "job.yaml"), encoded)
+}
+
+func assetGenJobFileExt(mimeType string) string {
+	switch mimeType {
+	case "image/png":
+		return ".png"
+	case "audio/wav":
+		return ".wav"
+	case "model/gltf-binary":
+		return ".glb"
+	case "application/yaml":
+		return ".yaml"
+	case "application/json":
+		return ".json"
+	}
+	return ".bin"
 }
 
 func reqFingerprint(req *AssetGenerationRequest) string {
@@ -174,8 +193,8 @@ func (e *Editor) assetGenRequestFromJob(root string, job *genjob.Job) (*AssetGen
 		req.References = strings.Split(refs, "\n")
 	}
 	for i, c := range job.Candidates {
-		data, err := os.ReadFile(filepath.Join(assetGenJobDir(root, job.RequestID), c.FileName))
-		if err != nil || int64(len(data)) != c.Bytes || sha256Hex(data) != c.SHA256 {
+		data, ok := readAssetGenJobFile(root, job.RequestID, c.FileName, c.Bytes, c.SHA256)
+		if !ok {
 			return nil, false
 		}
 		cand := GeneratedCandidate{ID: candidateLetter(i), MimeType: c.MediaType, CleanBytes: data}
@@ -186,6 +205,7 @@ func (e *Editor) assetGenRequestFromJob(root string, job *genjob.Job) (*AssetGen
 				return nil, false
 			}
 			cand.Width, cand.Height, cand.Pixels, cand.Image = decoded.width, decoded.height, decoded.rgba, imageToSource(decoded.rgba)
+			cand.ColorCount, cand.HasAntiAliasing = decoded.colorCount, decoded.hasAntiAliasing
 		case AssetGenModels:
 			decoded, err := decodeUntrustedModelCandidate(data, false)
 			if err != nil {
@@ -213,7 +233,11 @@ func (e *Editor) assetGenRequestFromJob(root string, job *genjob.Job) (*AssetGen
 					return nil, false
 				}
 				cand.Width, cand.Height, cand.Pixels, cand.Image = decoded.width, decoded.height, decoded.rgba, imageToSource(decoded.rgba)
+				cand.ColorCount, cand.HasAntiAliasing = decoded.colorCount, decoded.hasAntiAliasing
 			}
+		}
+		if !restoreAssetGenExtraFiles(root, job, c.Files, &cand) {
+			return nil, false
 		}
 		req.Candidates = append(req.Candidates, cand)
 	}
@@ -221,6 +245,102 @@ func (e *Editor) assetGenRequestFromJob(root string, job *genjob.Job) (*AssetGen
 		req.SelectedCandidateID = req.Candidates[0].ID
 	}
 	return req, true
+}
+
+func readAssetGenJobFile(root, requestID, name string, size int64, sum string) ([]byte, bool) {
+	if size > maxGeneratedTotalDecodedBytes {
+		return nil, false
+	}
+	data, err := readBoundedAssetFile(filepath.Join(assetGenJobDir(root, requestID), name), maxGeneratedTotalDecodedBytes)
+	if err != nil || int64(len(data)) != size || sha256Hex(data) != sum {
+		return nil, false
+	}
+	return data, true
+}
+
+// restoreAssetGenExtraFiles reads a recovered candidate's secondary files, checks each against its recorded size and hash, re-validates its content as the kind decoders produced it, and restores the kind metadata (tile grid, sprite frames) the files carry. A file that fails any check drops the whole request, as a damaged primary file does.
+func restoreAssetGenExtraFiles(root string, job *genjob.Job, files []genjob.File, cand *GeneratedCandidate) bool {
+	if len(files) == 0 {
+		return true
+	}
+	target, err := cleanAssetTargetPath(job.Target)
+	if err != nil {
+		return false
+	}
+	stem := assetTargetStem(target)
+	for _, f := range files {
+		rel, err := cleanAssetTargetPath(f.Path)
+		// Secondary files are always named from the target's stem; anything else in a job record was not written by the editor.
+		if err != nil || rel == target || !strings.HasPrefix(rel, stem) {
+			return false
+		}
+		data, ok := readAssetGenJobFile(root, job.RequestID, f.FileName, f.Bytes, f.SHA256)
+		if !ok {
+			return false
+		}
+		lower := strings.ToLower(rel)
+		switch {
+		case f.MediaType == "image/png":
+			if _, err := decodeUntrustedImage(data); err != nil {
+				return false
+			}
+		case f.MediaType == "application/yaml" && strings.HasSuffix(lower, ".material.yaml"):
+			if _, err := resource.ParseAs[*resource.Material](data); err != nil {
+				return false
+			}
+		case f.MediaType == "application/yaml" && strings.HasSuffix(lower, ".tileset.yaml"):
+			doc, err := tilemap.ParseTileset(data)
+			if err != nil {
+				return false
+			}
+			cand.TileWidth, cand.TileHeight, cand.TileColumns, cand.TileCount = doc.TileWidth, doc.TileHeight, doc.Columns, doc.TileCount
+			cand.TerrainNames = nil
+			for _, terrain := range doc.Terrains {
+				cand.TerrainNames = append(cand.TerrainNames, terrain.Name)
+			}
+		case f.MediaType == "application/json" && strings.HasSuffix(lower, ".json"):
+			if cand.Pixels == nil || !restoreSpriteStripMetadata(data, cand) {
+				return false
+			}
+		default:
+			return false
+		}
+		cand.ExtraFiles = append(cand.ExtraFiles, GeneratedAssetFile{Path: rel, MimeType: f.MediaType, Data: data})
+	}
+	return true
+}
+
+// restoreSpriteStripMetadata validates a sprite strip atlas written by decodeUntrustedSpriteStripAnimation against the candidate's image and restores its frame count, frame size, frame rate and clip name.
+func restoreSpriteStripMetadata(data []byte, cand *GeneratedCandidate) bool {
+	if _, err := sprite.LoadAtlas(core.ImageSource{Pixels: cand.Pixels}, data); err != nil {
+		return false
+	}
+	var doc struct {
+		Frames []struct {
+			Frame struct {
+				W int `json:"w"`
+				H int `json:"h"`
+			} `json:"frame"`
+			Duration int `json:"duration"`
+		} `json:"frames"`
+		Meta struct {
+			FrameTags []struct {
+				Name string `json:"name"`
+			} `json:"frameTags"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil || len(doc.Frames) < 2 || len(doc.Frames) > maxGeneratedAnimationFrames || len(doc.Meta.FrameTags) == 0 {
+		return false
+	}
+	first := doc.Frames[0]
+	cand.AnimFrameCount = len(doc.Frames)
+	cand.AnimFrameWidth, cand.AnimFrameHeight = first.Frame.W, first.Frame.H
+	cand.AnimFPS = defaultAnimationFPS
+	if first.Duration > 0 {
+		cand.AnimFPS = max(1, int(math.Round(1000.0/float64(first.Duration))))
+	}
+	cand.AnimClipName = doc.Meta.FrameTags[0].Name
+	return true
 }
 
 func imageToSource(img *image.RGBA) core.ImageSource { return core.ImageSource{Pixels: img} }

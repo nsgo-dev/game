@@ -364,7 +364,7 @@ func checkSHA256(field, digest string) error {
 }
 
 // MigrateAssetSource upgrades a valid version 1 or version 2 AssetSource to AssetSourceCurrentVersion (2), returning a cloned and validated document.
-// When assetPath is non-empty and Files is empty, MigrateAssetSource leaves Files empty for single-file v1 sidecars unless multiple files were already recorded, and normalizes any backslash paths in Files to clean slash-separated paths.
+// It keeps Files as recorded (a single-file version 1 sidecar stays without files) and normalizes any backslash paths in Files to clean slash-separated paths.
 func MigrateAssetSource(s *AssetSource) (*AssetSource, error) {
 	if err := ValidateAssetSource(s); err != nil {
 		return nil, err

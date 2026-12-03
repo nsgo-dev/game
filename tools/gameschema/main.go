@@ -286,9 +286,21 @@ var formats = []format{
 		version: importsettings.CurrentVersion,
 	},
 	{
-		url:     importsettings.AssetSourceSchemaURL,
-		title:   "NSGo game generated asset source (version 1)",
-		typ:     reflect.TypeFor[importsettings.AssetSource](),
+		url:   importsettings.AssetSourceSchemaURL,
+		title: "NSGo game generated asset source (version 1)",
+		// Version 1 accepts any single-line kind; the kind enum is a version 2 rule, so the published version 1 schema leaves it out.
+		build: func(opts jsonschema.Options) (*jsonschema.Schema, error) {
+			s, err := jsonschema.Reflect(reflect.TypeFor[importsettings.AssetSource](), opts)
+			if err != nil {
+				return nil, err
+			}
+			kind := s.Property("kind")
+			if kind == nil {
+				return nil, errors.New("asset source schema has no kind property")
+			}
+			kind.Enum = nil
+			return s, nil
+		},
 		pkg:     "importsettings",
 		version: importsettings.AssetSourceVersion,
 	},

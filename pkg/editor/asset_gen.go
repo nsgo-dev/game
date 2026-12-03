@@ -1169,26 +1169,40 @@ func (e *Editor) SetGeneratorServerConfigs(servers []GeneratorServerConfig) erro
 		}
 	}
 	cloned := cloneGeneratorConfigs(servers)
+	// Build the next settings on a copy and validate it exactly as the settings loader does, so a rejected list leaves neither the in-memory settings nor the generator view changed and cannot block later saves.
+	e.settingsMu.Lock()
+	prev := e.settings
+	next := e.settings
+	if next.Version == 0 {
+		next.Version = SettingsVersion
+	}
+	if len(cloned) > 0 || next.Agent != nil {
+		var agent AgentSettings
+		if next.Agent != nil {
+			agent = *next.Agent
+		}
+		agent.Generators = cloneGeneratorConfigs(cloned)
+		next.Agent = &agent
+		if len(cloned) > 0 && next.Version < SettingsCurrentVersion {
+			next.Version = SettingsCurrentVersion
+		}
+	}
+	if err := validateAgentSettings(next.Agent, next.Version); err != nil {
+		e.settingsMu.Unlock()
+		return err
+	}
+	e.settings = next
+	e.settingsMu.Unlock()
+	if err := e.persistEditorSettings(); err != nil {
+		e.settingsMu.Lock()
+		e.settings = prev
+		e.settingsMu.Unlock()
+		return err
+	}
 	e.assetGen.mu.Lock()
 	e.assetGen.configured = cloned
 	e.assetGen.rev++
 	e.assetGen.mu.Unlock()
-	e.settingsMu.Lock()
-	if len(cloned) > 0 {
-		if e.settings.Version < SettingsCurrentVersion {
-			e.settings.Version = SettingsCurrentVersion
-		}
-		if e.settings.Agent == nil {
-			e.settings.Agent = &AgentSettings{}
-		}
-		e.settings.Agent.Generators = cloneGeneratorConfigs(cloned)
-	} else if e.settings.Agent != nil {
-		e.settings.Agent.Generators = nil
-	}
-	e.settingsMu.Unlock()
-	if err := e.persistEditorSettings(); err != nil {
-		return err
-	}
 	e.notify()
 	return nil
 }
@@ -2381,9 +2395,10 @@ func (e *Editor) PickGeneratedCandidate(requestID, candidateID string) error {
 
 	// Build ordered list of files to write: primary target + secondary files + .source.yaml sidecar.
 	type plannedFile struct {
-		rel   string
-		data  []byte
-		limit int64
+		rel    string
+		data   []byte
+		limit  int64
+		remove bool
 	}
 	planned := []plannedFile{{
 		rel:   assetRel,
@@ -2438,6 +2453,14 @@ func (e *Editor) PickGeneratedCandidate(requestID, candidateID string) error {
 		data:  sourceBytes,
 		limit: maxGeneratedSourceBytes,
 	})
+	// A previous pick for the same target may have written secondary files this candidate does not produce (such as a normal map). The new sidecar no longer lists them, so remove them in the same undoable step rather than leave files without provenance.
+	stale, err := staleGeneratedSecondaryFiles(root, sourceRel, seenRel)
+	if err != nil {
+		return err
+	}
+	for _, rel := range stale {
+		planned = append(planned, plannedFile{rel: rel, limit: maxGeneratedModelBytes, remove: true})
+	}
 
 	changes := make([]pickedFileChange, 0, len(planned))
 	for _, pf := range planned {
@@ -2449,12 +2472,16 @@ func (e *Editor) PickGeneratedCandidate(requestID, candidateID string) error {
 		if err != nil {
 			return err
 		}
+		if pf.remove && !existed {
+			continue
+		}
 		changes = append(changes, pickedFileChange{
 			rel:          pf.rel,
 			abs:          abs,
 			beforeExists: existed,
 			beforeBytes:  beforeBytes,
 			afterBytes:   pf.data,
+			afterRemove:  pf.remove,
 		})
 	}
 
@@ -2593,6 +2620,29 @@ type pickedFileChange struct {
 	beforeExists bool
 	beforeBytes  []byte
 	afterBytes   []byte
+	// afterRemove deletes the file instead of writing afterBytes: a secondary file of an earlier pick that the new pick does not produce.
+	afterRemove bool
+}
+
+// staleGeneratedSecondaryFiles returns the files listed in the existing generated-asset sidecar at sourceRel that keep is missing, in sidecar order. A missing or unreadable sidecar, or one that is not a valid generated-asset record, yields none: Pick then overwrites it as before.
+func staleGeneratedSecondaryFiles(root, sourceRel string, keep map[string]bool) ([]string, error) {
+	existed, data, err := readOptionalBoundedFile(filepath.Join(root, filepath.FromSlash(sourceRel)), maxGeneratedSourceBytes)
+	if err != nil || !existed {
+		return nil, err
+	}
+	prev, err := importsettings.ParseAssetSource(data)
+	if err != nil {
+		return nil, nil
+	}
+	var stale []string
+	for _, f := range prev.Files {
+		rel, cleanErr := cleanAssetTargetPath(f)
+		if cleanErr != nil || keep[rel] || slices.Contains(stale, rel) {
+			continue
+		}
+		stale = append(stale, rel)
+	}
+	return stale, nil
 }
 
 type pickGeneratedAssetCmd struct {
@@ -2621,6 +2671,16 @@ func (c *pickGeneratedAssetCmd) do() error {
 	}
 	written := 0
 	for _, f := range c.files {
+		if f.afterRemove {
+			if err := os.Remove(f.abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				for i := written - 1; i >= 0; i-- {
+					_ = restoreOptionalFile(c.files[i].abs, c.files[i].beforeExists, c.files[i].beforeBytes)
+				}
+				return err
+			}
+			written++
+			continue
+		}
 		if err := os.MkdirAll(filepath.Dir(f.abs), 0o755); err != nil {
 			for i := written - 1; i >= 0; i-- {
 				_ = restoreOptionalFile(c.files[i].abs, c.files[i].beforeExists, c.files[i].beforeBytes)

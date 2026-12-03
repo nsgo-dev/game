@@ -12,15 +12,7 @@
     },
     "kind": {
       "description": "Kind identifies the generated media family (\"images\", \"sound\", \"textures\", \"models\", \"animation\", or \"tiles\"). Empty preserves version-1 sidecars.",
-      "type": "string",
-      "enum": [
-        "images",
-        "sound",
-        "textures",
-        "models",
-        "animation",
-        "tiles"
-      ]
+      "type": "string"
     },
     "files": {
       "description": "Files lists the project-relative generated files covered by this provenance record (including secondary files such as normal/roughness maps, material drafts, atlases, or tilesets).",
