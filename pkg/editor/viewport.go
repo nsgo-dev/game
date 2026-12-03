@@ -826,7 +826,7 @@ func (e *Editor) drawTileGridOverlay(d *core.Drawing) {
 	d.Stroke().Restore()
 }
 
-// drawEditScene renders scene into d in edit mode: materials are synced, editor-hidden objects are suppressed, each visible layer draws through the 2D view with its parallax factors and repeat tiling applied, and when ShowLightingPreview is enabled, scene.Lights2D renders after the last visible world-space layer using the visible 2D canvas bounds.
+// drawEditScene renders scene into d in edit mode: materials are synced, editor-hidden objects are suppressed, each visible layer draws through the 2D view with its parallax factors and repeat tiling applied, and when ShowLightingPreview is enabled, scene.Lights2D lights the layers per light mask as BuiltScene.DrawLayersLit does in game, using the visible 2D canvas bounds.
 func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, size core.Size) {
 	scene.SyncMaterials()
 	type faded struct {
@@ -865,56 +865,25 @@ func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, s
 		}
 	}
 
-	lastWorld := -1
-	for i, layer := range scene.Layers {
-		if layer.Visible && layer.Space == sceneformat.SpaceWorld {
-			lastWorld = i
-		}
-	}
-	lightsDrawn := false
-	drawLights := func() {
-		if lightsDrawn || !e.ShowLightingPreview || scene.SkipLights2D || scene.Lights2D == nil {
-			return
-		}
-		lightsDrawn = true
-		lb := e.editorLightingBounds(size)
-		if lb.Size.Width <= 0 || lb.Size.Height <= 0 {
-			return
-		}
-		d.Save()
-		applyAffine(d, e.layerAffine(sceneformat.SpaceWorld))
-		scene.Lights2D.Draw(d, lb)
-		d.Restore()
-	}
-	if lastWorld < 0 {
-		drawLights()
-	}
-
 	v := e.View2D()
 	cw, ch := e.CanvasSize()
-	for i, layer := range scene.Layers {
-		if !layer.Visible {
-			continue
-		}
+	drawLayer := func(dst *core.Drawing, layer *sceneformat.BuiltLayer, part sceneformat.LightPart) {
 		scale := editorLayerScale(layer)
 		if !isFiniteFloat32(scale) || scale == 0 || !isFiniteFloat32(layer.Rotation) {
-			if i == lastWorld {
-				drawLights()
-			}
-			continue
+			return
 		}
 		if layer.Tilemap != nil || layer.Map != nil || len(layer.Batches) > 0 || len(layer.Emitters) > 0 || len(layer.Skeletons) > 0 {
 			m := e.layerAffineFor(layer.Space, layer.ParallaxX, layer.ParallaxY)
-			d.Save()
-			applyAffine(d, m)
+			dst.Save()
+			applyAffine(dst, m)
 			if layer.OffsetX != 0 || layer.OffsetY != 0 {
-				d.Translate(layer.OffsetX, layer.OffsetY)
+				dst.Translate(layer.OffsetX, layer.OffsetY)
 			}
 			if layer.Rotation != 0 {
-				d.Rotate(layer.Rotation)
+				dst.Rotate(layer.Rotation)
 			}
 			if scale != 1 {
-				d.Scale(scale, scale)
+				dst.Scale(scale, scale)
 			}
 			if layer.Space == sceneformat.SpaceWorld && (layer.RepeatX || layer.RepeatY) {
 				pcamX, pcamY := v.X*layer.ParallaxX-layer.OffsetX, v.Y*layer.ParallaxY-layer.OffsetY
@@ -936,7 +905,7 @@ func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, s
 					contentX, contentY, cw, ch, contentZoom, contentRot,
 				)
 				if !rx && !ry {
-					scene.DrawLayer(d, layer, nil)
+					scene.DrawLayerPart(dst, layer, nil, part)
 				} else {
 					for row := minRow; row <= maxRow; row++ {
 						var ty float32
@@ -949,26 +918,46 @@ func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, s
 								tx = float32(col) * layer.RepeatWidth
 							}
 							if tx != 0 || ty != 0 {
-								d.Save()
-								d.Translate(tx, ty)
+								dst.Save()
+								dst.Translate(tx, ty)
 							}
-							scene.DrawLayer(d, layer, nil)
+							scene.DrawLayerPart(dst, layer, nil, part)
 							if tx != 0 || ty != 0 {
-								d.Restore()
+								dst.Restore()
 							}
 						}
 					}
 				}
 			} else {
-				scene.DrawLayer(d, layer, nil)
+				scene.DrawLayerPart(dst, layer, nil, part)
 			}
-			d.Restore()
-		}
-		if i == lastWorld {
-			drawLights()
+			dst.Restore()
 		}
 	}
-	drawLights()
+	var visible []*sceneformat.BuiltLayer
+	for _, layer := range scene.Layers {
+		if layer.Visible {
+			visible = append(visible, layer)
+		}
+	}
+	var drawLights func(dst *core.Drawing, mask uint32)
+	if e.ShowLightingPreview && !scene.SkipLights2D && scene.Lights2D != nil {
+		lb := e.editorLightingBounds(size)
+		if lb.Size.Width > 0 && lb.Size.Height > 0 {
+			drawLights = func(dst *core.Drawing, mask uint32) {
+				dst.Save()
+				applyAffine(dst, e.layerAffine(sceneformat.SpaceWorld))
+				scene.Lights2D.DrawMask(dst, lb, mask)
+				dst.Restore()
+			}
+		}
+	}
+	// The preview lights layers the way BuiltScene.Draw does in game: in layer order, per light mask, leaving unlit layers, unlit objects and screen-space layers untouched.
+	isoW, isoH := float32(size.Width), float32(size.Height)
+	if isoW <= 0 || isoH <= 0 {
+		isoW, isoH = cw, ch
+	}
+	scene.DrawLayersLit(d, visible, isoW, isoH, drawLayer, drawLights)
 	for _, f := range restore {
 		if f.isSkel {
 			f.bo.Skeleton.Alpha = f.alpha

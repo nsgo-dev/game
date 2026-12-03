@@ -1048,6 +1048,22 @@ func generate(root string) ([]schemaFile, error) {
 					if s.Definitions == nil {
 						s.Definitions = make(map[string]*jsonschema.Schema)
 					}
+					s.Definitions["Light2DComponent"] = sceneformat.ComponentTypeSchema(sceneformat.Light2DComponent())
+					comps.Properties = append(comps.Properties, jsonschema.Property{
+						Name: sceneformat.Light2DComponentName,
+						Schema: &jsonschema.Schema{
+							Description: sceneformat.Light2DComponent().Doc,
+							AllOf:       []*jsonschema.Schema{{Ref: "#/definitions/Light2DComponent"}},
+						},
+					})
+					s.Definitions["Occluder2DComponent"] = sceneformat.ComponentTypeSchema(sceneformat.Occluder2DComponent())
+					comps.Properties = append(comps.Properties, jsonschema.Property{
+						Name: sceneformat.Occluder2DComponentName,
+						Schema: &jsonschema.Schema{
+							Description: sceneformat.Occluder2DComponent().Doc,
+							AllOf:       []*jsonschema.Schema{{Ref: "#/definitions/Occluder2DComponent"}},
+						},
+					})
 					s.Definitions["NavRegion2DComponent"] = sceneformat.ComponentTypeSchema(sceneformat.NavRegion2DComponent())
 					comps.Properties = append(comps.Properties, jsonschema.Property{
 						Name: sceneformat.NavRegion2DComponentName,

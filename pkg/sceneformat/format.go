@@ -169,6 +169,8 @@ type LayerOverride struct {
 	Rotation *float32 `yaml:"rotation,omitempty"`
 	// VisibilityLayers replaces the layer's named visibility layers (from game.yaml) when set; an empty slice clears them to all viewports.
 	VisibilityLayers *[]string `yaml:"visibilityLayers,omitempty,flow"`
+	// LightMask replaces the layer's 32-bit 2D light mask when set; 0 marks an unlit layer. Version 4.
+	LightMask *uint32 `yaml:"lightMask,omitempty"`
 	// RepeatX replaces whether a world-space layer tiles horizontally across the camera's visible region when set. Version 3.
 	RepeatX *bool `yaml:"repeatX,omitempty"`
 	// RepeatY replaces whether a world-space layer tiles vertically across the camera's visible region when set. Version 3.
@@ -400,6 +402,8 @@ type LayerDoc struct {
 	Rotation float32 `yaml:"rotation,omitempty"`
 	// VisibilityLayers lists named visibility layers (from game.yaml) matched against viewport cull masks; empty draws in every viewport.
 	VisibilityLayers []string `yaml:"visibilityLayers,omitempty,flow"`
+	// LightMask is an optional 32-bit 2D light mask bitmask matched against Light.ItemMask; nil defaults to 1 (bit 0) and 0 marks an unlit layer that keeps its place in the draw order but is never lit. Version 4.
+	LightMask *uint32 `yaml:"lightMask,omitempty"`
 	// RepeatX tiles a world-space layer horizontally across the camera's visible region using RepeatWidth (or, when RepeatWidth is 0, the layer's tilemap pixel width or the scene's virtualWidth). Version 3.
 	RepeatX bool `yaml:"repeatX,omitempty"`
 	// RepeatY tiles a world-space layer vertically across the camera's visible region using RepeatHeight (or, when RepeatHeight is 0, the layer's tilemap pixel height or the scene's virtualHeight). Version 3.
@@ -417,6 +421,14 @@ type LayerDoc struct {
 // IsVisible reports whether the layer is visible, defaulting to true when Visible is nil.
 func (l *LayerDoc) IsVisible() bool {
 	return l == nil || l.Visible == nil || *l.Visible
+}
+
+// EffectiveLightMask returns the layer's effective 32-bit 2D light mask, defaulting to 1 (bit 0) when LightMask is nil.
+func (l *LayerDoc) EffectiveLightMask() uint32 {
+	if l == nil || l.LightMask == nil {
+		return 1
+	}
+	return *l.LightMask
 }
 
 // EffectiveSpace returns SpaceWorld when Space is empty, and l.Space otherwise.
@@ -1015,6 +1027,9 @@ type ObjectDoc struct {
 	VisibilityLayers []string `yaml:"visibilityLayers,omitempty,flow"`
 	// Tint is an optional CSS color string parsed with core.ParseColor (such as "#ff4040" or "rgba(255, 64, 64, 1)") that multiplies the object's sprite channels; empty leaves the sprite untinted.
 	Tint string `yaml:"tint,omitempty"`
+	// LightMask is an optional 32-bit 2D light mask bitmask matched against Light.ItemMask; nil inherits the containing layer's LightMask and 0 marks an unlit object, drawn right after its layer's light pass. Version 4.
+	LightMask *uint32 `yaml:"lightMask,omitempty"`
+
 	// Z orders objects within the layer, children included; lower Z draws first, and ties keep document order with each parent before its children.
 	Z int `yaml:"z,omitempty"`
 	// Sprite optionally binds the object to a frame in a sprite.Atlas.
@@ -1147,6 +1162,9 @@ type ObjectOverride struct {
 	VisibilityLayers *[]string `yaml:"visibilityLayers,omitempty,flow"`
 	// Tint replaces the object's sprite tint color.
 	Tint *string `yaml:"tint,omitempty"`
+	// LightMask replaces the object's 32-bit 2D light mask; 0 marks an unlit object. Version 4.
+	LightMask *uint32 `yaml:"lightMask,omitempty"`
+
 	// Z replaces the object's draw order within its layer.
 	Z *int `yaml:"z,omitempty"`
 	// Sprite replaces the atlas frame the object draws.
@@ -1398,6 +1416,9 @@ func Bool(v bool) *bool { return &v }
 
 // Int returns a pointer to v for optional YAML integer fields such as ObjectOverride.Z and LayerOverride.Order.
 func Int(v int) *int { return &v }
+
+// Uint32 returns a pointer to v for optional YAML uint32 bitmask fields such as LayerDoc.LightMask and ObjectDoc.LightMask.
+func Uint32(v uint32) *uint32 { return &v }
 
 // String returns a pointer to v for optional YAML string fields such as ObjectOverride.Name.
 func String(v string) *string { return &v }
@@ -1806,6 +1827,9 @@ func validateDoc(doc *SceneDoc, reg *ComponentRegistry) error {
 		}
 		if err := validateLayerAppearance(lp, fmt.Sprintf("layer %q", l.Name), l.Tint, l.Opacity, l.AutoscrollX, l.AutoscrollY, l.Scale, l.Rotation, l.VisibilityLayers); err != nil {
 			return err
+		}
+		if l.LightMask != nil && doc.Version < 4 {
+			return fieldErr(at(lp, "lightMask"), "sceneformat: layer %q: lightMask needs version 4, not %d", l.Name, doc.Version)
 		}
 		if l.Tilemap != nil {
 			// A scene that inherits another may name the base's tilemaps, which Resolve checks once they are merged.

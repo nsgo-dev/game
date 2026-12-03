@@ -279,7 +279,7 @@ func (r *sceneResolver) inherit(doc, own *SceneDoc) (*SceneDoc, error) {
 			out.Layers = append(out.Layers, *l)
 			continue
 		}
-		if l.Space != "" || l.Order != 0 || l.Visible != nil || l.Tint != "" || l.Opacity != nil || l.ParallaxX != nil || l.ParallaxY != nil || l.AutoscrollX != 0 || l.AutoscrollY != 0 || l.Scale != nil || l.Rotation != 0 || len(l.VisibilityLayers) > 0 || l.RepeatX || l.RepeatY || l.RepeatWidth != 0 || l.RepeatHeight != 0 || l.Tilemap != nil {
+		if l.Space != "" || l.Order != 0 || l.Visible != nil || l.Tint != "" || l.Opacity != nil || l.ParallaxX != nil || l.ParallaxY != nil || l.AutoscrollX != 0 || l.AutoscrollY != 0 || l.Scale != nil || l.Rotation != 0 || len(l.VisibilityLayers) > 0 || l.LightMask != nil || l.RepeatX || l.RepeatY || l.RepeatWidth != 0 || l.RepeatHeight != 0 || l.Tilemap != nil {
 			return nil, fmt.Errorf("sceneformat: layer %q extends the layer of base scene %q and may only add objects; change the layer under layerOverrides", l.Name, doc.Inherits)
 		}
 		out.Layers[li].Objects = append(out.Layers[li].Objects, l.Objects...)
@@ -467,6 +467,9 @@ func validateSceneRefs(doc *SceneDoc) error {
 		if err := validateLayerOverrideParallax(doc.Version, lp, fmt.Sprintf("layerOverrides %q", name), lo); err != nil {
 			return err
 		}
+		if lo.LightMask != nil && doc.Version < 4 {
+			return fieldErr(at(lp, "lightMask"), "sceneformat: layerOverrides %q: lightMask needs version 4, not %d", name, doc.Version)
+		}
 		var loTint string
 		if lo.Tint != nil {
 			loTint = *lo.Tint
@@ -548,6 +551,8 @@ func validateOverrides(version int, path []string, where string, ovs map[string]
 			switch {
 			case ov.CastShadow != nil:
 				return fieldErr(at(op, "castShadow"), "sceneformat: %s: castShadow needs version 4, not %d", owhere, version)
+			case ov.LightMask != nil:
+				return fieldErr(at(op, "lightMask"), "sceneformat: %s: lightMask needs version 4, not %d", owhere, version)
 			case ov.Layers != nil:
 				return fieldErr(at(op, "layers"), "sceneformat: %s: layers needs version 4, not %d", owhere, version)
 			case ov.VisibilityRange != nil:
@@ -621,6 +626,8 @@ func (ov *ObjectOverride) applyTo(o *ObjectDoc) {
 		}
 	}
 	setValue(&o.Tint, ov.Tint)
+	setPointer(&o.LightMask, ov.LightMask)
+
 	setValue(&o.Z, ov.Z)
 	setPointer(&o.Sprite, ov.Sprite)
 	setValue(&o.Material, ov.Material)
@@ -727,6 +734,7 @@ func (lo *LayerOverride) applyTo(l *LayerDoc) {
 			l.VisibilityLayers = slices.Clone(*lo.VisibilityLayers)
 		}
 	}
+	setPointer(&l.LightMask, lo.LightMask)
 	setValue(&l.RepeatX, lo.RepeatX)
 	setValue(&l.RepeatY, lo.RepeatY)
 	setValue(&l.RepeatWidth, lo.RepeatWidth)
@@ -818,6 +826,7 @@ func (doc *SceneDoc) Clone() *SceneDoc {
 			c.Scale = clonePtr(lo.Scale)
 			c.Rotation = clonePtr(lo.Rotation)
 			c.VisibilityLayers = cloneStringSlicePtr(lo.VisibilityLayers)
+			c.LightMask = clonePtr(lo.LightMask)
 			c.RepeatX = clonePtr(lo.RepeatX)
 			c.RepeatY = clonePtr(lo.RepeatY)
 			c.RepeatWidth = clonePtr(lo.RepeatWidth)
@@ -868,6 +877,7 @@ func cloneObjectFields(o *ObjectDoc) ObjectDoc {
 	out.Alpha = clonePtr(o.Alpha)
 	out.Visible = clonePtr(o.Visible)
 	out.VisibilityLayers = slices.Clone(o.VisibilityLayers)
+	out.LightMask = clonePtr(o.LightMask)
 	out.Sprite = clonePtr(o.Sprite)
 	out.Occluder = cloneOccluder(o.Occluder)
 	out.VisibilityRange = o.VisibilityRange.Clone()
@@ -938,6 +948,8 @@ func cloneOverrides(ovs map[string]ObjectOverride) map[string]ObjectOverride {
 		c.Visible = clonePtr(ov.Visible)
 		c.VisibilityLayers = cloneStringSlicePtr(ov.VisibilityLayers)
 		c.Tint = clonePtr(ov.Tint)
+		c.LightMask = clonePtr(ov.LightMask)
+
 		c.Z = clonePtr(ov.Z)
 		c.Sprite = clonePtr(ov.Sprite)
 		c.Material = clonePtr(ov.Material)
@@ -984,6 +996,7 @@ func cloneLayerFields(l *LayerDoc) LayerDoc {
 		Scale:            clonePtr(l.Scale),
 		Rotation:         l.Rotation,
 		VisibilityLayers: slices.Clone(l.VisibilityLayers),
+		LightMask:        clonePtr(l.LightMask),
 		RepeatX:          l.RepeatX,
 		RepeatY:          l.RepeatY,
 		RepeatWidth:      l.RepeatWidth,

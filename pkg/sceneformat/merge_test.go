@@ -686,10 +686,10 @@ func TestMergeCoversAllDocumentFields(t *testing.T) {
 		reflect.TypeFor[sceneformat.EnvironmentDoc]():     13,
 		reflect.TypeFor[sceneformat.SkyDoc]():             12,
 		reflect.TypeFor[sceneformat.FogDoc]():             10,
-		reflect.TypeFor[sceneformat.LayerDoc]():           19,
+		reflect.TypeFor[sceneformat.LayerDoc]():           20,
 		reflect.TypeFor[sceneformat.TilemapDoc]():         13,
 		reflect.TypeFor[sceneformat.TileLayerDoc]():       4,
-		reflect.TypeFor[sceneformat.ObjectDoc]():          65,
+		reflect.TypeFor[sceneformat.ObjectDoc]():          66,
 		reflect.TypeFor[sceneformat.OccluderDoc]():        4,
 		reflect.TypeFor[sceneformat.SpriteRef]():          2,
 		reflect.TypeFor[sceneformat.ParticlesRef]():       4,
@@ -698,8 +698,8 @@ func TestMergeCoversAllDocumentFields(t *testing.T) {
 		reflect.TypeFor[sceneformat.ReflectionProbeDoc](): 8,
 		reflect.TypeFor[sceneformat.LightProbeGridDoc]():  5,
 		reflect.TypeFor[sceneformat.FogVolumeDoc]():       7,
-		reflect.TypeFor[sceneformat.LayerOverride]():      17,
-		reflect.TypeFor[sceneformat.ObjectOverride]():     61,
+		reflect.TypeFor[sceneformat.LayerOverride]():      18,
+		reflect.TypeFor[sceneformat.ObjectOverride]():     62,
 		reflect.TypeFor[sceneformat.ConnectionDoc]():      7,
 	}
 	for typ, want := range wantCounts {
@@ -1161,5 +1161,73 @@ func TestMergeKeepsSkyLightingCSGAndSoundFields(t *testing.T) {
 	}
 	if ov := res.Doc.Overrides["door"]; ov.Lightmap == nil || !ov.Lightmap.Static || ov.SoundZone == nil || ov.SoundZone.Bus != "cave" {
 		t.Errorf("merged override = %+v", ov)
+	}
+}
+
+func TestMergeLightMaskFields(t *testing.T) {
+	base := &sceneformat.SceneDoc{
+		Version:  sceneformat.CurrentVersion,
+		Inherits: "scenes/base.scene.yaml",
+		LayerOverrides: map[string]sceneformat.LayerOverride{
+			"bg": {Order: sceneformat.Int(0)},
+		},
+		Overrides: map[string]sceneformat.ObjectOverride{
+			"lamp": {X: sceneformat.Float32(10)},
+		},
+		Layers: []sceneformat.LayerDoc{
+			{
+				Name: "world",
+				Objects: []sceneformat.ObjectDoc{
+					{ID: "hero"},
+					{ID: "rune"},
+				},
+			},
+		},
+	}
+
+	ours := cloneDoc(t, base)
+	theirs := cloneDoc(t, base)
+
+	ours.Layers[0].LightMask = sceneformat.Uint32(3)
+	lo := ours.LayerOverrides["bg"]
+	lo.LightMask = sceneformat.Uint32(0)
+	ours.LayerOverrides["bg"] = lo
+
+	theirs.Layers[0].Objects[0].LightMask = sceneformat.Uint32(2)
+	ov := theirs.Overrides["lamp"]
+	ov.LightMask = sceneformat.Uint32(4)
+	theirs.Overrides["lamp"] = ov
+
+	res, err := sceneformat.Merge(base, ours, theirs)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if res.HasConflicts() {
+		t.Fatalf("unexpected conflicts: %+v", res.Conflicts)
+	}
+	if res.Doc.Layers[0].LightMask == nil || *res.Doc.Layers[0].LightMask != 3 {
+		t.Errorf("merged layer lightMask = %v, want 3", res.Doc.Layers[0].LightMask)
+	}
+	if got := res.Doc.LayerOverrides["bg"].LightMask; got == nil || *got != 0 {
+		t.Errorf("merged layerOverride lightMask = %v, want 0", got)
+	}
+	if got := res.Doc.Layers[0].Objects[0].LightMask; got == nil || *got != 2 {
+		t.Errorf("merged object lightMask = %v, want 2", got)
+	}
+	if got := res.Doc.Overrides["lamp"].LightMask; got == nil || *got != 4 {
+		t.Errorf("merged objectOverride lightMask = %v, want 4", got)
+	}
+
+	// Conflicting edits on object lightMask produce ConflictField.
+	oursConflict := cloneDoc(t, base)
+	theirsConflict := cloneDoc(t, base)
+	oursConflict.Layers[0].Objects[1].LightMask = sceneformat.Uint32(1)
+	theirsConflict.Layers[0].Objects[1].LightMask = sceneformat.Uint32(2)
+	resConflict, err := sceneformat.Merge(base, oursConflict, theirsConflict)
+	if err != nil {
+		t.Fatalf("Merge conflict case: %v", err)
+	}
+	if len(resConflict.Conflicts) != 1 || resConflict.Conflicts[0].Field != "lightMask" {
+		t.Fatalf("expected 1 lightMask conflict, got %+v", resConflict.Conflicts)
 	}
 }

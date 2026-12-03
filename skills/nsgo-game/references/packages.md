@@ -58,7 +58,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/pixelfx/ui` | Experimental | pixelfx UI effects (achievement, coin collect, combo counter, confetti, countdown, crit/damage numbers, exclamation, health bar hit, heart lost, level up, quest complete) |
 | `game/pkg/pixelfx/water` | Experimental | pixelfx water effects (bubbles, drip, fountain, geyser, rain splash, ripples, splash, water jet, water orb, waterfall, wave crash, whirlpool) |
 | `game/pkg/pixelfx/weather` | Experimental | pixelfx weather loops (aurora, blizzard, cherry blossoms, clouds, falling leaves, fireflies, fog, god rays, rain, shooting stars, snow, storm) |
-| `game/pkg/lights2d` | Experimental | 2D ambient darkness, point/cone lights, visibility-polygon shadows, normal-mapped sprites |
+| `game/pkg/lights2d` | Experimental | 2D darkness overlay (default) or opt-in multiplied light buffer, point/spot/textured/directional lights, add/subtract/mix blends, per-layer light and shadow masks, soft colored visibility shadows, and GPU Kage / CPU normal-mapped sprites |
 | `game/pkg/tilemap/tileshape` | Experimental | Tilemap collision geometry: a physics `TileGrid` view, slopes from Tiled per-tile shapes, merged outlines, static boxes and `lights2d` occluders |
 | `game/pkg/postfx` | Experimental | Chained Kage shader post-processing passes over the game frame |
 | `game/pkg/skeletal` | Experimental | 2D bone rigs, IK, skins and YAML rig definitions |

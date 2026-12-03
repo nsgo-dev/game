@@ -1154,6 +1154,9 @@ func validateObjectVisibility(version int, p []string, where string, o *ObjectDo
 	if o.Layers != 0 && version < 4 {
 		return fieldErr(at(p, "layers"), "sceneformat: %s: layers needs version 4, not %d", where, version)
 	}
+	if o.LightMask != nil && version < 4 {
+		return fieldErr(at(p, "lightMask"), "sceneformat: %s: lightMask needs version 4, not %d", where, version)
+	}
 	if o.SkipOcclusion && version < 4 {
 		return fieldErr(at(p, "skipOcclusion"), "sceneformat: %s: skipOcclusion needs version 4, not %d", where, version)
 	}

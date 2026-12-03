@@ -370,6 +370,15 @@ func collectObjectDeps(
 			add(DependencyImage, tex)
 		}
 	}
+	if raw, has := o.Components[Light2DComponentName]; has {
+		res, err := resolveLights2DComponent(o.ID, Light2DComponentName, raw)
+		if err != nil {
+			return err
+		}
+		if tex := res["texture"].(string); tex != "" {
+			add(DependencyImage, tex)
+		}
+	}
 	return nil
 }
 

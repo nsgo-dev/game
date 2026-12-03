@@ -13,17 +13,19 @@ import (
 // Factors of 0 keep the layer fixed against camera translation, 0.5 scrolls at half the camera's speed, 1.0 matches the world camera, and values greater than 1.0 scroll faster for foreground layers.
 func NewParallaxLayer(name string, order int, parallaxX, parallaxY float32) *Layer {
 	return &Layer{
-		Name:        name,
-		Space:       SpaceWorld,
-		Visible:     true,
-		Order:       order,
-		ParallaxX:   parallaxX,
-		ParallaxY:   parallaxY,
-		Opacity:     1,
-		Scale:       1,
-		parallaxSet: true,
-		opacitySet:  true,
-		scaleSet:    true,
+		Name:         name,
+		Space:        SpaceWorld,
+		Visible:      true,
+		Order:        order,
+		ParallaxX:    parallaxX,
+		ParallaxY:    parallaxY,
+		Opacity:      1,
+		Scale:        1,
+		LightMask:    1,
+		parallaxSet:  true,
+		opacitySet:   true,
+		scaleSet:     true,
+		lightMaskSet: true,
 	}
 }
 

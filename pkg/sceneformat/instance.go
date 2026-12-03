@@ -237,23 +237,35 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 		id    string
 		light *lights2d.Light
 	}
+	type stagedDirLight struct {
+		id    string
+		light *lights2d.DirectionalLight
+	}
 	type stagedOcc struct {
 		id   string
 		occs []lights2d.Occluder
 	}
 	var stagedLights []stagedLight
+	var stagedDirLights []stagedDirLight
 	var stagedOccs []stagedOcc
+	ir, _ := resolver.(ImageResolver)
+	if ir == nil {
+		ir, _ = s.lightResolver.(ImageResolver)
+	}
 	hasNav := false
 	if bl.Visible && bl.Space == SpaceWorld {
 		var checkVis func(bo *BuiltObject) error
 		checkVis = func(bo *BuiltObject) error {
 			if _, hasLight := bo.Doc.Components[Light2DComponentName]; hasLight {
-				l, _, err := ExtractLight2D(bo.Doc, &bo.World)
+				l, dl, _, err := ExtractLight2DWithResolver(bo.Doc, &bo.World, ir)
 				if err != nil {
 					return err
 				}
 				if l != nil {
 					stagedLights = append(stagedLights, stagedLight{id: bo.ID, light: l})
+				}
+				if dl != nil {
+					stagedDirLights = append(stagedDirLights, stagedDirLight{id: bo.ID, light: dl})
 				}
 			}
 			if _, hasOcc := bo.Doc.Components[Occluder2DComponentName]; hasOcc {
@@ -261,15 +273,17 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 				if err != nil {
 					return err
 				}
-				if ok && occ.Enabled {
+				if ok && occ.Enabled && occ.LightMask != 0 {
 					var occs []lights2d.Occluder
 					switch occ.Shape {
 					case "rect", "polygon":
 						if len(occ.WorldVertices) >= 2 {
-							occs = []lights2d.Occluder{lights2d.PolygonOccluder(occ.WorldVertices...)}
+							po := lights2d.PolygonOccluder(occ.WorldVertices...)
+							po.LightMask = occ.LightMask
+							occs = []lights2d.Occluder{po}
 						}
 					case "tilemap":
-						occs = appendTilemapOccluders(nil, s, bl, occ.Layer, occ.TileLayers)
+						occs = appendTilemapOccluders(nil, s, bl, occ.Layer, occ.TileLayers, occ.LightMask)
 					}
 					if len(occs) > 0 {
 						stagedOccs = append(stagedOccs, stagedOcc{id: bo.ID, occs: occs})
@@ -576,6 +590,9 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 	}
 	for _, sl := range stagedLights {
 		s.registerLight2D(sl.id, sl.light)
+	}
+	for _, sdl := range stagedDirLights {
+		s.registerDirectionalLight2D(sdl.id, sdl.light)
 	}
 	for _, so := range stagedOccs {
 		s.registerOccluders2D(so.id, so.occs)
@@ -1451,11 +1468,12 @@ func buildSubtreeObject(
 	materialed *[]*BuiltObject,
 ) (*BuiltObject, error) {
 	bo := &BuiltObject{
-		Doc:    od,
-		ID:     od.ID,
-		Layer:  bl.Name,
-		Parent: parent,
-		World:  od.LocalTransform(),
+		Doc:       od,
+		ID:        od.ID,
+		Layer:     bl.Name,
+		Parent:    parent,
+		World:     od.LocalTransform(),
+		LightMask: bl.LightMask,
 	}
 	if parent != nil {
 		bo.World = parent.World.Mul(bo.World)

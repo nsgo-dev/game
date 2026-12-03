@@ -7,6 +7,10 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
+// DefaultLightMask is the default 32-bit light mask bit (bit 0) assigned to
+// layers, objects, and occluders when no explicit mask is configured.
+const DefaultLightMask uint32 = 1
+
 // Segment is a 2D line segment from A to B that blocks light.
 type Segment struct {
 	A, B core.Point
@@ -18,9 +22,48 @@ type Segment struct {
 // edge from the last vertex back to the first when there are at least three
 // vertices). Segments are additional explicit line segments. An Occluder may
 // populate Vertices, Segments, or both.
+//
+// LightMask is a 32-bit bitmask matched against Light.ShadowMask and
+// DirectionalLight.ShadowMask. A zero LightMask defaults to DefaultLightMask
+// (bit 0).
 type Occluder struct {
-	Vertices []core.Point
-	Segments []Segment
+	Vertices  []core.Point
+	Segments  []Segment
+	LightMask uint32
+}
+
+// EffectiveLightMask returns the occluder's effective 32-bit shadow mask,
+// defaulting a zero LightMask to DefaultLightMask.
+func (o Occluder) EffectiveLightMask() uint32 {
+	if o.LightMask == 0 {
+		return DefaultLightMask
+	}
+	return o.LightMask
+}
+
+// occluderMatchesMask reports whether an occluder with occMask casts shadows
+// for a light with shadowMask (0 on shadowMask matches every occluder).
+func occluderMatchesMask(occMask, shadowMask uint32) bool {
+	if shadowMask == 0 {
+		return true
+	}
+	if occMask == 0 {
+		occMask = DefaultLightMask
+	}
+	return (occMask & shadowMask) != 0
+}
+
+// itemMatchesMask reports whether a light with lightItemMask illuminates an
+// item/layer with itemMask. itemMask == 0 is unlit and matches no light;
+// lightItemMask == 0 matches every non-zero itemMask.
+func itemMatchesMask(itemMask, lightItemMask uint32) bool {
+	if itemMask == 0 {
+		return false
+	}
+	if lightItemMask == 0 {
+		return true
+	}
+	return (itemMask & lightItemMask) != 0
 }
 
 // RectOccluder returns a closed rectangular Occluder for b.
@@ -62,7 +105,18 @@ type seg64 struct {
 	maxY   float64
 }
 
+func isFinite32(v float32) bool {
+	return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0)
+}
+
+func isFinite64(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
 func makeSeg64(ax, ay, bx, by float64) (seg64, bool) {
+	if !isFinite64(ax) || !isFinite64(ay) || !isFinite64(bx) || !isFinite64(by) {
+		return seg64{}, false
+	}
 	dx, dy := bx-ax, by-ay
 	if dx*dx+dy*dy < 1e-18 {
 		return seg64{}, false
@@ -78,7 +132,14 @@ func makeSeg64(ax, ay, bx, by float64) (seg64, bool) {
 }
 
 func appendOccluderSegments(dst []seg64, occluders []Occluder) []seg64 {
+	return appendOccluderSegmentsForMask(dst, occluders, 0)
+}
+
+func appendOccluderSegmentsForMask(dst []seg64, occluders []Occluder, shadowMask uint32) []seg64 {
 	for _, occ := range occluders {
+		if !occluderMatchesMask(occ.LightMask, shadowMask) {
+			continue
+		}
 		n := len(occ.Vertices)
 		if n == 2 {
 			a, b := occ.Vertices[0], occ.Vertices[1]
@@ -103,13 +164,36 @@ func appendOccluderSegments(dst []seg64, occluders []Occluder) []seg64 {
 	return dst
 }
 
+func filterOccludersByMask(occluders []Occluder, shadowMask uint32) []Occluder {
+	if shadowMask == 0 || len(occluders) == 0 {
+		return occluders
+	}
+	allMatch := true
+	for _, occ := range occluders {
+		if !occluderMatchesMask(occ.LightMask, shadowMask) {
+			allMatch = false
+			break
+		}
+	}
+	if allMatch {
+		return occluders
+	}
+	out := make([]Occluder, 0, len(occluders))
+	for _, occ := range occluders {
+		if occluderMatchesMask(occ.LightMask, shadowMask) {
+			out = append(out, occ)
+		}
+	}
+	return out
+}
+
 // VisibilityPolygon computes the exact 2D visibility polygon from origin within
 // the bounding square [origin.X-radius, origin.X+radius] x [origin.Y-radius, origin.Y+radius]
 // against occluders using radial ray casting.
 //
-// It returns nil when radius <= 0.
+// It returns nil when radius <= 0 or any input is non-finite.
 func VisibilityPolygon(origin core.Point, radius float32, occluders []Occluder) []core.Point {
-	if radius <= 0 {
+	if !isFinite32(float32(origin.X)) || !isFinite32(float32(origin.Y)) || !isFinite32(radius) || radius <= 0 {
 		return nil
 	}
 	ox, oy := float64(origin.X), float64(origin.Y)
@@ -328,6 +412,72 @@ func visibleSegments(ox, oy, tx, ty float64, segs []seg64) bool {
 		}
 	}
 	return true
+}
+
+// directionalVisible reports whether point (px, py) is unshadowed by segs
+// along a directional light traveling in unit direction (dx, dy) with maximum
+// shadow extrusion distance maxDist (<= 0 means unbounded).
+func directionalVisible(px, py, dx, dy, maxDist float64, segs []seg64) bool {
+	if len(segs) == 0 {
+		return true
+	}
+	// Trace backwards toward the light source along (-dx, -dy).
+	rx, ry := -dx, -dy
+	for _, s := range segs {
+		if t, ok := raySegmentIntersect(px, py, rx, ry, s); ok && t > 1e-6 {
+			if maxDist <= 0 || t <= maxDist {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// softPointOffsets returns the sample origins for point/spot shadow softening.
+// When softness <= 0, it returns a single origin at (cx, cy). Otherwise it
+// returns center plus 6 evenly spaced points on a ring of radius softness.
+func softPointOffsets(cx, cy, softness float32) [7]core.Point {
+	var pts [7]core.Point
+	pts[0] = core.Point{X: core.Points(cx), Y: core.Points(cy)}
+	if !isFinite32(softness) || softness <= 0 {
+		return pts
+	}
+	r := float64(softness)
+	for i := range 6 {
+		ang := float64(i) * (math.Pi / 3.0)
+		sy, sx := math.Sincos(ang)
+		pts[i+1] = core.Point{
+			X: core.Points(float64(cx) + r*sx),
+			Y: core.Points(float64(cy) + r*sy),
+		}
+	}
+	return pts
+}
+
+func softPointSampleCount(softness float32) int {
+	if isFinite32(softness) && softness > 0 {
+		return 7
+	}
+	return 1
+}
+
+// softDirectionalAngles returns the sample angles for directional shadow
+// softening. When softness <= 0, only index 0 (angle) is used; otherwise 5
+// evenly spaced angles span [angle-softness, angle+softness].
+func softDirectionalAngles(angle, softness float32) ([5]float64, int) {
+	var out [5]float64
+	if !isFinite32(softness) || softness <= 0 {
+		out[0] = float64(angle)
+		return out, 1
+	}
+	a := float64(angle)
+	s := float64(softness)
+	out[0] = a - s
+	out[1] = a - 0.5*s
+	out[2] = a
+	out[3] = a + 0.5*s
+	out[4] = a + s
+	return out, 5
 }
 
 // PointInPolygon reports whether p lies inside the closed polygon poly using

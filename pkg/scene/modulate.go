@@ -119,6 +119,32 @@ func (l *Layer) EffectiveScale() float32 {
 	return l.Scale
 }
 
+// SetLightMask sets the layer's 32-bit 2D light mask and returns l.
+// Calling SetLightMask(0) explicitly marks the layer unlit so DrawLit draws it in place without lighting instead of defaulting to bit 0 (1).
+func (l *Layer) SetLightMask(mask uint32) *Layer {
+	if l == nil {
+		return nil
+	}
+	l.LightMask = mask
+	l.lightMaskSet = true
+	return l
+}
+
+// EffectiveLightMask returns the layer's effective 32-bit 2D light mask.
+// An unset zero LightMask on a struct literal defaults to 1 (bit 0), while values set with NewLayer, NewParallaxLayer, or SetLightMask are returned verbatim (0 = unlit).
+func (l *Layer) EffectiveLightMask() uint32 {
+	if l == nil {
+		return 1
+	}
+	if l.lightMaskSet {
+		return l.LightMask
+	}
+	if l.LightMask == 0 {
+		return 1
+	}
+	return l.LightMask
+}
+
 // Step advances the layer's OffsetX and OffsetY by AutoscrollX and AutoscrollY over dt.
 // When RepeatX (or RepeatY) is enabled with a positive finite RepeatWidth (or RepeatHeight),
 // the scrolled offset wraps cleanly into [0, period). Non-positive dt and non-finite speeds or offsets are ignored.

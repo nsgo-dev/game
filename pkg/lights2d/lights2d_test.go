@@ -39,6 +39,7 @@ func TestSceneDrawAmbientAndLightsOps(t *testing.T) {
 
 	scene := &lights2d.Scene{
 		Ambient: ambient,
+		Mode:    lights2d.Overlay,
 		Lights:  []*lights2d.Light{pointLight, spotLight, disabledLight, culledLight},
 	}
 
@@ -184,6 +185,7 @@ func TestSceneLightCompositeModes(t *testing.T) {
 	makeScene := func() *lights2d.Scene {
 		return &lights2d.Scene{
 			Ambient: core.RGBA(0x050814, 0.75),
+			Mode:    lights2d.Overlay,
 			Lights: []*lights2d.Light{
 				lights2d.NewLight(80, 100, 60, core.RGB(0xffaa44)),
 				lights2d.NewLight(200, 100, 70, core.RGB(0x66ccff)),
@@ -525,6 +527,7 @@ func TestSceneDrawShadowClipOps(t *testing.T) {
 	light.CastShadows = true
 	scene := &lights2d.Scene{
 		Ambient: core.RGBA(0x000010, 0.7),
+		Mode:    lights2d.Overlay,
 		Lights:  []*lights2d.Light{light},
 		Occluders: []lights2d.Occluder{
 			lights2d.RectOccluder(core.Bounds{
@@ -1013,6 +1016,7 @@ func TestSceneDrawSpotlightSmoothstepMatchesEvaluateAt(t *testing.T) {
 			l := tc.light
 			scene := &lights2d.Scene{
 				Ambient: tc.ambient,
+				Mode:    lights2d.Overlay,
 				Lights:  []*lights2d.Light{&l},
 			}
 			d := &core.Drawing{}
@@ -1082,6 +1086,7 @@ func TestSceneDrawSpotlightReproIssue1584AndSymmetry(t *testing.T) {
 	}
 	scene := &lights2d.Scene{
 		Ambient: core.RGBA(0x000000, 1.0),
+		Mode:    lights2d.Overlay,
 		Lights:  []*lights2d.Light{spot},
 	}
 	d := &core.Drawing{}
@@ -1185,7 +1190,7 @@ func TestSceneDrawSpotlightCompositeModesAndOmnidirectionalEdgeCases(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l := spot()
-			scene := &lights2d.Scene{Ambient: ambient, Lights: []*lights2d.Light{l}}
+			scene := &lights2d.Scene{Ambient: ambient, Mode: lights2d.Overlay, Lights: []*lights2d.Light{l}}
 			tc.set(scene)
 			d := &core.Drawing{}
 			scene.Draw(d, bounds)
@@ -1229,7 +1234,7 @@ func TestSceneDrawSpotlightCompositeModesAndOmnidirectionalEdgeCases(t *testing.
 			Color: core.RGB(0xffffff), Intensity: 1.0, Falloff: 2.0,
 			ConeSpread: spread, Enabled: true,
 		}
-		scene := &lights2d.Scene{Lights: []*lights2d.Light{l}}
+		scene := &lights2d.Scene{Mode: lights2d.Overlay, Lights: []*lights2d.Light{l}}
 		d := &core.Drawing{}
 		scene.Draw(d, bounds)
 		arcs := 0

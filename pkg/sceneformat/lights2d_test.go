@@ -9,6 +9,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/lights2d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -344,5 +345,393 @@ func TestSyncLights2DPreservesLightComposite(t *testing.T) {
 	}
 	if got := built.Lights2D.EffectiveLightComposite(); got != core.CompositeScreen {
 		t.Fatalf("after Screen SyncLights2D: EffectiveLightComposite() = %v, want CompositeScreen", got)
+	}
+
+	// Mode and BufferScale survive SyncLights2D.
+	built.Lights2D.Mode = lights2d.Overlay
+	built.Lights2D.BufferScale = 0.5
+	if err := built.SyncLights2D(); err != nil {
+		t.Fatalf("SyncLights2D (Mode/BufferScale): %v", err)
+	}
+	if built.Lights2D.Mode != lights2d.Overlay || built.Lights2D.BufferScale != 0.5 {
+		t.Fatalf("after SyncLights2D: Mode=%v BufferScale=%v, want Overlay / 0.5", built.Lights2D.Mode, built.Lights2D.BufferScale)
+	}
+}
+
+type mapImageResolver map[string]core.ImageSource
+
+func (m mapImageResolver) Atlas(string) (*sprite.Atlas, error) { return nil, nil }
+
+func (m mapImageResolver) Image(p string) (core.ImageSource, error) {
+	if src, ok := m[p]; ok {
+		return src, nil
+	}
+	return core.ImageSource{URI: p}, nil
+}
+
+const litSceneV2YAML = `# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v4.json
+version: 4
+name: Lit Crypt V2
+virtualWidth: 320
+virtualHeight: 180
+backgroundColor: '#141824'
+ambientColor: '#141a2a'
+layers:
+  - name: dungeon
+    space: world
+    lightMask: 1
+    objects:
+      - id: torch
+        x: 80
+        "y": 90
+        components:
+          light2d:
+            blend: add
+            castShadows: true
+            color: '#ffaa44'
+            enabled: true
+            falloff: 2
+            height: 40
+            intensity: 1.2
+            itemMask: 1
+            kind: point
+            radius: 160
+            shadowColor: '#281048aa'
+            shadowMask: 1
+            shadowSoftness: 6
+            texture: lights/window_cookie.png
+            textureScale: 1.5
+            version: 2
+      - id: moon
+        rotation: 0.4
+        components:
+          light2d:
+            blend: add
+            castShadows: true
+            color: '#99bbff'
+            direction: 0.2
+            enabled: true
+            energy: 0.6
+            height: 0.7
+            itemMask: 3
+            kind: directional
+            maxDistance: 240
+            shadowColor: '#0e142880'
+            shadowMask: 1
+            shadowSoftness: 0.08
+            version: 2
+      - id: drain
+        x: 220
+        "y": 90
+        components:
+          light2d:
+            blend: subtract
+            castShadows: false
+            color: '#ffffff'
+            enabled: true
+            intensity: 0.7
+            kind: point
+            radius: 70
+            version: 2
+      - id: pillar
+        x: 140
+        "y": 90
+        components:
+          occluder2d:
+            enabled: true
+            height: 40
+            lightMask: 1
+            shape: rect
+            version: 2
+            width: 20
+      - id: ghost_wall
+        x: 180
+        "y": 90
+        components:
+          occluder2d:
+            enabled: true
+            height: 40
+            lightMask: 2
+            shape: rect
+            version: 2
+            width: 12
+      - id: rune
+        x: 100
+        "y": 40
+        lightMask: 0
+  - name: canopy
+    space: world
+    lightMask: 2
+  - name: emissive_fx
+    space: world
+    lightMask: 0
+`
+
+func TestLights2DComponentV2RoundTripBuildAndDeps(t *testing.T) {
+	reg := sceneformat.Lights2DComponentRegistry()
+	doc, err := sceneformat.ParseWith([]byte(litSceneV2YAML), sceneformat.ParseOptions{
+		File:       "scenes/lit_crypt_v2.scene.yaml",
+		Components: reg,
+	})
+	if err != nil {
+		t.Fatalf("ParseWith v2: %v", err)
+	}
+
+	// Lossless deterministic YAML round-trip.
+	enc1, err := sceneformat.Encode(doc)
+	if err != nil {
+		t.Fatalf("Encode v2: %v", err)
+	}
+	doc2, err := sceneformat.ParseWith(enc1, sceneformat.ParseOptions{Components: reg})
+	if err != nil {
+		t.Fatalf("ParseWith v2 round-trip: %v\n%s", err, enc1)
+	}
+	enc2, err := sceneformat.Encode(doc2)
+	if err != nil {
+		t.Fatalf("Encode v2 round-trip: %v", err)
+	}
+	if !bytes.Equal(enc1, enc2) {
+		t.Fatalf("v2 round-trip differed:\nenc1:\n%s\nenc2:\n%s", enc1, enc2)
+	}
+
+	// Dependencies must include light2d.texture as an image dependency.
+	deps, err := sceneformat.Dependencies(doc, nil)
+	if err != nil {
+		t.Fatalf("Dependencies: %v", err)
+	}
+	foundTexDep := false
+	for _, dep := range deps {
+		if dep.Kind == sceneformat.DependencyImage && dep.Path == "lights/window_cookie.png" {
+			foundTexDep = true
+		}
+	}
+	if !foundTexDep {
+		t.Fatalf("Dependencies = %+v, want image lights/window_cookie.png", deps)
+	}
+
+	cookieSrc := core.ImageSource{URI: "resolved://cookie", Size: core.Size{Width: 64, Height: 64}}
+	built, err := sceneformat.Build(doc, mapImageResolver{"lights/window_cookie.png": cookieSrc})
+	if err != nil {
+		t.Fatalf("Build v2: %v", err)
+	}
+	if built.Lights2D == nil {
+		t.Fatal("expected BuiltScene.Lights2D")
+	}
+	if len(built.Lights2D.Lights) != 2 {
+		t.Fatalf("len(Lights) = %d, want 2 (torch + drain)", len(built.Lights2D.Lights))
+	}
+	if len(built.Lights2D.DirectionalLights) != 1 {
+		t.Fatalf("len(DirectionalLights) = %d, want 1 (moon)", len(built.Lights2D.DirectionalLights))
+	}
+	if len(built.Lights2D.Occluders) != 2 {
+		t.Fatalf("len(Occluders) = %d, want 2 (pillar + ghost_wall)", len(built.Lights2D.Occluders))
+	}
+
+	torch := built.Lights2D.Lights[0]
+	if torch.Texture.URI != "resolved://cookie" || torch.TextureScale != 1.5 {
+		t.Errorf("torch texture = (%+v, scale=%v), want resolved://cookie scale=1.5", torch.Texture, torch.TextureScale)
+	}
+	if torch.Blend != lights2d.BlendAdd || torch.ShadowSoftness != 6 || torch.Height != 40 || torch.ItemMask != 1 || torch.ShadowMask != 1 {
+		t.Errorf("torch v2 fields mismatch: %+v", torch)
+	}
+	wantShadowCol, _ := core.ParseColor("#281048aa")
+	if torch.ShadowColor != wantShadowCol {
+		t.Errorf("torch ShadowColor = %#x, want %#x", torch.ShadowColor, wantShadowCol)
+	}
+
+	drain := built.Lights2D.Lights[1]
+	if drain.Blend != lights2d.BlendSubtract || drain.CastShadows {
+		t.Errorf("drain light = %+v, want BlendSubtract and CastShadows=false", drain)
+	}
+
+	moon := built.Lights2D.DirectionalLights[0]
+	if math.Abs(float64(moon.Angle-0.6)) > 1e-4 || moon.Energy != 0.6 || moon.MaxDistance != 240 || moon.ItemMask != 3 || moon.ShadowMask != 1 {
+		t.Errorf("moon directional light = %+v", moon)
+	}
+	if built.Lights2D.Occluders[0].LightMask != 1 || built.Lights2D.Occluders[1].LightMask != 2 {
+		t.Errorf("occluder lightMasks = (%d, %d), want (1, 2)", built.Lights2D.Occluders[0].LightMask, built.Lights2D.Occluders[1].LightMask)
+	}
+
+	// Verify layer and object light masks.
+	if built.Layer("dungeon").LightMask != 1 || built.Layer("canopy").LightMask != 2 || built.Layer("emissive_fx").LightMask != 0 {
+		t.Errorf("layer lightMasks = (%d, %d, %d), want (1, 2, 0)",
+			built.Layer("dungeon").LightMask, built.Layer("canopy").LightMask, built.Layer("emissive_fx").LightMask)
+	}
+	if built.Object("rune").LightMask != 0 || built.Object("torch").LightMask != 1 {
+		t.Errorf("object lightMasks = (rune:%d, torch:%d), want (0, 1)",
+			built.Object("rune").LightMask, built.Object("torch").LightMask)
+	}
+}
+
+func TestLights2DV1RefusesV2FieldsAndUnknownFields(t *testing.T) {
+	cases := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{
+			name: "v1 directional refused",
+			yaml: "version: 4\nlayers:\n  - name: w\n    objects:\n      - id: sun\n        components:\n          light2d:\n            version: 1\n            kind: directional\n",
+			want: "requires version 2",
+		},
+		{
+			name: "v1 blend refused",
+			yaml: "version: 4\nlayers:\n  - name: w\n    objects:\n      - id: a\n        components:\n          light2d:\n            version: 1\n            blend: subtract\n",
+			want: "requires version 2",
+		},
+		{
+			name: "v1 occluder lightMask refused",
+			yaml: "version: 4\nlayers:\n  - name: w\n    objects:\n      - id: a\n        components:\n          occluder2d:\n            version: 1\n            lightMask: 2\n",
+			want: "requires version 2",
+		},
+		{
+			name: "v3 layer lightMask refused",
+			yaml: "version: 3\nlayers:\n  - name: w\n    lightMask: 0\n",
+			want: "lightMask needs version 4",
+		},
+		{
+			name: "v3 object lightMask refused",
+			yaml: "version: 3\nlayers:\n  - name: w\n    objects:\n      - id: a\n        lightMask: 0\n",
+			want: "lightMask needs version 4",
+		},
+		{
+			name: "v2 unknown field refused",
+			yaml: "version: 4\nlayers:\n  - name: w\n    objects:\n      - id: a\n        components:\n          light2d:\n            version: 2\n            unknownKey: 123\n",
+			want: "unknown",
+		},
+		{
+			name: "invalid shadowColor refused",
+			yaml: "version: 4\nlayers:\n  - name: w\n    objects:\n      - id: a\n        components:\n          light2d:\n            version: 2\n            shadowColor: not-a-color\n",
+			want: "shadowColor",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := sceneformat.Parse([]byte(tc.yaml))
+			if err != nil {
+				if !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("Parse error = %v, want %q", err, tc.want)
+				}
+				return
+			}
+			if _, err := sceneformat.Build(doc, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Build error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestBuiltSceneLightMaskUnlitLayerAndUnlitObjectDrawAfterLights(t *testing.T) {
+	atlas := makeDemoAtlas(t)
+	res := sceneformat.AtlasMap{"demo": atlas}
+
+	doc := &sceneformat.SceneDoc{
+		Version:         sceneformat.CurrentVersion,
+		VirtualWidth:    240,
+		VirtualHeight:   120,
+		BackgroundColor: "#000000",
+		AmbientColor:    "#080808",
+		Layers: []sceneformat.LayerDoc{
+			{
+				Name:      "lit",
+				Space:     sceneformat.SpaceWorld,
+				LightMask: sceneformat.Uint32(1),
+				Objects: []sceneformat.ObjectDoc{
+					{ID: "lit_hero", X: 20, Y: 20, Sprite: &sceneformat.SpriteRef{Atlas: "demo", Frame: "hero"}},
+					{ID: "unlit_lantern", X: 90, Y: 20, LightMask: sceneformat.Uint32(0), Sprite: &sceneformat.SpriteRef{Atlas: "demo", Frame: "lantern"}},
+				},
+			},
+			{
+				Name:      "unlit_layer",
+				Space:     sceneformat.SpaceWorld,
+				LightMask: sceneformat.Uint32(0),
+				Objects: []sceneformat.ObjectDoc{
+					{ID: "unlit_hero", X: 160, Y: 20, Sprite: &sceneformat.SpriteRef{Atlas: "demo", Frame: "hero"}},
+				},
+			},
+		},
+	}
+	built, err := sceneformat.Build(doc, res)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	d := core.NewDrawing(nil)
+	built.Draw(d)
+
+	img, err := nsgotest.Render(d, core.Size{Width: 240, Height: 120}, 1)
+	if err != nil {
+		if strings.Contains(err.Error(), "no windowless") {
+			t.Skip("no windowless player")
+		}
+		t.Fatalf("nsgotest.Render: %v", err)
+	}
+	// lit_hero bright silver torso at (20+18, 20+38)=(38, 58) is darkened by #080808 ambient.
+	pLit := img.RGBAAt(38, 58)
+	// unlit_hero bright silver torso at (160+18, 20+38)=(178, 58) on LightMask: 0 layer stays bright.
+	pUnlitLayer := img.RGBAAt(178, 58)
+	// unlit_lantern glow at (90+12, 20+32)=(102, 52) on lit layer with LightMask: 0 stays bright.
+	pUnlitObj := img.RGBAAt(102, 52)
+
+	if pLit.R > 25 {
+		t.Errorf("lit_hero under dark ambient = %+v, want darkened (R<=25)", pLit)
+	}
+	if pUnlitLayer.R < 150 {
+		t.Errorf("unlit_hero on unlit layer = %+v, want bright (R>=150)", pUnlitLayer)
+	}
+	if pUnlitObj.R < 200 {
+		t.Errorf("unlit_lantern object on lit layer = %+v, want bright (R>=200)", pUnlitObj)
+	}
+}
+
+func TestBuiltSceneUnlitLayerBelowLitLayerKeepsOrderAndBrightness(t *testing.T) {
+	atlas := makeDemoAtlas(t)
+	res := sceneformat.AtlasMap{"demo": atlas}
+
+	doc := &sceneformat.SceneDoc{
+		Version:         sceneformat.CurrentVersion,
+		VirtualWidth:    240,
+		VirtualHeight:   120,
+		BackgroundColor: "#000000",
+		AmbientColor:    "#080808",
+		Layers: []sceneformat.LayerDoc{
+			{
+				Name:      "sky",
+				Space:     sceneformat.SpaceWorld,
+				LightMask: sceneformat.Uint32(0),
+				Objects: []sceneformat.ObjectDoc{
+					{ID: "sky_hero", X: 20, Y: 20, Sprite: &sceneformat.SpriteRef{Atlas: "demo", Frame: "hero"}},
+					{ID: "sky_lantern", X: 90, Y: 20, Sprite: &sceneformat.SpriteRef{Atlas: "demo", Frame: "lantern"}},
+				},
+			},
+			{
+				Name:  "ground",
+				Space: sceneformat.SpaceWorld,
+				Objects: []sceneformat.ObjectDoc{
+					{ID: "ground_hero", X: 20, Y: 20, Sprite: &sceneformat.SpriteRef{Atlas: "demo", Frame: "hero"}},
+				},
+			},
+		},
+	}
+	built, err := sceneformat.Build(doc, res)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	d := core.NewDrawing(nil)
+	built.Draw(d)
+
+	img, err := nsgotest.Render(d, core.Size{Width: 240, Height: 120}, 1)
+	if err != nil {
+		if strings.Contains(err.Error(), "no windowless") {
+			t.Skip("no windowless player")
+		}
+		t.Fatalf("nsgotest.Render: %v", err)
+	}
+	// The lit ground_hero draws above the unlit sky_hero at the same spot, so the darkened ground sprite shows.
+	if p := img.RGBAAt(38, 58); p.R > 25 {
+		t.Errorf("ground_hero over sky_hero = %+v, want the darkened lit sprite on top (R<=25)", p)
+	}
+	// The ground's light pass must not darken the unlit sky drawn beneath it.
+	if p := img.RGBAAt(102, 52); p.R < 200 {
+		t.Errorf("sky_lantern on the unlit layer below = %+v, want bright (R>=200)", p)
 	}
 }

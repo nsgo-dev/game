@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/entities"
@@ -187,11 +188,14 @@ type BuiltScene struct {
 	instantiateStack []string
 	instantiateDocs  []*SceneDoc
 	boundSignals     []*Signals
+	lightResolver    AssetResolver
 	lightByObj       map[string]*lights2d.Light
+	dirLightByObj    map[string]*lights2d.DirectionalLight
 	occluderOwner    []string
 	lights2DSpare    *lights2d.Scene
+	litOffBase       uint64
 	entityByObj      map[string]entities.Entity
-	// resolver is the AssetResolver Build received; scene rules' built-in handlers resolve assets through it.
+	// resolver is the AssetResolver Build received. Scene connection handlers use it when they spawn assets.
 	resolver AssetResolver
 	// Runtime data layer state and standalone blueprints.
 	dataLayerDecls      map[string]DataLayerDoc
@@ -209,7 +213,14 @@ type BuiltScene struct {
 	lastSceneTileErr   error
 }
 
-// BuiltSceneProvider may be implemented by Call.Context (as *BuiltScene does) to supply the live *BuiltScene acted on by built-in "scene" connection handlers (scene.destroy, scene.spawn, scene.set, scene.show, scene.hide).
+const builtSceneLitOffscreenBase uint64 = (1 << 62) | (1 << 61)
+
+var (
+	nextBuiltSceneLitOffID  atomic.Uint64
+	nextBuiltSceneLitOffVer atomic.Uint64
+)
+
+// BuiltSceneProvider may be implemented by Call.Context to supply the live scene used by built-in scene handlers.
 type BuiltSceneProvider interface {
 	BuiltScene() *BuiltScene
 }
@@ -272,6 +283,8 @@ type BuiltLayer struct {
 	Rotation float32
 	// VisibilityLayers is the 32-bit visibility bitmask resolved from LayerDoc.VisibilityLayers; 0 matches every cull mask.
 	VisibilityLayers uint32
+	// LightMask is the 32-bit 2D light mask bitmask resolved from LayerDoc.LightMask; defaults to 1 (bit 0) and 0 marks an unlit layer that keeps its place in the draw order but is never lit.
+	LightMask uint32
 	// RepeatX and RepeatY report whether a world-space layer tiles horizontally or vertically across the camera's visible region.
 	RepeatX bool
 	RepeatY bool
@@ -346,7 +359,7 @@ type BuiltObject struct {
 	Children []*BuiltObject
 	// World is the object's transform composed with its ancestors', mapping its local space to its layer's space (World = Parent.World * local).
 	World math2d.Affine
-	// WorldAlpha is the object's alpha multiplied by every ancestor's, or 0 while Hidden (or an ancestor is Hidden).
+	// WorldAlpha is the object's alpha multiplied by every ancestor's.
 	WorldAlpha float32
 	// WorldModulate is the object's composed RGBA modulate color for its own drawables (parent inherited modulate * Doc.Modulate * Doc.SelfModulate); opaque white when untinted.
 	WorldModulate core.Color
@@ -354,8 +367,10 @@ type BuiltObject struct {
 	WorldVisible bool
 	// VisibilityLayers is the 32-bit visibility bitmask resolved from Doc.VisibilityLayers; 0 matches every cull mask.
 	VisibilityLayers uint32
-	// Hidden suppresses rendering of this object (and its descendants) without modifying Doc.Alpha; toggled by the built-in scene.hide and scene.show handlers or set directly before calling Sync.
+	// Hidden suppresses rendering of this object and its descendants without changing the document alpha.
 	Hidden bool
+	// LightMask is the 32-bit 2D light mask bitmask resolved from Doc.LightMask (inheriting parent or layer LightMask when unset); 0 marks an unlit object drawn right after its layer's light pass, above the layer's lit content.
+	LightMask uint32
 
 	syncLocalMat      func()
 	inheritedModulate core.Color
@@ -602,6 +617,7 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 			Scale:            ld.EffectiveScale(),
 			Rotation:         ld.Rotation,
 			VisibilityLayers: layerVisMask,
+			LightMask:        ld.EffectiveLightMask(),
 			RepeatX:          ld.RepeatX,
 			RepeatY:          ld.RepeatY,
 			RepeatWidth:      ld.RepeatWidth,
@@ -647,12 +663,14 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 		built.Layers = append(built.Layers, bl)
 	}
 
-	lights, lightByObj, occluderOwner, err := buildLights2DTracked(built)
+	built.lightResolver = resolver
+	lights, lightByObj, dirLightByObj, occluderOwner, err := buildLights2DTracked(built, resolver)
 	if err != nil {
 		return nil, err
 	}
 	built.Lights2D = lights
 	built.lightByObj = lightByObj
+	built.dirLightByObj = dirLightByObj
 	built.occluderOwner = occluderOwner
 
 	navBake, navMesh, err := BuildNavMesh2D(built)
@@ -730,11 +748,12 @@ type layerDrawable struct {
 // buildObject builds od under parent (nil for a top-level object), composing its world transform, then builds its children. It records every built object in built.Objects and appends the ones with a sprite, particle emitter, or skeletal rig to drawables in depth-first order, each parent before its children.
 func buildObject(built *BuiltScene, bl *BuiltLayer, parent *BuiltObject, od *ObjectDoc, resolver AssetResolver, getAtlas func(string) (*sprite.Atlas, error), getMaterial func(string) (*resource.Material, error), getParticles func(string) (particles.Config, error), getParticles3D func(string) (particles.Emitter3DConfig, error), getEffect func(string) (*particles.Effect, error), getSkeleton func(string) (*skeletal.SkeletonData, error), drawables *[]layerDrawable) (*BuiltObject, error) {
 	bo := &BuiltObject{
-		Doc:    od,
-		ID:     od.ID,
-		Layer:  bl.Name,
-		Parent: parent,
-		World:  od.LocalTransform(),
+		Doc:       od,
+		ID:        od.ID,
+		Layer:     bl.Name,
+		Parent:    parent,
+		World:     od.LocalTransform(),
+		LightMask: bl.LightMask,
 	}
 	if parent != nil {
 		bo.World = parent.World.Mul(bo.World)
@@ -1274,6 +1293,11 @@ func (bo *BuiltObject) computeAppearance(parent *BuiltObject, od *ObjectDoc, vis
 		bo.WorldAlpha = 0
 		bo.WorldVisible = false
 	}
+	if od.LightMask != nil {
+		bo.LightMask = *od.LightMask
+	} else if parent != nil {
+		bo.LightMask = parent.LightMask
+	}
 	if visTable != nil {
 		if len(od.VisibilityLayers) > 0 {
 			mask, err := visTable.Mask(od.VisibilityLayers...)
@@ -1522,7 +1546,7 @@ func (s *BuiltScene) NewCameraRig(cam *tilemap.Camera) *tilemap.CameraRig {
 	return s.Camera.BuildRig(cam)
 }
 
-// Draw draws the scene into d: it syncs materials (SyncMaterials), then draws the background fill over the virtual viewport (when configured), then each visible layer in order, its tilemap beneath its objects. World-space layers draw under the camera transform; screen-space layers draw in canvas coordinates. A layer's map (BuiltLayer.Map) draws only the tiles inside the virtual viewport, seen through the camera for a world-space layer, unless the scene has no virtual size or DrawAllTiles is set. Draw leaves d's transform and paint state as it found it.
+// Draw draws the scene into d: it syncs materials (SyncMaterials), then draws the background fill over the virtual viewport (when configured), then each visible layer in order, its tilemap beneath its objects. World-space layers draw under the camera transform; screen-space layers draw in canvas coordinates. When Lights2D is active, layers still draw in order and lit world-space layers are illuminated per LightMask (DrawLayersLit), while unlit layers (LightMask == 0), unlit objects (BuiltObject.LightMask == 0), and screen-space layers are never lit. A layer's map (BuiltLayer.Map) draws only the tiles inside the virtual viewport, seen through the camera for a world-space layer, unless the scene has no virtual size or DrawAllTiles is set. Draw leaves d's transform and paint state as it found it.
 func (s *BuiltScene) Draw(d *core.Drawing) {
 	if s == nil || d == nil {
 		return
@@ -1536,64 +1560,174 @@ func (s *BuiltScene) Draw(d *core.Drawing) {
 		d.Save().SetFillColor(s.BackgroundColor).FillRect(0, 0, vw, vh).Restore()
 	}
 
-	lastWorld := -1
-	for i, layer := range s.Layers {
-		if layer.Visible && layer.Space == SpaceWorld {
-			lastWorld = i
-		}
-	}
-	lightsDrawn := false
-	drawLights := func() {
-		if lightsDrawn || s.SkipLights2D || s.Lights2D == nil {
+	drawOneLayer := func(dst *core.Drawing, layer *BuiltLayer, filter objectLightFilter) {
+		scale := layer.effectiveScale()
+		if !isFinite(scale) || scale == 0 || !isFinite(layer.Rotation) {
 			return
 		}
-		lightsDrawn = true
-		s.drawLights2D(d, vw, vh)
-	}
-	if lastWorld < 0 {
-		drawLights()
+		if layer.Tilemap == nil && layer.Map == nil && len(layer.Batches) == 0 && len(layer.Emitters) == 0 && len(layer.Skeletons) == 0 && len(layer.Lines) == 0 && len(layer.Polygons) == 0 {
+			return
+		}
+		view := s.tileView(layer.Space, vw, vh)
+		if layer.Space == SpaceWorld && s.Camera != nil {
+			s.drawWithCameraFiltered(dst, vw, vh, layer, view, scale, filter)
+			return
+		}
+		hasXform := layer.OffsetX != 0 || layer.OffsetY != 0 || layer.Rotation != 0 || scale != 1
+		if hasXform {
+			dst.Save()
+			if layer.OffsetX != 0 || layer.OffsetY != 0 {
+				dst.Translate(layer.OffsetX, layer.OffsetY)
+			}
+			if layer.Rotation != 0 {
+				dst.Rotate(layer.Rotation)
+			}
+			if scale != 1 {
+				dst.Scale(scale, scale)
+			}
+		}
+		layer.drawWithModulateFiltered(dst, view, s.Modulate, s.CullMask, filter)
+		if hasXform {
+			dst.Restore()
+		}
 	}
 
-	for i, layer := range s.Layers {
+	if s.SkipLights2D || s.Lights2D == nil {
+		for _, layer := range s.Layers {
+			if !layer.Visible || !visibilityMatches(layer.VisibilityLayers, s.CullMask) {
+				continue
+			}
+			drawOneLayer(d, layer, lightFilterAll)
+		}
+		return
+	}
+
+	var visible []*BuiltLayer
+	for _, layer := range s.Layers {
 		if !layer.Visible || !visibilityMatches(layer.VisibilityLayers, s.CullMask) {
 			continue
 		}
-		scale := layer.effectiveScale()
-		if !isFinite(scale) || scale == 0 || !isFinite(layer.Rotation) {
-			if i == lastWorld {
-				drawLights()
-			}
-			continue
+		visible = append(visible, layer)
+	}
+	hasMasks := s.lights2DHasItemMasks()
+	s.DrawLayersLit(d, visible, vw, vh, drawOneLayer, func(dst *core.Drawing, mask uint32) {
+		if hasMasks {
+			s.drawLights2DMask(dst, vw, vh, mask)
+		} else {
+			s.drawLights2D(dst, vw, vh)
 		}
-		if layer.Tilemap != nil || layer.Map != nil || len(layer.Batches) > 0 || len(layer.Emitters) > 0 || len(layer.Skeletons) > 0 || len(layer.Lines) > 0 || len(layer.Polygons) > 0 {
-			view := s.tileView(layer.Space, vw, vh)
-			if layer.Space == SpaceWorld && s.Camera != nil {
-				s.drawWithCamera(d, vw, vh, layer, view, scale)
-			} else {
-				hasXform := layer.OffsetX != 0 || layer.OffsetY != 0 || layer.Rotation != 0 || scale != 1
-				if hasXform {
-					d.Save()
-					if layer.OffsetX != 0 || layer.OffsetY != 0 {
-						d.Translate(layer.OffsetX, layer.OffsetY)
-					}
-					if layer.Rotation != 0 {
-						d.Rotate(layer.Rotation)
-					}
-					if scale != 1 {
-						d.Scale(scale, scale)
-					}
-				}
-				layer.drawWithModulate(d, view, s.Modulate, s.CullMask)
-				if hasXform {
-					d.Restore()
-				}
-			}
-		}
-		if i == lastWorld {
-			drawLights()
+	})
+}
+
+// lights2DHasItemMasks reports whether any light or directional light in s.Lights2D restricts itself to an ItemMask.
+func (s *BuiltScene) lights2DHasItemMasks() bool {
+	if s == nil || s.Lights2D == nil {
+		return false
+	}
+	for _, l := range s.Lights2D.Lights {
+		if l != nil && l.ItemMask != 0 {
+			return true
 		}
 	}
-	drawLights()
+	for _, dl := range s.Lights2D.DirectionalLights {
+		if dl != nil && dl.ItemMask != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// DrawLayersLit draws layers into d in the given order with 2D lighting split by light mask; Draw uses it for the scene's visible layers, and the editor for its lighting preview. Consecutive world-space layers with the same non-zero LightMask form a run: drawLayer draws the run, then drawLights(dst, mask) lights it. Screen-space layers, world layers with LightMask 0, and objects with LightMask 0 (drawn with LightPartUnlit right after their layer's run) keep their place in the order and are never lit. When unlit content or an earlier run was already drawn, a run is lit in an offscreen surface of width by height points so the light pass does not darken what lies beneath; with no size it is lit in place. When layers has no world-space layer, drawLights(d, all bits) runs first, as before any layer.
+func (s *BuiltScene) DrawLayersLit(d *core.Drawing, layers []*BuiltLayer, width, height float32, drawLayer func(dst *core.Drawing, layer *BuiltLayer, part LightPart), drawLights func(dst *core.Drawing, mask uint32)) {
+	if s == nil || d == nil || drawLayer == nil {
+		return
+	}
+	if drawLights == nil {
+		for _, l := range layers {
+			drawLayer(d, l, LightPartAll)
+		}
+		return
+	}
+	hasWorld := false
+	unlitObjs := make([]bool, len(layers))
+	for i, l := range layers {
+		if l.Space == SpaceWorld {
+			hasWorld = true
+			unlitObjs[i] = l.LightMask != 0 && l.hasUnlitObjects()
+		}
+	}
+	if !hasWorld {
+		drawLights(d, ^uint32(0))
+	}
+	canIsolate := width > 0 && height > 0
+	drewBelow := false
+	runIdx := 0
+	for i := 0; i < len(layers); {
+		l := layers[i]
+		if l.Space != SpaceWorld || l.LightMask == 0 {
+			drawLayer(d, l, LightPartAll)
+			drewBelow = true
+			i++
+			continue
+		}
+		mask := l.LightMask
+		end := i + 1
+		for end < len(layers) && !unlitObjs[end-1] && layers[end].Space == SpaceWorld && layers[end].LightMask == mask {
+			end++
+		}
+		group, groupUnlit := layers[i:end], unlitObjs[i:end]
+		drawGroup := func(dst *core.Drawing) {
+			for j, gl := range group {
+				part := LightPartAll
+				if groupUnlit[j] {
+					part = LightPartLit
+				}
+				drawLayer(dst, gl, part)
+			}
+		}
+		if drewBelow && canIsolate {
+			s.drawIsolatedLitRun(d, width, height, runIdx, drawGroup, func(dst *core.Drawing) { drawLights(dst, mask) })
+		} else {
+			drawGroup(d)
+			drawLights(d, mask)
+		}
+		if groupUnlit[len(group)-1] {
+			drawLayer(d, group[len(group)-1], LightPartUnlit)
+		}
+		drewBelow = true
+		runIdx++
+		i = end
+	}
+}
+
+// drawIsolatedLitRun draws a lit run into an offscreen surface of w by h points, lights it there, keeps only the run's own coverage, and composites the result over d.
+func (s *BuiltScene) drawIsolatedLitRun(d *core.Drawing, w, h float32, runIdx int, drawGroup, drawLight func(dst *core.Drawing)) {
+	size := core.Size{Width: core.Points(w), Height: core.Points(h)}
+	if s.litOffBase == 0 {
+		s.litOffBase = builtSceneLitOffscreenBase | nextBuiltSceneLitOffID.Add(1)
+	}
+	ver := nextBuiltSceneLitOffVer.Add(1)
+	layerID := s.litOffBase ^ (uint64(runIdx)*0x9e3779b97f4a7c15 + 1)
+	litID := s.litOffBase ^ (uint64(runIdx)*0x9e3779b97f4a7c15 + 2)
+
+	layerDraw := core.NewDrawing(nil)
+	drawGroup(layerDraw)
+	layerSrc := core.ImageSource{Offscreen: &core.OffscreenCanvas{ID: layerID, Version: ver, Size: size, Scale: 1, Drawing: layerDraw}, Size: size, Version: ver}
+
+	litDraw := core.NewDrawing(nil)
+	litDraw.SetComposite(core.CompositeSourceOver)
+	litDraw.SetFillColor(core.Color(0x000000ff))
+	litDraw.FillRect(0, 0, w, h)
+	litDraw.DrawImageIn(layerSrc, 0, 0, w, h)
+	drawLight(litDraw)
+	litDraw.SetComposite(core.CompositeDestinationIn)
+	litDraw.DrawImageIn(layerSrc, 0, 0, w, h)
+
+	litSrc := core.ImageSource{Offscreen: &core.OffscreenCanvas{ID: litID, Version: ver, Size: size, Scale: 1, Drawing: litDraw}, Size: size, Version: ver}
+	d.Save()
+	d.SetComposite(core.CompositeSourceOver)
+	d.DrawImageIn(litSrc, 0, 0, w, h)
+	d.Restore()
 }
 
 // tileView returns the camera that culls the tiles of a layer in space to what the scene shows, its virtual viewport of vw by vh points seen through the scene camera for a world-space layer, or nil to draw every tile when the scene has no virtual size or DrawAllTiles is set.
@@ -1691,7 +1825,7 @@ func (s *BuiltScene) UpdateWithViews(dt time.Duration, views ...*tilemap.Camera)
 	}
 }
 
-func (s *BuiltScene) drawWithCamera(d *core.Drawing, vw, vh float32, layer *BuiltLayer, view *tilemap.Camera, scale float32) {
+func (s *BuiltScene) drawWithCameraFiltered(d *core.Drawing, vw, vh float32, layer *BuiltLayer, view *tilemap.Camera, scale float32, lightFilter objectLightFilter) {
 	cam := s.Camera
 	zoom := cam.EffectiveZoom()
 	cx, cy := vw/2, vh/2
@@ -1726,7 +1860,7 @@ func (s *BuiltScene) drawWithCamera(d *core.Drawing, vw, vh float32, layer *Buil
 
 	// Identity camera and layer transform without repeat needs no Save/Restore wrapper.
 	if zoom == 1 && cam.Rotation == 0 && cx-pcamX == 0 && cy-pcamY == 0 && layer.Rotation == 0 && scale == 1 && !rx && !ry {
-		layer.drawWithModulate(d, layerView, s.Modulate, s.CullMask)
+		layer.drawWithModulateFiltered(d, layerView, s.Modulate, s.CullMask, lightFilter)
 		return
 	}
 
@@ -1756,7 +1890,7 @@ func (s *BuiltScene) drawWithCamera(d *core.Drawing, vw, vh float32, layer *Buil
 		d.Scale(scale, scale)
 	}
 	if !rx && !ry {
-		layer.drawWithModulate(d, layerView, s.Modulate, s.CullMask)
+		layer.drawWithModulateFiltered(d, layerView, s.Modulate, s.CullMask, lightFilter)
 	} else {
 		for row := minRow; row <= maxRow; row++ {
 			var ty float32
@@ -1779,7 +1913,7 @@ func (s *BuiltScene) drawWithCamera(d *core.Drawing, vw, vh float32, layer *Buil
 					d.Save()
 					d.Translate(tx, ty)
 				}
-				layer.drawWithModulate(d, tileView, s.Modulate, s.CullMask)
+				layer.drawWithModulateFiltered(d, tileView, s.Modulate, s.CullMask, lightFilter)
 				if tx != 0 || ty != 0 {
 					d.Restore()
 				}
@@ -1929,4 +2063,18 @@ func (s *BuiltScene) DrawLayer(d *core.Drawing, layer *BuiltLayer, view *tilemap
 		mask = s.CullMask
 	}
 	layer.drawWithModulate(d, view, mod, mask)
+}
+
+// DrawLayerPart is DrawLayer restricted to part of the layer's content: LightPartLit draws its tilemaps and the objects with a non-zero LightMask, LightPartUnlit only the objects with LightMask 0, and LightPartAll everything, like DrawLayer.
+func (s *BuiltScene) DrawLayerPart(d *core.Drawing, layer *BuiltLayer, view *tilemap.Camera, part LightPart) {
+	if layer == nil || d == nil {
+		return
+	}
+	var mod core.Color
+	var mask uint32
+	if s != nil {
+		mod = s.Modulate
+		mask = s.CullMask
+	}
+	layer.drawWithModulateFiltered(d, view, mod, mask, part)
 }

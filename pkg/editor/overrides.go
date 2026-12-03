@@ -577,6 +577,9 @@ func (e *Editor) ObjectOverrideFields(objectID string) []string {
 	if ov.VisibilityLayers != nil {
 		fields = append(fields, "visibilityLayers")
 	}
+	if ov.LightMask != nil {
+		fields = append(fields, "lightMask")
+	}
 	if ov.Z != nil {
 		fields = append(fields, "z")
 	}
@@ -762,6 +765,11 @@ func (e *Editor) ObjectBaseValue(objectID, fieldKey string) string {
 		return strconv.FormatBool(base.IsVisible())
 	case "visibilityLayers":
 		return strings.Join(base.VisibilityLayers, ", ")
+	case "lightMask":
+		if base.LightMask == nil {
+			return "inherit"
+		}
+		return strconv.FormatUint(uint64(*base.LightMask), 10)
 	case "z":
 		return strconv.Itoa(base.Z)
 	case "sprite":
@@ -902,6 +910,8 @@ func (e *Editor) RevertObjectOverrideField(objectID, fieldKey string) error {
 			ov.Visible = nil
 		case "visibilityLayers":
 			ov.VisibilityLayers = nil
+		case "lightMask":
+			ov.LightMask = nil
 		case "z":
 			ov.Z = nil
 		case "sprite":
@@ -1201,6 +1211,9 @@ func (e *Editor) LayerOverrideFields(layerName string) []string {
 	if lo.VisibilityLayers != nil {
 		fields = append(fields, "visibilityLayers")
 	}
+	if lo.LightMask != nil {
+		fields = append(fields, "lightMask")
+	}
 	if lo.RepeatX != nil {
 		fields = append(fields, "repeatX")
 	}
@@ -1257,6 +1270,8 @@ func (e *Editor) LayerBaseValue(layerName, fieldKey string) string {
 		return fmtF32(base.Rotation)
 	case "visibilityLayers":
 		return strings.Join(base.VisibilityLayers, ", ")
+	case "lightMask":
+		return strconv.FormatUint(uint64(base.EffectiveLightMask()), 10)
 	case "repeatX":
 		return strconv.FormatBool(base.RepeatX)
 	case "repeatY":
@@ -1300,6 +1315,8 @@ func (e *Editor) RevertLayerOverrideField(layerName, fieldKey string) error {
 			lo.Rotation = nil
 		case "visibilityLayers":
 			lo.VisibilityLayers = nil
+		case "lightMask":
+			lo.LightMask = nil
 		case "repeatX":
 			lo.RepeatX = nil
 		case "repeatY":
@@ -1862,6 +1879,9 @@ func applyObjectOverrideToDoc(o *sceneformat.ObjectDoc, ov sceneformat.ObjectOve
 			o.VisibilityLayers = slices.Clone(*ov.VisibilityLayers)
 		}
 	}
+	if ov.LightMask != nil {
+		o.LightMask = clonePtr(ov.LightMask)
+	}
 	if ov.Z != nil {
 		o.Z = *ov.Z
 	}
@@ -1990,6 +2010,9 @@ func mergeObjectOverride(dst, src sceneformat.ObjectOverride) sceneformat.Object
 			vl = []string{}
 		}
 		out.VisibilityLayers = &vl
+	}
+	if src.LightMask != nil {
+		out.LightMask = clonePtr(src.LightMask)
 	}
 	if src.Z != nil {
 		out.Z = clonePtr(src.Z)
@@ -2297,6 +2320,7 @@ func isEmptyObjectOverride(ov sceneformat.ObjectOverride) bool {
 		ov.SelfModulate == nil &&
 		ov.Visible == nil &&
 		ov.VisibilityLayers == nil &&
+		ov.LightMask == nil &&
 		ov.Z == nil &&
 		ov.Sprite == nil &&
 		ov.Material == nil &&
@@ -2320,6 +2344,7 @@ func isEmptyLayerOverride(lo sceneformat.LayerOverride) bool {
 		lo.Scale == nil &&
 		lo.Rotation == nil &&
 		lo.VisibilityLayers == nil &&
+		lo.LightMask == nil &&
 		lo.RepeatX == nil &&
 		lo.RepeatY == nil &&
 		lo.RepeatWidth == nil &&
@@ -2363,6 +2388,7 @@ func cloneResolvedObjectOverride(ov sceneformat.ObjectOverride) sceneformat.Obje
 		vl := slices.Clone(*ov.VisibilityLayers)
 		c.VisibilityLayers = &vl
 	}
+	c.LightMask = clonePtr(ov.LightMask)
 	c.Z = clonePtr(ov.Z)
 	c.Sprite = cloneSprite(ov.Sprite)
 	c.Material = clonePtr(ov.Material)
@@ -2401,6 +2427,7 @@ func cloneLayerOverride(lo sceneformat.LayerOverride) sceneformat.LayerOverride 
 		vl := slices.Clone(*lo.VisibilityLayers)
 		c.VisibilityLayers = &vl
 	}
+	c.LightMask = clonePtr(lo.LightMask)
 	c.RepeatX = clonePtr(lo.RepeatX)
 	c.RepeatY = clonePtr(lo.RepeatY)
 	c.RepeatWidth = cloneFloat32Ptr(lo.RepeatWidth)

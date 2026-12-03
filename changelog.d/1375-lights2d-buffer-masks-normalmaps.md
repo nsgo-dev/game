@@ -1,0 +1,11 @@
+### Added
+
+- `game/lights2d`: opt-in multiplied offscreen light buffer (`Mode: Multiply`, `BufferScale`, content-hashed `OffscreenCanvas` caching, `core.CompositeMultiply`), textured cookie lights (`Light.Texture`, `TextureScale`), `BlendMode` (`BlendAdd`, `BlendSubtract`, `BlendMix`), `ShadowColor`, multi-origin soft-shadow penumbra (`ShadowSoftness`), per-light `Height` for normal maps, `ItemMask`/`ShadowMask`, `Occluder.LightMask`, `Scene.DrawMask`/`EvaluateAtMask`, and parallel `DirectionalLight{Angle, Color, Energy, MaxDistance}` (#1375).
+- `game/lights2d`: GPU Kage normal-map fragment shader (`NormalMapShader`, `Scene.NormalMapPaint`, up to 32 point/spot lights and 4 directional lights per pass) used by `NormalSprite.Draw` with automatic fallback to cached CPU `ShadeNormalMap` when shaders are unavailable, `PreferCPU` is set, or a shadow-casting light reaching the sprite meets occluders, since the shader does not test occluders (#1375).
+- `game/scene`: `Layer.LightMask` (`SetLightMask`, `EffectiveLightMask`) and `Scene.DrawLit`, which lights world layers by light mask in their usual order and never lights unlit (`LightMask == 0`) or screen-space layers (#1375).
+- `game/sceneformat`: `light2d.texture` image dependency tracking, layer/object/override `lightMask` (scene `version: 4`), `BuiltScene.DrawLayersLit` / `DrawLayerPart` / `LightPart` (also used by the editor's lighting preview), and published `Light2DComponent` / `Occluder2DComponent` definitions in `scene.v*.json` (#1375).
+
+### Changed
+
+- `game/lights2d`: `Overlay` stays the default `Scene.Mode` (now the zero value, so the numeric values of `Overlay` and `Multiply` are new); `Light` and `NormalSprite` are no longer comparable due to `Light.Texture` (`core.ImageSource`) and cached GPU uniform buffers (#1375).
+- `game/sceneformat`: bumped `Lights2DComponentVersion` from `1` to `2` for `light2d` and `occluder2d` (keeping `version: 1` backward-compatible) and updated `BuiltScene.Draw` and the editor's lighting preview to light layers by `LightMask` while keeping the layer order: unlit layers, unlit objects and screen-space layers are never lit, and a screen-space layer drawn before the world layers is no longer darkened by the light pass (#1375).

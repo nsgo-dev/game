@@ -687,14 +687,7 @@ func (s *BuiltScene) syncActiveStates() error {
 }
 
 func (s *BuiltScene) rebuildLights2DFromLive() error {
-	next, lightByObj, occluderOwner, err := buildLights2DTracked(s)
-	if err != nil {
-		return err
-	}
-	s.Lights2D = next
-	s.lightByObj = lightByObj
-	s.occluderOwner = occluderOwner
-	return nil
+	return s.SyncLights2D()
 }
 
 // stagedObject holds a fully built (but not yet committed) unprefixed object
@@ -719,8 +712,9 @@ type stagedObject struct {
 }
 
 type stagedLightEntry struct {
-	id    string
-	light *lights2d.Light
+	id       string
+	light    *lights2d.Light
+	dirLight *lights2d.DirectionalLight
 }
 
 type stagedOccEntry struct {
@@ -787,12 +781,13 @@ func (s *BuiltScene) stageUnprefixedObject(
 		var checkVis func(bo *BuiltObject) error
 		checkVis = func(bo *BuiltObject) error {
 			if _, hasLight := bo.Doc.Components[Light2DComponentName]; hasLight {
-				l, _, err := ExtractLight2D(bo.Doc, &bo.World)
+				ir, _ := s.lightResolver.(ImageResolver)
+				l, dl, _, err := ExtractLight2DWithResolver(bo.Doc, &bo.World, ir)
 				if err != nil {
 					return err
 				}
-				if l != nil && bo.Active() {
-					stagedLights = append(stagedLights, stagedLightEntry{id: bo.ID, light: l})
+				if (l != nil || dl != nil) && bo.Active() {
+					stagedLights = append(stagedLights, stagedLightEntry{id: bo.ID, light: l, dirLight: dl})
 				}
 			}
 			if _, hasOcc := bo.Doc.Components[Occluder2DComponentName]; hasOcc {
@@ -800,15 +795,17 @@ func (s *BuiltScene) stageUnprefixedObject(
 				if err != nil {
 					return err
 				}
-				if ok && occ.Enabled && bo.Active() {
+				if ok && occ.Enabled && occ.LightMask != 0 && bo.Active() {
 					var occs []lights2d.Occluder
 					switch occ.Shape {
 					case "rect", "polygon":
 						if len(occ.WorldVertices) >= 2 {
-							occs = []lights2d.Occluder{lights2d.PolygonOccluder(occ.WorldVertices...)}
+							po := lights2d.PolygonOccluder(occ.WorldVertices...)
+							po.LightMask = occ.LightMask
+							occs = []lights2d.Occluder{po}
 						}
 					case "tilemap":
-						occs = appendTilemapOccluders(nil, s, bl, occ.Layer, occ.TileLayers)
+						occs = appendTilemapOccluders(nil, s, bl, occ.Layer, occ.TileLayers, occ.LightMask)
 					}
 					if len(occs) > 0 {
 						stagedOccs = append(stagedOccs, stagedOccEntry{id: bo.ID, occs: occs})
@@ -1099,21 +1096,12 @@ func (s *BuiltScene) commitStagedObjects(
 			}
 		}
 		if len(st.stagedLights) > 0 || len(st.stagedOccs) > 0 {
-			if s.Lights2D == nil {
-				s.Lights2D = &lights2d.Scene{Ambient: s.AmbientColor}
-			}
 			for _, sl := range st.stagedLights {
-				s.Lights2D.Lights = append(s.Lights2D.Lights, sl.light)
-				if s.lightByObj == nil {
-					s.lightByObj = make(map[string]*lights2d.Light)
-				}
-				s.lightByObj[sl.id] = sl.light
+				s.registerLight2D(sl.id, sl.light)
+				s.registerDirectionalLight2D(sl.id, sl.dirLight)
 			}
 			for _, so := range st.stagedOccs {
-				for _, occ := range so.occs {
-					s.Lights2D.Occluders = append(s.Lights2D.Occluders, occ)
-					s.occluderOwner = append(s.occluderOwner, so.id)
-				}
+				s.registerOccluders2D(so.id, so.occs)
 			}
 		}
 		if st.hasNav {

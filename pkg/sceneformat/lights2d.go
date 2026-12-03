@@ -14,20 +14,25 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Lights2DComponentVersion is the schema version of the built-in 2D lighting components (light2d and occluder2d).
-const Lights2DComponentVersion = 1
+// Lights2DComponentVersion is the current schema version of the built-in 2D lighting components (light2d and occluder2d).
+// Version 1 components remain loadable for backward compatibility; version 2 adds directional lights, light textures, blend modes, shadow color/softness, normal-map height, and light/shadow masks.
+const Lights2DComponentVersion = 2
+
+const lights2DComponentMinVersion = 1
 
 // Built-in 2D lighting component type names in scene YAML files.
 const (
-	// Light2DComponentName is the built-in 2D point or spotlight component.
+	// Light2DComponentName is the built-in 2D point, spotlight, textured, or directional light component.
 	Light2DComponentName = "light2d"
 	// Occluder2DComponentName is the built-in 2D shadow-casting occluder component (rect, polygon, or tilemap collision).
 	Occluder2DComponentName = "occluder2d"
 )
 
 var (
-	light2DKinds     = []string{"point", "spot"}
+	light2DKinds     = []string{"point", "spot", "directional"}
+	light2DBlends    = []string{"add", "subtract", "mix"}
 	occluder2DShapes = []string{"rect", "polygon", "tilemap"}
+	light2DV2Fields  = []string{"energy", "maxDistance", "texture", "textureScale", "blend", "shadowColor", "shadowSoftness", "height", "itemMask", "shadowMask"}
 )
 
 // Lights2DComponentNames returns the names of all built-in 2D lighting component types in canonical order.
@@ -47,17 +52,27 @@ func IsLights2DComponent(name string) bool {
 func Light2DComponent() ComponentType {
 	return ComponentType{
 		Name: Light2DComponentName,
-		Doc:  "2D point light or directional spotlight rendered by lights2d.",
+		Doc:  "2D point, spotlight, textured cookie, or directional light rendered by lights2d.",
 		Fields: []Field{
-			{Name: "version", Kind: FieldInt, Default: Lights2DComponentVersion, Min: Float64(Lights2DComponentVersion), Max: Float64(Lights2DComponentVersion), Step: 1, Doc: "Component schema version (1)."},
-			{Name: "kind", Kind: FieldString, Default: "point", Enum: light2DKinds, Doc: `Light type: "point" (omnidirectional) or "spot" (directional cone).`},
-			{Name: "color", Kind: FieldString, Default: "#ffffff", Doc: "CSS color string parsed by core.ParseColor (alpha further scales brightness)."},
-			{Name: "radius", Kind: FieldFloat, Default: 128.0, Min: Float64(0), Step: 4, Doc: "Maximum reach of the light in local points."},
+			{Name: "version", Kind: FieldInt, Default: Lights2DComponentVersion, Min: Float64(lights2DComponentMinVersion), Max: Float64(Lights2DComponentVersion), Step: 1, Doc: "Component schema version (1 or 2; version 2 adds directional lights, textures, blend modes, shadow color/softness, height, and masks)."},
+			{Name: "kind", Kind: FieldString, Default: "point", Enum: light2DKinds, Doc: `Light type: "point" (omnidirectional), "spot" (directional cone), or "directional" (parallel sun/moonlight; version 2).`},
+			{Name: "color", Kind: FieldString, Default: "#ffffff", Editor: "color", Doc: "CSS color string parsed by core.ParseColor (alpha further scales brightness)."},
+			{Name: "radius", Kind: FieldFloat, Default: 128.0, Min: Float64(0), Step: 4, Doc: "Maximum reach of a point or spot light in local points."},
 			{Name: "intensity", Kind: FieldFloat, Default: 1.0, Min: Float64(0), Step: 0.1, Doc: "Brightness multiplier (>= 0)."},
+			{Name: "energy", Kind: FieldFloat, Default: 0.0, Min: Float64(0), Step: 0.1, Doc: "Brightness multiplier for directional lights (version 2; 0 falls back to intensity)."},
+			{Name: "maxDistance", Kind: FieldFloat, Default: 0.0, Min: Float64(0), Step: 16, Doc: "Maximum shadow extrusion distance in world points for directional lights (version 2; 0 extends across the viewport)."},
 			{Name: "falloff", Kind: FieldFloat, Default: 2.0, Min: Float64(0), Step: 0.25, Doc: "Distance attenuation exponent in (1 - d/radius)^falloff (0 defaults to 2)."},
-			{Name: "direction", Kind: FieldFloat, Default: 0.0, Step: 0.1, Doc: "Local spotlight aim angle in radians (0 = +X, pi/2 = +Y), added to the object's rotation."},
-			{Name: "angle", Kind: FieldFloat, Default: 1.0, Min: Float64(0), Max: Float64(2 * math.Pi), Step: 0.05, Doc: "Total angular width of a spotlight cone in radians (ignored for point lights)."},
-			{Name: "castShadows", Kind: FieldBool, Default: true, Doc: "Clips the light against scene occluders when true."},
+			{Name: "direction", Kind: FieldFloat, Default: 0.0, Step: 0.1, Doc: "Local aim or travel angle in radians (0 = +X, pi/2 = +Y), added to the object's rotation."},
+			{Name: "angle", Kind: FieldFloat, Default: 1.0, Min: Float64(0), Max: Float64(2 * math.Pi), Step: 0.05, Doc: "Total angular width of a spotlight cone in radians (ignored for point and directional lights)."},
+			{Name: "texture", Kind: FieldString, Default: "", Editor: "asset:.png,.jpg,.jpeg,.webp", Doc: "Optional cookie texture asset path shaping a point/spot light (version 2)."},
+			{Name: "textureScale", Kind: FieldFloat, Default: 1.0, Min: Float64(0), Step: 0.1, Doc: "Uniform scale applied to texture around the light center (version 2; 0 defaults to 1)."},
+			{Name: "blend", Kind: FieldString, Default: "add", Enum: light2DBlends, Doc: `Light buffer blend mode: "add", "subtract", or "mix" (version 2).`},
+			{Name: "castShadows", Kind: FieldBool, Default: true, Doc: "Clips or shadows the light against scene occluders when true."},
+			{Name: "shadowColor", Kind: FieldString, Default: "", Editor: "color", Doc: "Optional CSS color string tinting shadowed regions inside this light's reach (version 2; empty leaves shadows untinted)."},
+			{Name: "shadowSoftness", Kind: FieldFloat, Default: 0.0, Min: Float64(0), Step: 0.5, Doc: "Shadow penumbra softness (emitter radius in world points for point/spot, angular spread in radians for directional; version 2)."},
+			{Name: "height", Kind: FieldFloat, Default: 0.0, Min: Float64(0), Step: 4, Doc: "Virtual elevation above the 2D plane for normal-map shading (version 2; 0 uses default)."},
+			{Name: "itemMask", Kind: FieldInt, Default: 0, Min: Float64(0), Max: Float64(math.MaxUint32), Step: 1, Doc: "32-bit bitmask of layers/objects this light illuminates (version 2; 0 illuminates all lit layers)."},
+			{Name: "shadowMask", Kind: FieldInt, Default: 0, Min: Float64(0), Max: Float64(math.MaxUint32), Step: 1, Doc: "32-bit bitmask of occluders that cast shadows from this light (version 2; 0 tests all occluders)."},
 			{Name: "enabled", Kind: FieldBool, Default: true, Doc: "Turns the light on or off."},
 			{Name: "offsetX", Kind: FieldFloat, Default: 0.0, Step: 1, Doc: "Local horizontal offset from the object origin."},
 			{Name: "offsetY", Kind: FieldFloat, Default: 0.0, Step: 1, Doc: "Local vertical offset from the object origin."},
@@ -71,7 +86,7 @@ func Occluder2DComponent() ComponentType {
 		Name: Occluder2DComponentName,
 		Doc:  "2D shadow-casting occluder: a local rectangle, closed polygon, or tilemap collision geometry.",
 		Fields: []Field{
-			{Name: "version", Kind: FieldInt, Default: Lights2DComponentVersion, Min: Float64(Lights2DComponentVersion), Max: Float64(Lights2DComponentVersion), Step: 1, Doc: "Component schema version (1)."},
+			{Name: "version", Kind: FieldInt, Default: Lights2DComponentVersion, Min: Float64(lights2DComponentMinVersion), Max: Float64(Lights2DComponentVersion), Step: 1, Doc: "Component schema version (1 or 2)."},
 			{Name: "shape", Kind: FieldString, Default: "rect", Enum: occluder2DShapes, Doc: `Occluder geometry: "rect", "polygon", or "tilemap" (taken from tile collision via tileshape).`},
 			{Name: "width", Kind: FieldFloat, Default: 32.0, Min: Float64(0), Step: 1, Doc: "Local rectangle width in points (shape: rect)."},
 			{Name: "height", Kind: FieldFloat, Default: 32.0, Min: Float64(0), Step: 1, Doc: "Local rectangle height in points (shape: rect)."},
@@ -80,6 +95,7 @@ func Occluder2DComponent() ComponentType {
 			{Name: "points", Kind: FieldPointList, Doc: "Local [x, y] vertices of a closed polygon (shape: polygon)."},
 			{Name: "layer", Kind: FieldString, Default: "", Doc: "Scene layer whose tilemap provides collision occluders (shape: tilemap; empty uses this object's layer or all visible tilemap layers)."},
 			{Name: "tileLayers", Kind: FieldStringList, Doc: "Optional tile layer names inside the tilemap (shape: tilemap; empty uses all tile layers)."},
+			{Name: "lightMask", Kind: FieldInt, Default: int(lights2d.DefaultLightMask), Min: Float64(0), Max: Float64(math.MaxUint32), Step: 1, Doc: "32-bit light mask bitmask matched against Light.ShadowMask (default 1; 0 casts no shadows)."},
 			{Name: "enabled", Kind: FieldBool, Default: true, Doc: "Turns shadow casting for this occluder on or off."},
 		},
 	}
@@ -375,30 +391,68 @@ func resolveLights2DComponent(objID, compName string, raw any) (map[string]any, 
 	if err != nil {
 		return nil, fmt.Errorf("sceneformat: object %q %w", objID, err)
 	}
+	if compName == Light2DComponentName && res["version"].(int) < Lights2DComponentVersion {
+		if res["kind"].(string) == "directional" {
+			return nil, fmt.Errorf("sceneformat: object %q component %q kind %q requires version %d", objID, compName, "directional", Lights2DComponentVersion)
+		}
+		for _, f := range light2DV2Fields {
+			if _, present := m[f]; present {
+				return nil, fmt.Errorf("sceneformat: object %q component %q field %q requires version %d", objID, compName, f, Lights2DComponentVersion)
+			}
+		}
+	}
+	if compName == Occluder2DComponentName && res["version"].(int) < Lights2DComponentVersion {
+		if _, present := m["lightMask"]; present {
+			return nil, fmt.Errorf("sceneformat: object %q component %q field %q requires version %d", objID, compName, "lightMask", Lights2DComponentVersion)
+		}
+	}
 	return res, nil
+}
+
+func parseLightBlend(s string) lights2d.BlendMode {
+	switch s {
+	case "subtract":
+		return lights2d.BlendSubtract
+	case "mix":
+		return lights2d.BlendMix
+	default:
+		return lights2d.BlendAdd
+	}
 }
 
 // Light2DDebug describes a resolved light2d component in local and world space for editor overlays and handles.
 type Light2DDebug struct {
-	Kind        string
-	Color       core.Color
-	Radius      float32
-	WorldRadius float32
-	Intensity   float32
-	Falloff     float32
-	Direction   float32
-	Angle       float32
-	CastShadows bool
-	Enabled     bool
-	OffsetX     float32
-	OffsetY     float32
-	WorldX      float32
-	WorldY      float32
-	WorldAngle  float32
+	Version        int
+	Kind           string
+	Color          core.Color
+	Radius         float32
+	WorldRadius    float32
+	Intensity      float32
+	Energy         float32
+	MaxDistance    float32
+	Falloff        float32
+	Direction      float32
+	Angle          float32
+	Texture        string
+	TextureScale   float32
+	Blend          lights2d.BlendMode
+	CastShadows    bool
+	ShadowColor    core.Color
+	ShadowSoftness float32
+	Height         float32
+	ItemMask       uint32
+	ShadowMask     uint32
+	Enabled        bool
+	OffsetX        float32
+	OffsetY        float32
+	WorldX         float32
+	WorldY         float32
+	WorldAngle     float32
 }
 
 // Occluder2DDebug describes a resolved occluder2d component in local and world space for editor overlays and shape handles.
 type Occluder2DDebug struct {
+	Version    int
 	Shape      string
 	Width      float32
 	Height     float32
@@ -407,42 +461,68 @@ type Occluder2DDebug struct {
 	Points     [][2]float64
 	Layer      string
 	TileLayers []string
+	LightMask  uint32
 	Enabled    bool
 	// WorldVertices are the transformed closed polygon corners/vertices in world space (for rect and polygon shapes).
 	WorldVertices []core.Point
 }
 
-// ExtractLight2D resolves a light2d component from o at world (or o's local transform when world is nil), returning the built *lights2d.Light and debug metadata.
+// ExtractLight2D resolves a light2d component from o at world (or o's local transform when world is nil), returning the built *lights2d.Light (nil for kind: "directional") and debug metadata.
 func ExtractLight2D(o *ObjectDoc, world *math2d.Affine) (*lights2d.Light, Light2DDebug, error) {
+	l, _, dbg, err := ExtractLight2DWithResolver(o, world, nil)
+	return l, dbg, err
+}
+
+// ExtractLight2DWithResolver resolves a light2d component from o at world (or o's local transform when world is nil), resolving optional cookie textures through resolver.
+// For point and spot lights it returns (*lights2d.Light, nil, dbg, nil); for directional lights it returns (nil, *lights2d.DirectionalLight, dbg, nil).
+func ExtractLight2DWithResolver(o *ObjectDoc, world *math2d.Affine, resolver ImageResolver) (*lights2d.Light, *lights2d.DirectionalLight, Light2DDebug, error) {
 	if o == nil || len(o.Components) == 0 {
-		return nil, Light2DDebug{}, nil
+		return nil, nil, Light2DDebug{}, nil
 	}
 	raw, ok := o.Components[Light2DComponentName]
 	if !ok {
-		return nil, Light2DDebug{}, nil
+		return nil, nil, Light2DDebug{}, nil
 	}
 	res, err := resolveLights2DComponent(o.ID, Light2DComponentName, raw)
 	if err != nil {
-		return nil, Light2DDebug{}, err
+		return nil, nil, Light2DDebug{}, err
 	}
 	colorStr := res["color"].(string)
 	col, err := core.ParseColor(colorStr)
 	if err != nil {
-		return nil, Light2DDebug{}, fmt.Errorf("sceneformat: object %q component %q field \"color\" %q: %w", o.ID, Light2DComponentName, colorStr, err)
+		return nil, nil, Light2DDebug{}, fmt.Errorf("sceneformat: object %q component %q field \"color\" %q: %w", o.ID, Light2DComponentName, colorStr, err)
 	}
+	var shadowCol core.Color
+	if scStr := res["shadowColor"].(string); scStr != "" {
+		shadowCol, err = core.ParseColor(scStr)
+		if err != nil {
+			return nil, nil, Light2DDebug{}, fmt.Errorf("sceneformat: object %q component %q field \"shadowColor\" %q: %w", o.ID, Light2DComponentName, scStr, err)
+		}
+	}
+
 	m := o.LocalTransform()
 	if world != nil {
 		m = *world
 	}
+	ver := res["version"].(int)
 	ox := float32(res["offsetX"].(float64))
 	oy := float32(res["offsetY"].(float64))
 	radius := float32(res["radius"].(float64))
 	intensity := float32(res["intensity"].(float64))
+	energy := float32(res["energy"].(float64))
+	maxDistance := float32(res["maxDistance"].(float64))
 	falloff := float32(res["falloff"].(float64))
 	dir := float32(res["direction"].(float64))
 	angle := float32(res["angle"].(float64))
 	kind := res["kind"].(string)
+	texPath := res["texture"].(string)
+	texScale := float32(res["textureScale"].(float64))
+	blend := parseLightBlend(res["blend"].(string))
 	castShadows := res["castShadows"].(bool)
+	shadowSoftness := float32(res["shadowSoftness"].(float64))
+	height := float32(res["height"].(float64))
+	itemMask := uint32(res["itemMask"].(int))
+	shadowMask := uint32(res["shadowMask"].(int))
 	enabled := res["enabled"].(bool)
 
 	pos := m.TransformPoint(math2d.Vec2{X: ox, Y: oy})
@@ -454,45 +534,97 @@ func ExtractLight2D(o *ObjectDoc, world *math2d.Affine) (*lights2d.Light, Light2
 	}
 	worldRadius := radius * worldScale
 	if math.IsNaN(float64(worldRadius)) || math.IsInf(float64(worldRadius), 0) {
-		return nil, Light2DDebug{}, fmt.Errorf("sceneformat: object %q component %q world radius overflows float32", o.ID, Light2DComponentName)
+		return nil, nil, Light2DDebug{}, fmt.Errorf("sceneformat: object %q component %q world radius overflows float32", o.ID, Light2DComponentName)
 	}
 
 	sinD, cosD := math.Sincos(float64(dir))
 	dirVec := m.TransformVector(math2d.Vec2{X: float32(cosD), Y: float32(sinD)})
 	worldAngle := float32(math.Atan2(float64(dirVec.Y), float64(dirVec.X)))
 
+	dbg := Light2DDebug{
+		Version:        ver,
+		Kind:           kind,
+		Color:          col,
+		Radius:         radius,
+		WorldRadius:    worldRadius,
+		Intensity:      intensity,
+		Energy:         energy,
+		MaxDistance:    maxDistance,
+		Falloff:        falloff,
+		Direction:      dir,
+		Angle:          angle,
+		Texture:        texPath,
+		TextureScale:   texScale,
+		Blend:          blend,
+		CastShadows:    castShadows,
+		ShadowColor:    shadowCol,
+		ShadowSoftness: shadowSoftness,
+		Height:         height,
+		ItemMask:       itemMask,
+		ShadowMask:     shadowMask,
+		Enabled:        enabled,
+		OffsetX:        ox,
+		OffsetY:        oy,
+		WorldX:         pos.X,
+		WorldY:         pos.Y,
+		WorldAngle:     worldAngle,
+	}
+
+	if kind == "directional" {
+		effEnergy := energy
+		if effEnergy <= 0 {
+			effEnergy = intensity
+		}
+		dl := &lights2d.DirectionalLight{
+			Angle:          worldAngle,
+			Color:          col,
+			Energy:         effEnergy,
+			MaxDistance:    maxDistance,
+			Blend:          blend,
+			CastShadows:    castShadows,
+			ShadowColor:    shadowCol,
+			ShadowSoftness: shadowSoftness,
+			Height:         height,
+			ItemMask:       itemMask,
+			ShadowMask:     shadowMask,
+			Disabled:       !enabled,
+		}
+		return nil, dl, dbg, nil
+	}
+
+	var texSrc core.ImageSource
+	if texPath != "" {
+		texSrc, err = resolveMeshImage(resolver, texPath)
+		if err != nil {
+			return nil, nil, Light2DDebug{}, fmt.Errorf("sceneformat: object %q component %q texture %q: %w", o.ID, Light2DComponentName, texPath, err)
+		}
+	}
+
 	l := &lights2d.Light{
-		X:           pos.X,
-		Y:           pos.Y,
-		Radius:      worldRadius,
-		Color:       col,
-		Intensity:   intensity,
-		Falloff:     falloff,
-		CastShadows: castShadows,
-		Enabled:     enabled,
+		X:              pos.X,
+		Y:              pos.Y,
+		Radius:         worldRadius,
+		Color:          col,
+		Intensity:      intensity,
+		Falloff:        falloff,
+		CastShadows:    castShadows,
+		Enabled:        enabled,
+		Texture:        texSrc,
+		TextureScale:   texScale * worldScale,
+		Blend:          blend,
+		ShadowColor:    shadowCol,
+		ShadowSoftness: shadowSoftness * worldScale,
+		Height:         height,
+		ItemMask:       itemMask,
+		ShadowMask:     shadowMask,
 	}
 	if kind == "spot" {
 		l.ConeAngle = worldAngle
 		l.ConeSpread = angle
+	} else if texPath != "" {
+		l.ConeAngle = worldAngle
 	}
-	dbg := Light2DDebug{
-		Kind:        kind,
-		Color:       col,
-		Radius:      radius,
-		WorldRadius: worldRadius,
-		Intensity:   intensity,
-		Falloff:     falloff,
-		Direction:   dir,
-		Angle:       angle,
-		CastShadows: castShadows,
-		Enabled:     enabled,
-		OffsetX:     ox,
-		OffsetY:     oy,
-		WorldX:      pos.X,
-		WorldY:      pos.Y,
-		WorldAngle:  worldAngle,
-	}
-	return l, dbg, nil
+	return l, nil, dbg, nil
 }
 
 // ExtractOccluder2D resolves an occluder2d component from o at world (or o's local transform when world is nil).
@@ -512,6 +644,7 @@ func ExtractOccluder2D(o *ObjectDoc, world *math2d.Affine) (Occluder2DDebug, boo
 	if world != nil {
 		m = *world
 	}
+	ver := res["version"].(int)
 	shape := res["shape"].(string)
 	w := float32(res["width"].(float64))
 	h := float32(res["height"].(float64))
@@ -520,9 +653,11 @@ func ExtractOccluder2D(o *ObjectDoc, world *math2d.Affine) (Occluder2DDebug, boo
 	pts, _ := res["points"].([][2]float64)
 	layer := res["layer"].(string)
 	tileLayers, _ := res["tileLayers"].([]string)
+	lightMask := uint32(res["lightMask"].(int))
 	enabled := res["enabled"].(bool)
 
 	dbg := Occluder2DDebug{
+		Version:    ver,
 		Shape:      shape,
 		Width:      w,
 		Height:     h,
@@ -531,6 +666,7 @@ func ExtractOccluder2D(o *ObjectDoc, world *math2d.Affine) (Occluder2DDebug, boo
 		Points:     slices.Clone(pts),
 		Layer:      layer,
 		TileLayers: slices.Clone(tileLayers),
+		LightMask:  lightMask,
 		Enabled:    enabled,
 	}
 	switch shape {
@@ -564,16 +700,22 @@ func ExtractOccluder2D(o *ObjectDoc, world *math2d.Affine) (Occluder2DDebug, boo
 // BuildLights2D constructs a *lights2d.Scene from a BuiltScene's AmbientColor, built-in light2d and occluder2d components on visible world-space layers, and any tilemap collision occluders referenced by occluder2d (shape: "tilemap").
 // It returns (nil, nil) when the scene declares no ambientColor, no light2d components, and no occluder2d components.
 func BuildLights2D(scene *BuiltScene) (*lights2d.Scene, error) {
-	ls, _, _, err := buildLights2DTracked(scene)
+	ls, _, _, _, err := buildLights2DTracked(scene, nil)
 	return ls, err
 }
 
-func buildLights2DTracked(scene *BuiltScene) (*lights2d.Scene, map[string]*lights2d.Light, []string, error) {
+func buildLights2DTracked(scene *BuiltScene, resolver AssetResolver) (*lights2d.Scene, map[string]*lights2d.Light, map[string]*lights2d.DirectionalLight, []string, error) {
 	if scene == nil {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
+	if resolver == nil {
+		resolver = scene.lightResolver
+	}
+	ir, _ := resolver.(ImageResolver)
+
 	ls := &lights2d.Scene{}
 	var lightByObj map[string]*lights2d.Light
+	var dirLightByObj map[string]*lights2d.DirectionalLight
 	var occluderOwner []string
 	hasAny := false
 	if scene.HasAmbient {
@@ -588,7 +730,7 @@ func buildLights2DTracked(scene *BuiltScene) (*lights2d.Scene, map[string]*light
 				continue
 			}
 			if _, hasLight := bo.Doc.Components[Light2DComponentName]; hasLight {
-				l, _, err := ExtractLight2D(bo.Doc, &bo.World)
+				l, dl, _, err := ExtractLight2DWithResolver(bo.Doc, &bo.World, ir)
 				if err != nil {
 					return err
 				}
@@ -600,6 +742,14 @@ func buildLights2DTracked(scene *BuiltScene) (*lights2d.Scene, map[string]*light
 					lightByObj[bo.ID] = l
 					hasAny = true
 				}
+				if dl != nil {
+					ls.DirectionalLights = append(ls.DirectionalLights, dl)
+					if dirLightByObj == nil {
+						dirLightByObj = make(map[string]*lights2d.DirectionalLight)
+					}
+					dirLightByObj[bo.ID] = dl
+					hasAny = true
+				}
 			}
 			if _, hasOcc := bo.Doc.Components[Occluder2DComponentName]; hasOcc {
 				occ, ok, err := ExtractOccluder2D(bo.Doc, &bo.World)
@@ -608,15 +758,17 @@ func buildLights2DTracked(scene *BuiltScene) (*lights2d.Scene, map[string]*light
 				}
 				if ok {
 					hasAny = true
-					if occ.Enabled {
+					if occ.Enabled && occ.LightMask != 0 {
 						before := len(ls.Occluders)
 						switch occ.Shape {
 						case "rect", "polygon":
 							if len(occ.WorldVertices) >= 2 {
-								ls.Occluders = append(ls.Occluders, lights2d.PolygonOccluder(occ.WorldVertices...))
+								po := lights2d.PolygonOccluder(occ.WorldVertices...)
+								po.LightMask = occ.LightMask
+								ls.Occluders = append(ls.Occluders, po)
 							}
 						case "tilemap":
-							ls.Occluders = appendTilemapOccluders(ls.Occluders, scene, layer, occ.Layer, occ.TileLayers)
+							ls.Occluders = appendTilemapOccluders(ls.Occluders, scene, layer, occ.Layer, occ.TileLayers, occ.LightMask)
 						}
 						for k := before; k < len(ls.Occluders); k++ {
 							occluderOwner = append(occluderOwner, bo.ID)
@@ -638,14 +790,14 @@ func buildLights2DTracked(scene *BuiltScene) (*lights2d.Scene, map[string]*light
 			continue
 		}
 		if err := walk(layer, layer.Objects); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 	}
 
 	if !hasAny {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
-	return ls, lightByObj, occluderOwner, nil
+	return ls, lightByObj, dirLightByObj, occluderOwner, nil
 }
 
 func (s *BuiltScene) ensureLights2D() *lights2d.Scene {
@@ -661,6 +813,7 @@ func (s *BuiltScene) ensureLights2D() *lights2d.Scene {
 			ls.Ambient = 0
 		}
 		ls.Lights = ls.Lights[:0]
+		ls.DirectionalLights = ls.DirectionalLights[:0]
 		ls.Occluders = ls.Occluders[:0]
 		s.Lights2D = ls
 		return ls
@@ -683,6 +836,18 @@ func (s *BuiltScene) registerLight2D(objID string, l *lights2d.Light) {
 		s.lightByObj = make(map[string]*lights2d.Light)
 	}
 	s.lightByObj[objID] = l
+}
+
+func (s *BuiltScene) registerDirectionalLight2D(objID string, dl *lights2d.DirectionalLight) {
+	if dl == nil {
+		return
+	}
+	ls := s.ensureLights2D()
+	ls.DirectionalLights = append(ls.DirectionalLights, dl)
+	if s.dirLightByObj == nil {
+		s.dirLightByObj = make(map[string]*lights2d.DirectionalLight)
+	}
+	s.dirLightByObj[objID] = dl
 }
 
 func (s *BuiltScene) registerOccluders2D(objID string, occs []lights2d.Occluder) {
@@ -718,6 +883,19 @@ func (s *BuiltScene) removeObjectLights2D(objID string) {
 			}
 		}
 	}
+	if dl, ok := s.dirLightByObj[objID]; ok {
+		delete(s.dirLightByObj, objID)
+		dls := s.Lights2D.DirectionalLights
+		for i, existing := range dls {
+			if existing == dl {
+				copy(dls[i:], dls[i+1:])
+				dls[len(dls)-1] = nil
+				s.Lights2D.DirectionalLights = dls[:len(dls)-1]
+				changed = true
+				break
+			}
+		}
+	}
 	if len(s.occluderOwner) > 0 && len(s.occluderOwner) == len(s.Lights2D.Occluders) {
 		occs := s.Lights2D.Occluders
 		owners := s.occluderOwner
@@ -740,53 +918,64 @@ func (s *BuiltScene) removeObjectLights2D(objID string) {
 			s.occluderOwner = owners[:dst]
 		}
 	}
-	if changed && !s.HasAmbient && len(s.Lights2D.Lights) == 0 && len(s.Lights2D.Occluders) == 0 {
+	if changed && !s.HasAmbient && len(s.Lights2D.Lights) == 0 && len(s.Lights2D.DirectionalLights) == 0 && len(s.Lights2D.Occluders) == 0 {
 		// Recycle the empty scene struct so subsequent pooled spawns incur 0 allocations.
 		s.lights2DSpare = s.Lights2D
 		s.Lights2D = nil
 	}
 }
 
-func appendTilemapOccluders(dst []lights2d.Occluder, scene *BuiltScene, currentLayer *BuiltLayer, layerName string, tileLayers []string) []lights2d.Occluder {
+func appendTilemapOccluders(dst []lights2d.Occluder, scene *BuiltScene, currentLayer *BuiltLayer, layerName string, tileLayers []string, lightMask uint32) []lights2d.Occluder {
 	opts := tileshape.Options{LayerNames: tileLayers}
+	before := len(dst)
 	if layerName != "" {
 		if target := scene.Layer(layerName); target != nil && target.Map != nil {
 			v := tileshape.New(target.Map, opts)
-			return append(dst, v.Occluders()...)
-		}
-		return dst
-	}
-	if currentLayer != nil && currentLayer.Map != nil {
-		v := tileshape.New(currentLayer.Map, opts)
-		return append(dst, v.Occluders()...)
-	}
-	for _, l := range scene.Layers {
-		if l.Visible && l.Space == SpaceWorld && l.Map != nil {
-			v := tileshape.New(l.Map, opts)
 			dst = append(dst, v.Occluders()...)
+		}
+	} else if currentLayer != nil && currentLayer.Map != nil {
+		v := tileshape.New(currentLayer.Map, opts)
+		dst = append(dst, v.Occluders()...)
+	} else {
+		for _, l := range scene.Layers {
+			if l.Visible && l.Space == SpaceWorld && l.Map != nil {
+				v := tileshape.New(l.Map, opts)
+				dst = append(dst, v.Occluders()...)
+			}
+		}
+	}
+	if lightMask != 0 {
+		for i := before; i < len(dst); i++ {
+			dst[i].LightMask = lightMask
 		}
 	}
 	return dst
 }
 
-// SyncLights2D rebuilds s.Lights2D from the scene's current object transforms, component values, ambient color, and tilemaps, preserving LightComposite and DisableShadows when a Lights2D scene already existed.
+// SyncLights2D rebuilds s.Lights2D from the scene's current object transforms, component values, ambient color, and tilemaps, preserving Mode, BufferScale, LightComposite, and DisableShadows when a Lights2D scene already existed.
 func (s *BuiltScene) SyncLights2D() error {
 	if s == nil {
 		return nil
 	}
+	var prevMode lights2d.Mode
+	var prevBufScale float32
 	var prevComp core.CompositeOp
 	var prevCompExplicit bool
 	var prevDisable bool
 	if s.Lights2D != nil {
+		prevMode = s.Lights2D.Mode
+		prevBufScale = s.Lights2D.BufferScale
 		prevComp = s.Lights2D.LightComposite
 		prevCompExplicit = prevComp == 0 && s.Lights2D.EffectiveLightComposite() == core.CompositeSourceOver
 		prevDisable = s.Lights2D.DisableShadows
 	}
-	next, lightByObj, occluderOwner, err := buildLights2DTracked(s)
+	next, lightByObj, dirLightByObj, occluderOwner, err := buildLights2DTracked(s, s.lightResolver)
 	if err != nil {
 		return err
 	}
 	if next != nil {
+		next.Mode = prevMode
+		next.BufferScale = prevBufScale
 		if prevCompExplicit {
 			next.SetLightComposite(core.CompositeSourceOver)
 		} else {
@@ -796,20 +985,32 @@ func (s *BuiltScene) SyncLights2D() error {
 	}
 	s.Lights2D = next
 	s.lightByObj = lightByObj
+	s.dirLightByObj = dirLightByObj
 	s.occluderOwner = occluderOwner
 	return nil
 }
 
 func (s *BuiltScene) drawLights2D(d *core.Drawing, vw, vh float32) {
-	if s == nil || s.Lights2D == nil || d == nil {
+	s.drawLights2DMask(d, vw, vh, ^uint32(0))
+}
+
+func (s *BuiltScene) drawLights2DMask(d *core.Drawing, vw, vh float32, itemMask uint32) {
+	if s == nil || s.Lights2D == nil || d == nil || itemMask == 0 {
 		return
 	}
 	bounds, ok := s.lights2DWorldBounds(vw, vh)
 	if !ok {
 		return
 	}
+	drawPass := func() {
+		if itemMask == ^uint32(0) {
+			s.Lights2D.Draw(d, bounds)
+		} else {
+			s.Lights2D.DrawMask(d, bounds, itemMask)
+		}
+	}
 	if s.Camera == nil {
-		s.Lights2D.Draw(d, bounds)
+		drawPass()
 		return
 	}
 	cam := s.Camera
@@ -817,7 +1018,7 @@ func (s *BuiltScene) drawLights2D(d *core.Drawing, vw, vh float32) {
 	cx, cy := vw/2, vh/2
 	camX, camY := clampCamera(cam.X, cam.Y, vw, vh, zoom, cam.Bounds)
 	if zoom == 1 && cam.Rotation == 0 && cx-camX == 0 && cy-camY == 0 {
-		s.Lights2D.Draw(d, bounds)
+		drawPass()
 		return
 	}
 	d.Save()
@@ -837,7 +1038,7 @@ func (s *BuiltScene) drawLights2D(d *core.Drawing, vw, vh float32) {
 			d.Translate(-camX, -camY)
 		}
 	}
-	s.Lights2D.Draw(d, bounds)
+	drawPass()
 	d.Restore()
 }
 

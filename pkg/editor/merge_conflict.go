@@ -2066,6 +2066,7 @@ func mergeCloneLayerOverride(lo sceneformat.LayerOverride) sceneformat.LayerOver
 		Scale:            cloneFloat32Ptr(lo.Scale),
 		Rotation:         cloneFloat32Ptr(lo.Rotation),
 		VisibilityLayers: mergeCloneStringSlicePtr(lo.VisibilityLayers),
+		LightMask:        clonePtr(lo.LightMask),
 		RepeatX:          cloneBoolPtr(lo.RepeatX),
 		RepeatY:          cloneBoolPtr(lo.RepeatY),
 		RepeatWidth:      cloneFloat32Ptr(lo.RepeatWidth),
@@ -2104,6 +2105,7 @@ func mergeCloneObjectOverride(oo sceneformat.ObjectOverride) sceneformat.ObjectO
 		SelfModulate:     clonePtr(oo.SelfModulate),
 		Visible:          cloneBoolPtr(oo.Visible),
 		VisibilityLayers: mergeCloneStringSlicePtr(oo.VisibilityLayers),
+		LightMask:        clonePtr(oo.LightMask),
 		Z:                clonePtr(oo.Z),
 		Sprite:           cloneSprite(oo.Sprite),
 		Material:         clonePtr(oo.Material),
@@ -2555,6 +2557,8 @@ func applyObjectOverrideFieldFrom(dst, src *sceneformat.ObjectOverride, field st
 		dst.Visible = cloneBoolPtr(src.Visible)
 	case "visibilityLayers":
 		dst.VisibilityLayers = mergeCloneStringSlicePtr(src.VisibilityLayers)
+	case "lightMask":
+		dst.LightMask = clonePtr(src.LightMask)
 	case "z":
 		dst.Z = clonePtr(src.Z)
 	case "sprite":
@@ -2826,6 +2830,8 @@ func applyNonObjectResolution(doc, mineDoc, theirsDoc *sceneformat.SceneDoc, ite
 				doc.Layers[foundIdx].Rotation = srcLayer.Rotation
 			case c.Field == "visibilityLayers":
 				doc.Layers[foundIdx].VisibilityLayers = slices.Clone(srcLayer.VisibilityLayers)
+			case c.Field == "lightMask":
+				doc.Layers[foundIdx].LightMask = clonePtr(srcLayer.LightMask)
 			case c.Field == "repeatX":
 				doc.Layers[foundIdx].RepeatX = srcLayer.RepeatX
 			case c.Field == "repeatY":
@@ -2914,6 +2920,8 @@ func applyNonObjectResolution(doc, mineDoc, theirsDoc *sceneformat.SceneDoc, ite
 				cur.Rotation = cloneFloat32Ptr(srcLO.Rotation)
 			case c.Field == "visibilityLayers":
 				cur.VisibilityLayers = mergeCloneStringSlicePtr(srcLO.VisibilityLayers)
+			case c.Field == "lightMask":
+				cur.LightMask = clonePtr(srcLO.LightMask)
 			case c.Field == "repeatX":
 				cur.RepeatX = cloneBoolPtr(srcLO.RepeatX)
 			case c.Field == "repeatY":
@@ -3447,6 +3455,8 @@ func applyConflictingFieldFrom(dst, src *sceneformat.ObjectDoc, field string) {
 		dst.Visible = cloneBoolPtr(src.Visible)
 	case "visibilityLayers":
 		dst.VisibilityLayers = slices.Clone(src.VisibilityLayers)
+	case "lightMask":
+		dst.LightMask = clonePtr(src.LightMask)
 	case "flipX":
 		dst.FlipX = src.FlipX
 	case "flipY":
