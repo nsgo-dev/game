@@ -734,6 +734,27 @@ func testConvex(a, b cvx) Contact {
 	return Contact{Hit: true, Normal: n.vec3().Norm(), Depth: float32(depth), Point: point.vec3()}
 }
 
+// closestConvex returns the points of a and b nearest each other, on their surfaces (each core point moved out by the shape's margin along the line between the cores), the signed gap between those surfaces, and the length tolerance used for the pair. A gap at or below tol means the shapes touch or overlap, and ClosestPoints then asks TestShapes which of the two it is. ok is false when either shape has no geometry the narrow phase can use.
+func closestConvex(a, b cvx) (pa, pb dv, gap, tol float64, ok bool) {
+	if !a.valid() || !b.valid() {
+		return dv{}, dv{}, 0, 0, false
+	}
+	tol = convexTol(&a, &b)
+	s, pa, pb, overlap := gjk(&a, &b, tol)
+	if overlap {
+		// The cores touch or intersect; the simplex's witness points are where they meet.
+		pa, pb = s.witness()
+		return pa, pb, 0, tol, true
+	}
+	d := pa.sub(pb)
+	dist := d.length()
+	if dist <= tol {
+		return pa, pb, 0, tol, true
+	}
+	n := d.scale(1 / dist)
+	return pa.sub(n.scale(a.margin)), pb.add(n.scale(b.margin)), dist - (a.margin + b.margin), tol, true
+}
+
 // testConvexTriangle tests a convex shape against a triangle; the normal points from the triangle toward the shape. A triangle is usually one of many in a mesh or a heightfield, whose shared edges are not real edges of the surface, so whenever part of the shape's face toward the triangle reaches through the triangle's plane inside its outline, the contact uses the face normal, the deepest such point and the middle of that part. Only a shape that meets the triangle at its outline alone gets the GJK and EPA contact, which may be along an edge.
 func testConvexTriangle(s cvx, tri Triangle) Contact {
 	var buf [maxPatchPoints]dv

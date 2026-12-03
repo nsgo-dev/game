@@ -85,6 +85,7 @@ table := world.AddBody(physics3d.NewDynamicBody(tableShape, physics3d.Vec3{}, 0)
 - 涉及凸包或圆柱体的每一对形状，无论另一方是什么形状，`TestShapes` 都用 GJK 求距离、用 EPA 求穿透深度与法线，以 float64 和固定的迭代顺序计算，相同的形状总是得到相同的接触。`Point` 是接触区域的中心（一个面贴在另一个面上时报告重叠部分的中点，而不是某个角点）。同样的检测也用于 `TriMeshCollider` 和 `HeightfieldCollider` 的每个三角形，以及体素碰撞体。
 - 胶囊的线段穿过盒体时，`TestBoxCapsule` 在盒体各面轴与“边轴叉乘线段方向”中取穿透最浅的轴，因此把盒体沿 `Normal*Depth` 移动即可让整个胶囊分离。两个交叉的胶囊，以及球心落在胶囊轴线上的球，得到垂直于轴线的法线，而不是任意方向。
 - `world.QueryOverlap(shape)` 按确定的插入顺序返回所有重叠的刚体。
+- `ClosestPoints(a, b)` 测量两个形状相距多远：返回 `a` 与 `b` 上彼此最近的两个点及其距离，这是 `TestShapes` 对分离形状不报告的信息。球体、胶囊、盒体（轴对齐或带朝向）、凸包与圆柱体之间的每一对都以 float64 的 GJK 测量，精度约为形状尺寸的 `1e-6`，且结果确定；复合形状逐个子形状测量，取最近的子形状。`TestShapes` 报告 `Hit` 的重叠形状返回 `overlap` 为 true、距离 0，两个点都是接触 `Point`；仅相切的形状返回距离 0、`overlap` 为 false。没有可测几何的形状（空复合形状、退化的圆柱体或凸包）返回 `+Inf`。三角网格与高度场不是 `Shape`，不在此测量。
 
 射线检测支持对单个形状测试 `Ray{Origin, Dir, MaxDist}`（`RaycastBox`、`RaycastSphere`、`RaycastCapsule`、`RaycastConvexHull`、`RaycastCylinder`、`RaycastShape`），以及对整个世界发射线段（`world.Raycast(from, to)` 和 `world.RaycastFirst(from, to)`），返回按 `[0, 1]` 范围内的 `T` 升序排列的 `RaycastHit`，包含世界坐标命中点 `Point`、距离 `Distance` 和向外单位法线 `Normal`。起点位于任意形状内部的射线在 `T` 为 0 处命中，`Point` 为起点，`Normal` 沿射线反方向（`-Dir`）。
 

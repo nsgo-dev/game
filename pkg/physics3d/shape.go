@@ -1,5 +1,7 @@
 package physics3d
 
+import "math"
+
 // Box is an axis-aligned bounding box defined by its center and half-extents.
 type Box struct {
 	Center      Vec3
@@ -328,6 +330,53 @@ func TestShapes(a, b Shape) Contact {
 		}
 	}
 	return Contact{}
+}
+
+// ClosestPoints returns the point of a and the point of b nearest each other and the distance between them, for shapes that may be apart, which TestShapes does not measure. Every pair of spheres, capsules, boxes (axis-aligned or oriented by Shape.Rot), convex hulls and cylinders is measured with GJK in float64, so the distance is exact to about 1e-6 of the shapes' size and the same inputs always give the same result. A compound shape is measured child by child and the nearest child wins, the first on a tie.
+//
+// When the shapes overlap, as TestShapes would report with Hit, overlap is true, dist is 0 and pa and pb are both TestShapes' contact Point; use TestShapes for the penetration depth and normal. Shapes that only touch are not overlapping: dist is 0 and pa and pb are where they touch. A shape with nothing to measure (an empty compound, a cylinder with no length or radius, a hull with no points) is infinitely far from everything: dist is +Inf and pa and pb are zero. Triangle meshes and heightfields are not Shapes and are not measured here.
+func ClosestPoints(a, b Shape) (pa, pb Vec3, dist float32, overlap bool) {
+	if a.Kind == ShapeCompound || b.Kind == ShapeCompound {
+		return closestCompound(a, b)
+	}
+	qa, qb, gap, tol, ok := closestConvex(toCvx(a), toCvx(b))
+	if !ok {
+		return Vec3{}, Vec3{}, float32(math.Inf(1)), false
+	}
+	if gap > tol {
+		return qa.vec3(), qb.vec3(), float32(gap), false
+	}
+	if c := TestShapes(a, b); c.Hit {
+		return c.Point, c.Point, 0, true
+	}
+	return qa.vec3(), qb.vec3(), float32(max(gap, 0)), false
+}
+
+// closestCompound is ClosestPoints for a pair where a or b is a compound.
+func closestCompound(a, b Shape) (pa, pb Vec3, dist float32, overlap bool) {
+	dist = float32(math.Inf(1))
+	if a.Kind == ShapeCompound {
+		for _, c := range a.Children {
+			qa, qb, d, o := ClosestPoints(c.LocalShape(), b)
+			if o {
+				return qa, qb, 0, true
+			}
+			if d < dist {
+				pa, pb, dist = qa, qb, d
+			}
+		}
+		return pa, pb, dist, false
+	}
+	for _, c := range b.Children {
+		qa, qb, d, o := ClosestPoints(a, c.LocalShape())
+		if o {
+			return qa, qb, 0, true
+		}
+		if d < dist {
+			pa, pb, dist = qa, qb, d
+		}
+	}
+	return pa, pb, dist, false
 }
 
 // TestBoxBox tests two axis-aligned boxes for overlap.
