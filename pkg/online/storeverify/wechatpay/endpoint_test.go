@@ -391,3 +391,10 @@ func TestEndpointRefusesMisconfigurationAndMethods(t *testing.T) {
 		t.Errorf("delivered %v", rec.delivered)
 	}
 }
+
+func TestEncryptMessageRefusesOversizedMessage(t *testing.T) {
+	key, _ := decodeAESKey(docEncodingAESKey)
+	if _, err := encryptMessage(key, docAppID, []byte(docAnswerRandom), make([]byte, maxPushBytes+1)); err == nil {
+		t.Fatal("encrypted a message longer than maxPushBytes")
+	}
+}

@@ -304,6 +304,10 @@ func decryptMessage(key []byte, encrypt string) (msg []byte, appID string, err e
 
 // encryptMessage seals msg for a safe-mode answer, the inverse of decryptMessage with the given 16-byte random prefix.
 func encryptMessage(key []byte, appID string, random, msg []byte) (string, error) {
+	// The message length is a 4-byte field; bounding both parts also keeps the capacity below from overflowing.
+	if len(msg) > maxPushBytes || len(appID) > maxPushBytes {
+		return "", fmt.Errorf("%w: message of %d bytes for AppID of %d bytes is too long to encrypt", ErrInvalid, len(msg), len(appID))
+	}
 	plain := make([]byte, 0, 20+len(msg)+len(appID)+padBlock)
 	plain = append(plain, random...)
 	plain = binary.BigEndian.AppendUint32(plain, uint32(len(msg)))
