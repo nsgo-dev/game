@@ -67,6 +67,11 @@ func animationPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 	runFPS := core.NewSignal(cx, 12.0)
 	eventName := core.NewSignal(cx, "")
 	selEvent := core.NewSignal(cx, -1)
+	soundPath := core.NewSignal(cx, "")
+	selSound := core.NewSignal(cx, -1)
+	nestedTarget := core.NewSignal(cx, "")
+	nestedClip := core.NewSignal(cx, "")
+	selNested := core.NewSignal(cx, -1)
 	saveShortcut := FormatShortcut(ed.EffectiveShortcut(CmdSave), cx.Env().OS())
 	disabled := func() bool {
 		_ = rev.Get()
@@ -91,14 +96,23 @@ func animationPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 		var b strings.Builder
 		fmt.Fprintf(&b, "len=%v|load=%t|dark=%t|", ed.clip.Length, ed.clipLoading, cx.Dark())
 		for _, tr := range ed.clip.Tracks {
-			fmt.Fprintf(&b, "%s/%s:k%d:f%d|", tr.Target, tr.Property, len(tr.Keys), len(tr.Frames))
+			fmt.Fprintf(&b, "%s/%s:k%d:f%d:c%d|", tr.Target, tr.Property, len(tr.Keys), len(tr.Frames), len(tr.Colors))
 			for _, fk := range tr.Frames {
 				fmt.Fprintf(&b, "%v=%q|", fk.Time, fk.Frame)
 			}
+			for _, ck := range tr.Colors {
+				fmt.Fprintf(&b, "c%v=%q|", ck.Time, ck.Color)
+			}
 		}
-		// The event markers' labels and tooltips are fixed when they mount, so each event's time and name are part of the key.
+		// The event, sound, and nested clip markers' labels and tooltips are fixed when they mount.
 		for _, ev := range ed.clip.Events {
-			fmt.Fprintf(&b, "e%v:%q|", ev.Time, ev.Name)
+			fmt.Fprintf(&b, "e%v:%q(%s)|", ev.Time, ev.Name, formatEventArgs(ev.Args))
+		}
+		for _, sk := range ed.clip.Sounds {
+			fmt.Fprintf(&b, "s%v:%q|", sk.Time, sk.Sound)
+		}
+		for _, ck := range ed.clip.Clips {
+			fmt.Fprintf(&b, "n%v:%q=%q|", ck.Time, ck.Target, ck.Clip)
 		}
 		return b.String()
 	})
@@ -489,13 +503,15 @@ func animationPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 				return specLoadingState(p, "anim-loading", ed.T("anim.loadingClip"))
 			}
 			var rows []core.Node
-			if len(ed.clip.Tracks) == 0 && len(ed.clip.Events) == 0 {
+			if len(ed.clip.Tracks) == 0 && len(ed.clip.Events) == 0 && len(ed.clip.Sounds) == 0 && len(ed.clip.Clips) == 0 {
 				rows = append(rows, specEmptyState(p, "anim-empty", lucide.KeyRound, p.TextFaint, ed.T("anim.emptyTitle"), ed.T("anim.emptyDesc"), nil))
 			}
 			for ti, tr := range ed.clip.Tracks {
 				rows = append(rows, trackLane(cx, p, ed, rev, ti, tr, disabled))
 			}
 			rows = append(rows, eventLane(cx, p, ed, rev, selEvent, eventName, disabled))
+			rows = append(rows, soundLane(cx, p, ed, rev, selSound, soundPath, disabled))
+			rows = append(rows, nestedClipLane(cx, p, ed, rev, selNested, nestedTarget, nestedClip, disabled))
 			return core.View{Style: core.Style{Gap: specSpace4}, Children: rows}
 		})},
 	}
@@ -559,12 +575,23 @@ func keyEditor(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uin
 		tr, _, _, ok := selectedTrack()
 		return ok && tr.IsFrameTrack()
 	}
+	selectedIsColor := func() bool {
+		tr, _, _, ok := selectedTrack()
+		return ok && tr.IsColorTrack()
+	}
 	selectedNumeric := func() (resource.Key, int, int, bool) {
 		tr, ti, ki, ok := selectedTrack()
-		if !ok || tr.IsFrameTrack() || ki >= len(tr.Keys) {
+		if !ok || tr.IsFrameTrack() || tr.IsColorTrack() || ki >= len(tr.Keys) {
 			return resource.Key{}, -1, -1, false
 		}
 		return tr.Keys[ki], ti, ki, true
+	}
+	selectedColor := func() (resource.ColorKey, int, int, bool) {
+		tr, ti, ki, ok := selectedTrack()
+		if !ok || !tr.IsColorTrack() || ki >= len(tr.Colors) {
+			return resource.ColorKey{}, -1, -1, false
+		}
+		return tr.Colors[ki], ti, ki, true
 	}
 	selectedFrame := func() (resource.FrameKey, string, int, int, bool) {
 		tr, ti, ki, ok := selectedTrack()
@@ -731,7 +758,37 @@ func keyEditor(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uin
 				},
 			},
 			core.Show{
-				When: func() bool { return !selectedIsFrame() },
+				When: selectedIsColor,
+				Then: func(cx *core.Scope) core.Node {
+					p := ed.Palette(cx)
+					return core.View{
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: specSpace8},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Width: core.Pt(112)},
+								Children: []core.Node{ui.Input{
+									TestID:      "anim-key-color",
+									Label:       ed.T("anim.keyColorLabel"),
+									Placeholder: "#ffffff",
+									Style:       specInputStyle(p),
+									Disabled:    disabled,
+									Value: func() string {
+										ck, _, _, _ := selectedColor()
+										return ck.Color
+									},
+									OnChange: func(v string) {
+										if _, ti, ki, ok := selectedColor(); ok {
+											ed.report(ed.SetKeyColor(ti, ki, v))
+										}
+									},
+								}},
+							},
+						},
+					}
+				},
+			},
+			core.Show{
+				When: func() bool { return !selectedIsFrame() && !selectedIsColor() },
 				Then: func(cx *core.Scope) core.Node {
 					p := ed.Palette(cx)
 					return core.View{
@@ -837,6 +894,9 @@ func trackLane(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uin
 	}
 	if tr.IsFrameTrack() {
 		return frameTrackLane(cx, p, ed, rev, ti, tr, name, disabled)
+	}
+	if tr.IsColorTrack() {
+		return colorTrackLane(cx, p, ed, rev, ti, tr, name, disabled)
 	}
 	markers := []core.Node{playheadLine(ed, rev, p.Accent.Fg)}
 	hoverFill := specHoverOverlay(p)
@@ -1098,6 +1158,121 @@ func frameTrackLane(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signa
 	}
 }
 
+func colorTrackLane(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uint64], ti int, tr resource.Track, name string, disabled func() bool) core.Node {
+	markers := []core.Node{playheadLine(ed, rev, p.Accent.Fg)}
+	hoverFill := specHoverOverlay(p)
+	focusRing := p.FocusRing(-2)
+	for ki, ck := range tr.Colors {
+		keyIdx := ki
+		colorKey := ck
+		swatch, err := core.ParseColor(colorKey.Color)
+		if err != nil {
+			swatch = p.TextMuted
+		}
+		tip := fmt.Sprintf("%s @ %.2fs = %s", name, animclip.KeyValue(colorKey.Time), colorKey.Color)
+		markers = append(markers, base.Button{
+			TestID:  fmt.Sprintf("anim-key-%d-%d", ti, keyIdx),
+			Label:   ed.T("anim.keyMarkerLabel", l10n.Param("track", name), l10n.Param("index", keyIdx+1)),
+			Tooltip: specTooltipNode(p, tip),
+			Selected: func() bool {
+				_ = rev.Get()
+				t, kk, ok := ed.SelectedClipKey()
+				return ok && t == ti && kk == keyIdx
+			},
+			OnPress: func(core.PressEvent) {
+				ed.SelectClipKey(ti, keyIdx)
+				if ed.clip != nil && ti < len(ed.clip.Tracks) && keyIdx < len(ed.clip.Tracks[ti].Colors) {
+					ed.SeekClip(animclip.Seconds(ed.clip.Tracks[ti].Colors[keyIdx].Time))
+				}
+			},
+			StyleFunc: func() core.Style {
+				_ = rev.Get()
+				left := core.Pct(0)
+				if ed.clip != nil && ti < len(ed.clip.Tracks) && keyIdx < len(ed.clip.Tracks[ti].Colors) {
+					left = ed.laneLeft(animclip.KeyValue(ed.clip.Tracks[ti].Colors[keyIdx].Time))
+				}
+				return core.Style{
+					Position:       core.Absolute,
+					Top:            core.Pt(0),
+					Width:          core.Pt(specRowHeight),
+					Height:         core.Pt(specRowHeight),
+					Left:           left,
+					Margin:         core.Edges{Left: -14},
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifyCenter,
+					CornerRadius:   specRadiusControl,
+					Cursor:         core.CursorPointer,
+					Hover:          &core.Style{Background: hoverFill},
+					FocusVisible:   focusRing,
+				}
+			},
+			Children: []core.Node{
+				core.View{
+					StyleFunc: func() core.Style {
+						_ = rev.Get()
+						border := p.LineRaised
+						if t, kk, ok := ed.SelectedClipKey(); ok && t == ti && kk == keyIdx {
+							border = p.Accent.Fg
+						}
+						return core.Style{
+							Width:        core.Pt(12),
+							Height:       core.Pt(12),
+							CornerRadius: 3,
+							Background:   swatch,
+							BorderWidth:  1.5,
+							BorderColor:  border,
+						}
+					},
+				},
+			},
+		})
+	}
+	return core.View{
+		Style: core.Style{
+			Direction:  core.Row,
+			AlignItems: core.AlignCenter,
+			Gap:        specSpace8,
+		},
+		Children: []core.Node{
+			core.Text{
+				TestID:  fmt.Sprintf("anim-track-%d-label", ti),
+				Content: name,
+				Style: core.Style{
+					Width:      core.Pt(152),
+					FontFamily: core.FontMonospace,
+					FontSize:   11.5,
+					Color:      p.TextSecondary,
+					FlexShrink: core.NoShrink,
+				},
+			},
+			core.View{
+				Style: core.Style{
+					FlexGrow:     1,
+					Height:       core.Pt(specRowHeight),
+					Position:     core.Relative,
+					Background:   p.Raised,
+					BorderWidth:  1,
+					BorderColor:  p.LineRaised,
+					CornerRadius: specRadiusControl,
+				},
+				Children: markers,
+			},
+			specPanelButton(p, specPanelButtonSpec{
+				TestID:     fmt.Sprintf("anim-track-%d-remove", ti),
+				Text:       ed.T("anim.remove"),
+				Icon:       lucide.Trash,
+				Label:      ed.T("anim.removeTrack", l10n.Param("name", name)),
+				Tooltip:    ed.T("anim.removeTrack", l10n.Param("name", name)),
+				Variant:    specBtnGhost,
+				Compact:    true,
+				InsetFocus: true,
+				Disabled:   disabled,
+				OnPress:    func() { ed.report(ed.RemoveClipTrack(ti)) },
+			}),
+		},
+	}
+}
+
 func eventLane(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uint64], selEvent *core.Signal[int], eventName *core.Signal[string], disabled func() bool) core.Node {
 	markers := []core.Node{playheadLine(ed, rev, p.Accent.Fg)}
 	hoverFill := specHoverOverlay(p)
@@ -1105,13 +1280,17 @@ func eventLane(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uin
 	for i, ev := range ed.clip.Events {
 		evIdx := i
 		evCopy := ev
+		nameWithArgs := evCopy.Name
+		if argsText := formatEventArgs(evCopy.Args); argsText != "" {
+			nameWithArgs = fmt.Sprintf("%s (%s)", evCopy.Name, argsText)
+		}
 		tip := ed.T("anim.eventTip",
-			l10n.Param("name", evCopy.Name),
+			l10n.Param("name", nameWithArgs),
 			l10n.Param("time", strconv.FormatFloat(animclip.KeyValue(evCopy.Time), 'f', 2, 64)),
 		)
 		markers = append(markers, base.Button{
 			TestID:  fmt.Sprintf("anim-event-%d", evIdx),
-			Label:   ed.T("anim.eventMarkerLabel", l10n.Param("name", evCopy.Name)),
+			Label:   ed.T("anim.eventMarkerLabel", l10n.Param("name", nameWithArgs)),
 			Tooltip: specTooltipNode(p, tip),
 			Selected: func() bool {
 				return selEvent.Get() == evIdx
@@ -1196,6 +1375,46 @@ func eventLane(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uin
 					OnChange:    eventName.Set,
 				}},
 			},
+			core.Show{
+				When: func() bool {
+					_ = rev.Get()
+					idx := selEvent.Get()
+					return ed.clip != nil && idx >= 0 && idx < len(ed.clip.Events)
+				},
+				Then: func(cx *core.Scope) core.Node {
+					p := ed.Palette(cx)
+					return core.View{
+						Style: core.Style{Width: core.Pt(148)},
+						Children: []core.Node{ui.Input{
+							TestID:      "anim-event-args",
+							Label:       ed.T("anim.eventArgsLabel"),
+							Placeholder: ed.T("anim.eventArgsPlaceholder"),
+							Style:       specInputStyle(p),
+							Disabled:    disabled,
+							Value: func() string {
+								_ = rev.Get()
+								idx := selEvent.Get()
+								if ed.clip == nil || idx < 0 || idx >= len(ed.clip.Events) {
+									return ""
+								}
+								return formatEventArgs(ed.clip.Events[idx].Args)
+							},
+							OnChange: func(text string) {
+								idx := selEvent.Get()
+								if ed.clip == nil || idx < 0 || idx >= len(ed.clip.Events) {
+									return
+								}
+								args, err := parseEventArgsText(text)
+								if err != nil {
+									ed.report(err)
+									return
+								}
+								ed.report(ed.SetClipEventArgs(idx, args))
+							},
+						}},
+					}
+				},
+			},
 			specPanelButton(p, specPanelButtonSpec{
 				TestID:     "anim-event-add",
 				Text:       ed.T("anim.addEvent"),
@@ -1233,6 +1452,333 @@ func eventLane(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uin
 	}
 }
 
+func parseEventArgsText(text string) (map[string]any, error) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return nil, nil
+	}
+	out := make(map[string]any)
+	for _, entry := range strings.Split(trimmed, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(entry, "=")
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if !ok || k == "" {
+			return nil, fmt.Errorf("editor: event arg %q must be written key=value", entry)
+		}
+		switch {
+		case v == "true":
+			out[k] = true
+		case v == "false":
+			out[k] = false
+		default:
+			if i, err := strconv.Atoi(v); err == nil {
+				out[k] = i
+			} else if f, err := strconv.ParseFloat(v, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+				out[k] = f
+			} else {
+				out[k] = v
+			}
+		}
+	}
+	return out, nil
+}
+
+func soundLane(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uint64], selSound *core.Signal[int], soundPath *core.Signal[string], disabled func() bool) core.Node {
+	markers := []core.Node{playheadLine(ed, rev, p.Accent.Fg)}
+	hoverFill := specHoverOverlay(p)
+	focusRing := p.FocusRing(-2)
+	for i, sk := range ed.clip.Sounds {
+		skIdx := i
+		skCopy := sk
+		tip := ed.T("anim.soundTip",
+			l10n.Param("sound", skCopy.Sound),
+			l10n.Param("time", strconv.FormatFloat(animclip.KeyValue(skCopy.Time), 'f', 2, 64)),
+		)
+		markers = append(markers, base.Button{
+			TestID:  fmt.Sprintf("anim-sound-%d", skIdx),
+			Label:   ed.T("anim.soundMarkerLabel", l10n.Param("sound", skCopy.Sound)),
+			Tooltip: specTooltipNode(p, tip),
+			Selected: func() bool {
+				return selSound.Get() == skIdx
+			},
+			OnPress: func(core.PressEvent) {
+				selSound.Set(skIdx)
+				ed.SeekClip(animclip.Seconds(skCopy.Time))
+			},
+			StyleFunc: func() core.Style {
+				_ = rev.Get()
+				return core.Style{
+					Position:       core.Absolute,
+					Top:            core.Pt(0),
+					Width:          core.Pt(specRowHeight),
+					Height:         core.Pt(specRowHeight),
+					Left:           ed.laneLeft(animclip.KeyValue(skCopy.Time)),
+					Margin:         core.Edges{Left: -14},
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifyCenter,
+					CornerRadius:   specRadiusControl,
+					Cursor:         core.CursorPointer,
+					Hover:          &core.Style{Background: hoverFill},
+					FocusVisible:   focusRing,
+				}
+			},
+			Children: []core.Node{
+				core.View{
+					StyleFunc: func() core.Style {
+						fill := p.Added.Fg
+						if selSound.Get() == skIdx {
+							fill = p.Accent.Fg
+						}
+						return core.Style{
+							Width:        core.Pt(10),
+							Height:       core.Pt(10),
+							CornerRadius: 2,
+							Background:   fill,
+						}
+					},
+				},
+			},
+		})
+	}
+	return core.View{
+		Style: core.Style{
+			Direction:  core.Row,
+			AlignItems: core.AlignCenter,
+			Gap:        specSpace8,
+		},
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{
+					Width:      core.Pt(152),
+					Direction:  core.Row,
+					AlignItems: core.AlignCenter,
+					Gap:        specSpace8,
+					FlexShrink: core.NoShrink,
+				},
+				Children: []core.Node{
+					specIcon(lucide.Volume2, 13, p.Added.Fg),
+					specSectionLabel(p, ed.T("anim.soundsSection")),
+				},
+			},
+			core.View{
+				Style: core.Style{
+					FlexGrow:     1,
+					Height:       core.Pt(specRowHeight),
+					Position:     core.Relative,
+					Background:   p.Raised,
+					BorderWidth:  1,
+					BorderColor:  p.LineRaised,
+					CornerRadius: specRadiusControl,
+				},
+				Children: markers,
+			},
+			core.View{
+				Style: core.Style{Width: core.Pt(148)},
+				Children: []core.Node{ui.Input{
+					TestID:      "anim-sound-path",
+					Label:       ed.T("anim.soundPathLabel"),
+					Placeholder: ed.T("anim.soundPathPlaceholder"),
+					Style:       specInputStyle(p),
+					Disabled:    disabled,
+					Value:       soundPath.Get,
+					OnChange:    soundPath.Set,
+				}},
+			},
+			specPanelButton(p, specPanelButtonSpec{
+				TestID:     "anim-sound-add",
+				Text:       ed.T("anim.addSound"),
+				Icon:       lucide.Plus,
+				Label:      ed.T("anim.addSound"),
+				Tooltip:    ed.T("anim.addSoundTooltip"),
+				Variant:    specBtnSecondary,
+				Compact:    true,
+				InsetFocus: true,
+				Disabled: func() bool {
+					_ = rev.Get()
+					return ed.Playing() || soundPath.Get() == ""
+				},
+				OnPress: func() { ed.report(ed.AddClipSound(ed.ClipTime(), soundPath.Get())) },
+			}),
+			specPanelButton(p, specPanelButtonSpec{
+				TestID:     "anim-sound-delete",
+				Text:       ed.T("anim.deleteSound"),
+				Icon:       lucide.Trash,
+				Label:      ed.T("anim.deleteSound"),
+				Tooltip:    ed.T("anim.deleteSoundTooltip"),
+				Variant:    specBtnGhost,
+				Compact:    true,
+				InsetFocus: true,
+				Disabled: func() bool {
+					_ = rev.Get()
+					return ed.Playing() || selSound.Get() < 0 || ed.clip == nil || selSound.Get() >= len(ed.clip.Sounds)
+				},
+				OnPress: func() {
+					ed.report(ed.DeleteClipSound(selSound.Get()))
+					selSound.Set(-1)
+				},
+			}),
+		},
+	}
+}
+
+func nestedClipLane(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uint64], selNested *core.Signal[int], nestedTarget, nestedClip *core.Signal[string], disabled func() bool) core.Node {
+	markers := []core.Node{playheadLine(ed, rev, p.Accent.Fg)}
+	hoverFill := specHoverOverlay(p)
+	focusRing := p.FocusRing(-2)
+	for i, ck := range ed.clip.Clips {
+		ckIdx := i
+		ckCopy := ck
+		labelClip := ckCopy.Clip
+		if ckCopy.Target != "" {
+			labelClip = ckCopy.Target + ": " + ckCopy.Clip
+		}
+		tip := ed.T("anim.nestedClipTip",
+			l10n.Param("clip", labelClip),
+			l10n.Param("time", strconv.FormatFloat(animclip.KeyValue(ckCopy.Time), 'f', 2, 64)),
+		)
+		markers = append(markers, base.Button{
+			TestID:  fmt.Sprintf("anim-nested-clip-%d", ckIdx),
+			Label:   ed.T("anim.nestedClipMarkerLabel", l10n.Param("clip", labelClip)),
+			Tooltip: specTooltipNode(p, tip),
+			Selected: func() bool {
+				return selNested.Get() == ckIdx
+			},
+			OnPress: func(core.PressEvent) {
+				selNested.Set(ckIdx)
+				ed.SeekClip(animclip.Seconds(ckCopy.Time))
+			},
+			StyleFunc: func() core.Style {
+				_ = rev.Get()
+				return core.Style{
+					Position:       core.Absolute,
+					Top:            core.Pt(0),
+					Width:          core.Pt(specRowHeight),
+					Height:         core.Pt(specRowHeight),
+					Left:           ed.laneLeft(animclip.KeyValue(ckCopy.Time)),
+					Margin:         core.Edges{Left: -14},
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifyCenter,
+					CornerRadius:   specRadiusControl,
+					Cursor:         core.CursorPointer,
+					Hover:          &core.Style{Background: hoverFill},
+					FocusVisible:   focusRing,
+				}
+			},
+			Children: []core.Node{
+				core.View{
+					StyleFunc: func() core.Style {
+						fill := p.Agent.Fg
+						if selNested.Get() == ckIdx {
+							fill = p.Accent.Fg
+						}
+						return core.Style{
+							Width:        core.Pt(10),
+							Height:       core.Pt(10),
+							CornerRadius: 2,
+							Background:   fill,
+						}
+					},
+				},
+			},
+		})
+	}
+	return core.View{
+		Style: core.Style{
+			Direction:  core.Row,
+			AlignItems: core.AlignCenter,
+			Gap:        specSpace8,
+		},
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{
+					Width:      core.Pt(152),
+					Direction:  core.Row,
+					AlignItems: core.AlignCenter,
+					Gap:        specSpace8,
+					FlexShrink: core.NoShrink,
+				},
+				Children: []core.Node{
+					specIcon(lucide.Layers, 13, p.Agent.Fg),
+					specSectionLabel(p, ed.T("anim.clipsSection")),
+				},
+			},
+			core.View{
+				Style: core.Style{
+					FlexGrow:     1,
+					Height:       core.Pt(specRowHeight),
+					Position:     core.Relative,
+					Background:   p.Raised,
+					BorderWidth:  1,
+					BorderColor:  p.LineRaised,
+					CornerRadius: specRadiusControl,
+				},
+				Children: markers,
+			},
+			core.View{
+				Style: core.Style{Width: core.Pt(88)},
+				Children: []core.Node{ui.Input{
+					TestID:      "anim-clip-target",
+					Label:       ed.T("anim.nestedTargetLabel"),
+					Placeholder: ed.T("anim.nestedTargetPlaceholder"),
+					Style:       specInputStyle(p),
+					Disabled:    disabled,
+					Value:       nestedTarget.Get,
+					OnChange:    nestedTarget.Set,
+				}},
+			},
+			core.View{
+				Style: core.Style{Width: core.Pt(140)},
+				Children: []core.Node{ui.Input{
+					TestID:      "anim-clip-path",
+					Label:       ed.T("anim.nestedClipLabel"),
+					Placeholder: ed.T("anim.nestedClipPlaceholder"),
+					Style:       specInputStyle(p),
+					Disabled:    disabled,
+					Value:       nestedClip.Get,
+					OnChange:    nestedClip.Set,
+				}},
+			},
+			specPanelButton(p, specPanelButtonSpec{
+				TestID:     "anim-clip-add",
+				Text:       ed.T("anim.addNestedClip"),
+				Icon:       lucide.Plus,
+				Label:      ed.T("anim.addNestedClip"),
+				Tooltip:    ed.T("anim.addNestedClipTooltip"),
+				Variant:    specBtnSecondary,
+				Compact:    true,
+				InsetFocus: true,
+				Disabled: func() bool {
+					_ = rev.Get()
+					return ed.Playing() || nestedClip.Get() == ""
+				},
+				OnPress: func() { ed.report(ed.AddClipNested(ed.ClipTime(), nestedTarget.Get(), nestedClip.Get())) },
+			}),
+			specPanelButton(p, specPanelButtonSpec{
+				TestID:     "anim-clip-delete",
+				Text:       ed.T("anim.deleteNestedClip"),
+				Icon:       lucide.Trash,
+				Label:      ed.T("anim.deleteNestedClip"),
+				Tooltip:    ed.T("anim.deleteNestedClipTooltip"),
+				Variant:    specBtnGhost,
+				Compact:    true,
+				InsetFocus: true,
+				Disabled: func() bool {
+					_ = rev.Get()
+					return ed.Playing() || selNested.Get() < 0 || ed.clip == nil || selNested.Get() >= len(ed.clip.Clips)
+				},
+				OnPress: func() {
+					ed.report(ed.DeleteClipNested(selNested.Get()))
+					selNested.Set(-1)
+				},
+			}),
+		},
+	}
+}
+
 func interpOptions(ed *Editor) []ui.Option[resource.Interp] {
 	interps := resource.Interps()
 	opts := make([]ui.Option[resource.Interp], len(interps))
@@ -1251,6 +1797,8 @@ func interpLocaleKey(interp resource.Interp) string {
 		return "anim.interpSmooth"
 	case resource.InterpStep:
 		return "anim.interpStep"
+	case resource.InterpBezier:
+		return "anim.interpBezier"
 	case resource.InterpSineIn:
 		return "anim.interpSineIn"
 	case resource.InterpSineOut:

@@ -147,6 +147,14 @@ func TestGetAndSetEveryProperty(t *testing.T) {
 			}
 			continue
 		}
+		if p.Kind == animclip.KindColor {
+			p.SetColor(o, core.RGB(0xff4040))
+			got, err := p.GetColor(o, reg)
+			if err != nil || got != "#ff4040" {
+				t.Fatalf("%s: GetColor after SetColor = %q, %v", p.Name, got, err)
+			}
+			continue
+		}
 		want := 0.75
 		if p.Kind != animclip.KindFloat {
 			want = 1

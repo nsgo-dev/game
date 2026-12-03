@@ -51,7 +51,7 @@ roughness: 0.9
 
 ### curve
 
-A value keyed over time, such as an easing or a particle's size over its life. Keys are in strictly increasing `time` order, and `interp` is how a key's value moves to the next: `linear` (the default), `step`, `smooth`, or a named ease (`sine`, `quad`, `cubic`, `expo`, `back`, `bounce`, `elastic`, each with `_in`, `_out`, or `_in_out`, such as `back_out` or `expo_out`). `resource.Interps()` lists every supported value and `Interp.Eval(t)` evaluates it on `[0, 1]`.
+A value keyed over time, such as an easing or a particle's size over its life. Keys are in strictly increasing `time` order, and `interp` is how a key's value moves to the next: `linear` (the default), `step`, `smooth`, `bezier` (cubic Bezier shaped by optional `[dt, dv]` `out` and next-key `in` handles that stay monotonic in time), or a named ease (`sine`, `quad`, `cubic`, `expo`, `back`, `bounce`, `elastic`, each with `_in`, `_out`, or `_in_out`, such as `back_out` or `expo_out`). `resource.Interps()` lists every supported value, `Interp.Eval(t)` evaluates it on `[0, 1]`, and `EvalBezierSegment` evaluates Bezier handles.
 
 ```yaml
 type: curve
@@ -87,7 +87,7 @@ stops:
 
 ### animation
 
-A clip of property tracks keyed from `0` to `length` seconds. `target` names the object a track drives, the ID of an object in the scene when [animclip](animclip.md) plays it (empty is the object the clip plays on), and each target and property pair has one track. A track sets either numeric `keys` (`time`, `value`, optional `interp`) or discrete sprite `frames` (`time`, `frame`), never both; `frames` steps through atlas frame names without interpolation, used for `sprite.frame` flipbook tracks. `events` are named cues in time order, each at a `time` from `0` to `length`, which a player reports as playback crosses them.
+A clip of property tracks keyed from `0` to `length` seconds. `target` names the object a track drives, the ID of an object in the scene when [animclip](animclip.md) plays it (empty is the object the clip plays on), and each target and property pair has one track. A track sets exactly one of numeric `keys` (`time`, `value`, optional `interp`, and optional Bezier `in`/`out` `[dt, dv]` handles), discrete sprite `frames` (`time`, `frame`), or RGBA `colors` (`time`, CSS `color`, optional non-bezier `interp`); `frames` steps through atlas frame names without interpolation, used for `sprite.frame` flipbook tracks, and `colors` interpolates RGBA channels for `tint` or `FieldColor` component tracks. `events` are named cues in non-decreasing `time` order with optional scalar-only `args` (`string`, number, or `bool`), `sounds` schedule project-relative sound resources (`time`, `sound`), and `clips` start nested animation clips on targets (`time`, optional `target`, `clip`).
 
 ```yaml
 type: animation
@@ -106,6 +106,14 @@ tracks:
         interp: smooth
       - time: 1.5
         value: 1
+  - property: tint
+    colors:
+      - time: 0
+        color: '#ffffff'
+      - time: 0.05
+        color: '#ff4040'
+      - time: 0.2
+        color: '#ffffff'
   - property: sprite.frame
     frames:
       - time: 0
@@ -115,9 +123,18 @@ tracks:
 events:
   - time: 0.75
     name: flare
+    args:
+      intensity: 2
+sounds:
+  - time: 0.75
+    sound: sounds/flare.sound.yaml
+clips:
+  - time: 0.75
+    target: embers
+    clip: anims/ember_burst.animation.yaml
 ```
 
-`Animation.Sample(t, set)` wraps or clamps `t` to the clip (`ClipTime`) and calls `set` with each numeric track's target, property and value; `Animation.SampleFrames(t, set)` does the same for discrete frame tracks (`Track.IsFrameTrack`, `Track.EvalFrame`). [animclip](animclip.md) plays a clip on scene objects, with its properties checked against the registered component types, and the [editor's animation panel](editor.md#animation-editor) keys and saves clips.
+`Animation.Sample(t, set)` wraps or clamps `t` to the clip (`ClipTime`) and calls `set` with each numeric track's target, property and value; `Animation.SampleFrames(t, set)` does the same for discrete frame tracks (`Track.IsFrameTrack`, `Track.EvalFrame`); and `Animation.SampleColors(t, set)` does the same for color tracks (`Track.IsColorTrack`, `Track.EvalColor`). [animclip](animclip.md) plays a clip on scene objects, with its properties checked against the registered component types, and the [editor's animation panel](editor.md#animation-editor) keys and saves clips.
 
 ### theme
 

@@ -172,7 +172,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		tagsByRoot:      make(map[string]*projectTags),
 		schedulesByRoot: make(map[string]*projectSchedules),
 	}
-	var scenes, cutscenes, screens, goFiles, nonTestGoFiles, statesFiles, animGraphFiles, soundFiles, varsFiles, eventFiles, tagsFiles, cuesFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, lightmapFiles, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
+	var scenes, cutscenes, screens, goFiles, nonTestGoFiles, statesFiles, animGraphFiles, animFiles, soundFiles, varsFiles, eventFiles, tagsFiles, cuesFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, lightmapFiles, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == "." {
@@ -201,6 +201,8 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 			statesFiles = append(statesFiles, p)
 		case strings.HasSuffix(name, ".animgraph.yaml"), strings.HasSuffix(name, ".animgraph.yml"):
 			animGraphFiles = append(animGraphFiles, p)
+		case strings.HasSuffix(name, ".animation.yaml"), strings.HasSuffix(name, ".animation.yml"):
+			animFiles = append(animFiles, p)
 		case strings.HasSuffix(name, ".sound.yaml"), strings.HasSuffix(name, ".sound.yml"):
 			soundFiles = append(soundFiles, p)
 		case name == "vars.yaml", name == "vars.yml", strings.HasSuffix(name, ".vars.yaml"), strings.HasSuffix(name, ".vars.yml"):
@@ -282,6 +284,9 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	}
 	for _, p := range animGraphFiles {
 		c.checkAnimGraph(p)
+	}
+	for _, p := range animFiles {
+		c.checkClipFile(p)
 	}
 	for _, p := range soundFiles {
 		c.checkSoundFile(p)

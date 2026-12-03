@@ -723,7 +723,9 @@ func (s *Effect) Stop() {
 	if s == nil || s.m == nil {
 		return
 	}
-	s.sound.Stop()
+	if s.sound != nil {
+		s.sound.Stop()
+	}
 	for _, p := range s.live {
 		p.cleanup()
 	}
@@ -743,6 +745,15 @@ func (s *Effect) Stop() {
 	s.m.fading = s.m.fading[:n]
 	s.m.syncGroupDucking()
 	s.m.syncBusDucking()
+}
+
+// Close lets the effect's sound go, as audio.Sound.Close does for a sound passed to Effect or loaded by LoadEffect: the decoded audio goes, ending its playbacks, once no other sound holds it. A closed effect plays nothing. Calling it again does nothing.
+func (s *Effect) Close() {
+	if s == nil || s.sound == nil {
+		return
+	}
+	s.sound.Close()
+	s.sound = nil
 }
 
 // prune drops the playbacks that ended from live and returns how many still play.

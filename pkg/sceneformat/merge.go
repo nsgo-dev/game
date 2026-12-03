@@ -1237,6 +1237,7 @@ func (m *sceneMerger) mergeObjectOverrideFields(st *sideTracker, ctx conflictCtx
 		SelfModulate:     mergePtr(m, st, ctx, fn("selfModulate"), b.SelfModulate, o.SelfModulate, t.SelfModulate),
 		Visible:          mergePtr(m, st, ctx, fn("visible"), b.Visible, o.Visible, t.Visible),
 		VisibilityLayers: mergeStringSlicePtr(m, st, ctx, fn("visibilityLayers"), b.VisibilityLayers, o.VisibilityLayers, t.VisibilityLayers),
+		Tint:             mergePtr(m, st, ctx, fn("tint"), b.Tint, o.Tint, t.Tint),
 		Z:                mergePtr(m, st, ctx, fn("z"), b.Z, o.Z, t.Z),
 		Sprite:           m.mergeSprite(st, ctx, fn("sprite"), b.Sprite, o.Sprite, t.Sprite),
 		Material:         mergePtr(m, st, ctx, fn("material"), b.Material, o.Material, t.Material),
@@ -2441,6 +2442,7 @@ func (m *sceneMerger) mergeObjectFields(st *sideTracker, ctx conflictCtx, b, o, 
 		SelfModulate:     mergeScalar(m, st, ctx, "selfModulate", b.SelfModulate, o.SelfModulate, t.SelfModulate),
 		Visible:          mergePtr(m, st, ctx, "visible", b.Visible, o.Visible, t.Visible),
 		VisibilityLayers: mergeStringSlice(m, st, ctx, "visibilityLayers", b.VisibilityLayers, o.VisibilityLayers, t.VisibilityLayers),
+		Tint:             mergeScalar(m, st, ctx, "tint", b.Tint, o.Tint, t.Tint),
 		Z:                mergeScalar(m, st, ctx, "z", b.Z, o.Z, t.Z),
 		Sprite:           m.mergeSprite(st, ctx, "sprite", b.Sprite, o.Sprite, t.Sprite),
 		Material:         mergeScalar(m, st, ctx, "material", b.Material, o.Material, t.Material),
@@ -3027,6 +3029,7 @@ func objectOverrideEqual(a, b ObjectOverride) bool {
 		ptrEqual(a.SelfModulate, b.SelfModulate) &&
 		ptrEqual(a.Visible, b.Visible) &&
 		stringSlicePtrEqual(a.VisibilityLayers, b.VisibilityLayers) &&
+		ptrEqual(a.Tint, b.Tint) &&
 		ptrEqual(a.Z, b.Z) &&
 		spriteEqual(a.Sprite, b.Sprite) &&
 		ptrEqual(a.Material, b.Material) &&
@@ -3090,6 +3093,7 @@ func objectOwnEqual(a, b *ObjectDoc) bool {
 		a.SelfModulate == b.SelfModulate &&
 		ptrEqual(a.Visible, b.Visible) &&
 		slices.Equal(a.VisibilityLayers, b.VisibilityLayers) &&
+		a.Tint == b.Tint &&
 		a.Z == b.Z &&
 		spriteEqual(a.Sprite, b.Sprite) &&
 		a.Material == b.Material &&
@@ -3261,6 +3265,7 @@ func cloneObjectOverride(o ObjectOverride) ObjectOverride {
 		SelfModulate:     clonePtr(o.SelfModulate),
 		Visible:          clonePtr(o.Visible),
 		VisibilityLayers: cloneStringSlicePtr(o.VisibilityLayers),
+		Tint:             clonePtr(o.Tint),
 		Z:                clonePtr(o.Z),
 		Sprite:           cloneSprite(o.Sprite),
 		Material:         clonePtr(o.Material),

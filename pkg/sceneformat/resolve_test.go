@@ -608,7 +608,7 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 					v, ok := look[key]
 					if !ok {
 						switch key {
-						case "modulate", "selfModulate":
+						case "modulate", "selfModulate", "tint":
 							v = "#ff8040"
 						case "castShadow":
 							v = string(sceneformat.CastShadowOff)

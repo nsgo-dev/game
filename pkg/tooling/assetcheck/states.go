@@ -5,6 +5,7 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/nsgo-dev/game/pkg/animclip"
 	"github.com/nsgo-dev/game/pkg/resource"
@@ -73,12 +74,104 @@ func (c *checker) checkStates(p string) *animclip.StateMachineDoc {
 }
 
 type clipCacheEntry struct {
-	clip *resource.Animation
-	data []byte
+	clip        *resource.Animation
+	data        []byte
+	checkedRefs bool
+	hasHeight   bool
+	maxSubDepth int
 }
 
 func (c *checker) checkClipFile(p string) {
-	c.loadClipFile(p)
+	c.checkClipFileWalk(p, map[string]bool{}, nil, 0)
+}
+
+func (c *checker) checkClipFileWalk(p string, visiting map[string]bool, stack []string, depth int) (int, bool) {
+	clip, data, ok := c.loadClipFile(p)
+	if !ok {
+		return 0, false
+	}
+	ent := c.clips[p]
+	if ent.hasHeight {
+		return ent.maxSubDepth, false
+	}
+	if ent.checkedRefs && len(visiting) == 0 {
+		return 0, true
+	}
+	firstVisit := !ent.checkedRefs
+	ent.checkedRefs = true
+
+	var root yaml.Node
+	hasRoot := yaml.Unmarshal(data, &root) == nil
+	lines := yamlLineCount(data)
+	projRoot := c.projectRoot(path.Dir(p))
+
+	if firstVisit {
+		for i, sk := range clip.Sounds {
+			line := 0
+			if hasRoot {
+				line = min(yamlLine(&root, []string{"sounds", strconv.Itoa(i), "sound"}), lines)
+			}
+			c.fileRef(p, line, projRoot, sk.Sound, "sound")
+		}
+	}
+
+	visiting[p] = true
+	stack = append(stack, p)
+	subMax := 0
+	incomplete := false
+	for i, ck := range clip.Clips {
+		line := 0
+		if hasRoot {
+			line = min(yamlLine(&root, []string{"clips", strconv.Itoa(i), "clip"}), lines)
+		}
+		var targetPath string
+		var ok bool
+		if firstVisit {
+			targetPath, ok = c.fileRef(p, line, projRoot, ck.Clip, "clip")
+		} else {
+			if resolved, err := resolve(projRoot, ck.Clip); err == nil {
+				targetPath = resolved
+				_, ok = c.clips[targetPath]
+			}
+		}
+		if !ok {
+			continue
+		}
+		if visiting[targetPath] {
+			chain := append(slices.Clone(stack), targetPath)
+			c.problem(p, line, "nested clip cycle: %s", strings.Join(chain, " -> "))
+			incomplete = true
+			continue
+		}
+		if depth+1 > animclip.MaxNestedClipDepth {
+			c.problem(p, line, "nested clip depth exceeds maximum %d", animclip.MaxNestedClipDepth)
+			incomplete = true
+			continue
+		}
+		if child, seen := c.clips[targetPath]; seen && child != nil && child.hasHeight {
+			if depth+1+child.maxSubDepth > animclip.MaxNestedClipDepth {
+				c.problem(p, line, "nested clip depth exceeds maximum %d", animclip.MaxNestedClipDepth)
+				incomplete = true
+			}
+			if child.maxSubDepth+1 > subMax {
+				subMax = child.maxSubDepth + 1
+			}
+			continue
+		}
+		h, childIncomplete := c.checkClipFileWalk(targetPath, visiting, stack, depth+1)
+		if childIncomplete {
+			incomplete = true
+		}
+		if h+1 > subMax {
+			subMax = h + 1
+		}
+	}
+	delete(visiting, p)
+	if !incomplete {
+		ent.hasHeight = true
+		ent.maxSubDepth = subMax
+	}
+	return subMax, incomplete
 }
 
 func (c *checker) loadClipFile(p string) (*resource.Animation, []byte, bool) {

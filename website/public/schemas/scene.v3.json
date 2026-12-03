@@ -2004,6 +2004,10 @@
             "type": "string"
           }
         },
+        "tint": {
+          "description": "Tint is an optional CSS color string parsed with core.ParseColor (such as \"#ff4040\" or \"rgba(255, 64, 64, 1)\") that multiplies the object's sprite channels; empty leaves the sprite untinted.",
+          "type": "string"
+        },
         "z": {
           "description": "Z orders objects within the layer, children included; lower Z draws first, and ties keep document order with each parent before its children.",
           "type": "integer",
@@ -2528,6 +2532,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "tint": {
+          "description": "Tint replaces the object's sprite tint color.",
+          "type": "string"
         },
         "z": {
           "description": "Z replaces the object's draw order within its layer.",

@@ -1009,6 +1009,8 @@ type ObjectDoc struct {
 	Visible *bool `yaml:"visible,omitempty"`
 	// VisibilityLayers lists named visibility layers (from game.yaml) matched against viewport cull masks; empty draws in every viewport.
 	VisibilityLayers []string `yaml:"visibilityLayers,omitempty,flow"`
+	// Tint is an optional CSS color string parsed with core.ParseColor (such as "#ff4040" or "rgba(255, 64, 64, 1)") that multiplies the object's sprite channels; empty leaves the sprite untinted.
+	Tint string `yaml:"tint,omitempty"`
 	// Z orders objects within the layer, children included; lower Z draws first, and ties keep document order with each parent before its children.
 	Z int `yaml:"z,omitempty"`
 	// Sprite optionally binds the object to a frame in a sprite.Atlas.
@@ -1133,6 +1135,8 @@ type ObjectOverride struct {
 	Visible *bool `yaml:"visible,omitempty"`
 	// VisibilityLayers replaces the object's named visibility layers (from game.yaml); an empty slice clears them to all viewports.
 	VisibilityLayers *[]string `yaml:"visibilityLayers,omitempty,flow"`
+	// Tint replaces the object's sprite tint color.
+	Tint *string `yaml:"tint,omitempty"`
 	// Z replaces the object's draw order within its layer.
 	Z *int `yaml:"z,omitempty"`
 	// Sprite replaces the atlas frame the object draws.
@@ -1230,6 +1234,18 @@ func (o *ObjectDoc) EffectiveCastShadow() CastShadowMode {
 		return CastShadowOn
 	}
 	return o.CastShadow
+}
+
+// EffectiveTint returns Tint parsed as a core.Color, or 0 (untinted) when empty or invalid.
+func (o *ObjectDoc) EffectiveTint() core.Color {
+	if o == nil || o.Tint == "" {
+		return 0
+	}
+	c, err := core.ParseColor(o.Tint)
+	if err != nil {
+		return 0
+	}
+	return c
 }
 
 // SpriteRef identifies one frame inside a named sprite.Atlas.
@@ -2226,6 +2242,11 @@ func validateObject(version int, path []string, where string, o *ObjectDoc) erro
 	}
 	if err := validateObjectVisibility(version, path, where, o); err != nil {
 		return err
+	}
+	if o.Tint != "" {
+		if _, err := core.ParseColor(o.Tint); err != nil {
+			return fieldErr(at(path, "tint"), "sceneformat: %s tint %q: %w", where, o.Tint, err)
+		}
 	}
 	if err := validateLight(version, path, where, o.Light); err != nil {
 		return err

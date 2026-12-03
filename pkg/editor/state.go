@@ -45,6 +45,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/scene"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/scenemodel"
+	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/game/pkg/tooling/assetcheck"
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
@@ -731,16 +732,20 @@ type Editor struct {
 	tableSaved []byte
 
 	// The animation editor: the open clip, its file and target, the playhead, the selected key, and the preview scene posed by the clip.
-	clip        *resource.Animation
-	clipMeta    clipMeta
-	clipTime    time.Duration
-	clipPlaying bool
-	clipStop    func()
-	clipScene   *sceneformat.BuiltScene
-	clipPlayer  *animclip.Player
-	clipLoading bool
-	clipErr     error
-	selKey      clipKeyRef
+	clip           *resource.Animation
+	clipMeta       clipMeta
+	clipTime       time.Duration
+	clipPlaying    bool
+	clipStop       func()
+	clipScene      *sceneformat.BuiltScene
+	clipPlayer     *animclip.Player
+	clipMixer      *sound.Mixer
+	clipMixerScope *core.Scope
+	clipLoading    bool
+	clipErr        error
+	selKey         clipKeyRef
+	// OnClipSound, when set, is called when clip preview playback crosses a sound key.
+	OnClipSound func(path string)
 
 	// The sprite state machine editor: open *.states.yaml graph, live preview player and Drive with keys state.
 	states statesEditorState

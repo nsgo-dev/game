@@ -312,19 +312,30 @@ strings:
   agentUI.workingStepOf: Working · step {step} of {total}
   anim.addEvent: Add Event
   anim.addEventTooltip: Add named event at the current playhead time
+  anim.addNestedClip: Add Clip
+  anim.addNestedClipTooltip: Add nested clip trigger at the current playhead time
+  anim.addSound: Add Sound
+  anim.addSoundTooltip: Add sound resource trigger at the current playhead time
   anim.asepriteTag: Aseprite tag
   anim.clipLengthLabel: Clip Length (seconds)
   anim.clipNameLabel: Clip Name
   anim.clipNamePlaceholder: Clip name
+  anim.clipsSection: CLIPS
   anim.closeAnimation: Close Animation
   anim.currentFramePlaceholder: Current frame
   anim.deleteEvent: Delete Event
   anim.deleteEventTooltip: Delete the selected event marker
   anim.deleteKey: Delete Key
   anim.deleteKeyTooltip: Delete the selected keyframe
+  anim.deleteNestedClip: Delete Clip
+  anim.deleteNestedClipTooltip: Delete the selected nested clip marker
+  anim.deleteSound: Delete Sound
+  anim.deleteSoundTooltip: Delete the selected sound marker
   anim.emptyDesc: Choose a property above and press Key to add keyframes at the playhead.
   anim.emptyTitle: No tracks yet
   anim.errorPrefix: 'Error: {err}'
+  anim.eventArgsLabel: Event Arguments
+  anim.eventArgsPlaceholder: key=val, count=3
   anim.eventMarkerLabel: Event {name}
   anim.eventNameLabel: Event Name
   anim.eventNamePlaceholder: Event name
@@ -346,6 +357,7 @@ strings:
   anim.interpBackIn: Back In
   anim.interpBackInOut: Back In Out
   anim.interpBackOut: Back Out
+  anim.interpBezier: Bezier
   anim.interpBounceIn: Bounce In
   anim.interpBounceInOut: Bounce In Out
   anim.interpBounceOut: Bounce Out
@@ -372,6 +384,7 @@ strings:
   anim.interpTooltip: Set keyframe interpolation to {mode}
   anim.interpolation: Interpolation
   anim.key: Key
+  anim.keyColorLabel: Key Color
   anim.keyFrameLabel: Key Frame
   anim.keyLabel: Key property at playhead
   anim.keyMarkerLabel: '{track} key {index}'
@@ -382,6 +395,12 @@ strings:
   anim.loadingClip: Loading animation clip…
   anim.loop: Loop
   anim.loopLabel: Loop clip playback
+  anim.nestedClipLabel: Nested Clip Path
+  anim.nestedClipMarkerLabel: Clip {clip}
+  anim.nestedClipPlaceholder: anims/sub.animation.yaml
+  anim.nestedClipTip: Clip {clip} @ {time}s
+  anim.nestedTargetLabel: Nested Clip Target
+  anim.nestedTargetPlaceholder: Target
   anim.onTarget: on {target}
   anim.pause: Pause
   anim.pauseLabel: Pause clip preview
@@ -397,6 +416,11 @@ strings:
   anim.saveClip: Save Clip
   anim.savedClip: Saved clip
   anim.secondsValue: '{value} seconds'
+  anim.soundMarkerLabel: Sound {sound}
+  anim.soundPathLabel: Sound Resource Path
+  anim.soundPathPlaceholder: sounds/hit.sound.yaml
+  anim.soundTip: Sound {sound} @ {time}s
+  anim.soundsSection: SOUNDS
   anim.spriteFrameLabel: Sprite frame to key
   anim.timeReadout: '{current} / {total} s'
   anim.timeSection: TIME

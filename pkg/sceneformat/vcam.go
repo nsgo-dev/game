@@ -328,7 +328,7 @@ func ExtractVCam(o *ObjectDoc) (VCamSpec, bool, error) {
 	}
 	blendCurve := res["blendCurve"].(string)
 	if blendCurve != "" {
-		if _, ok := vcamBlendCurveSet[blendCurve]; !ok && !resource.Interp(blendCurve).Valid() {
+		if _, ok := vcamBlendCurveSet[blendCurve]; !ok && !resource.Interp(blendCurve).Eases() {
 			if !validFilePath(blendCurve) {
 				return VCamSpec{}, false, &ComponentError{
 					Object:    o.ID,
@@ -1192,7 +1192,7 @@ func resolveVCamBlend(objID string, spec VCamSpec, fallback camera.BlendDef, fil
 			blend.Style = st
 			blend.Interp = ""
 			blend.Curve = nil
-		} else if resource.Interp(spec.BlendCurve).Valid() {
+		} else if resource.Interp(spec.BlendCurve).Eases() {
 			blend.Interp = resource.Interp(spec.BlendCurve)
 			blend.Curve = nil
 		} else {

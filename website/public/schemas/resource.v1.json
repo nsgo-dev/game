@@ -393,6 +393,24 @@
             "interp": {
               "description": "Interp is how the value moves from this key to the next; empty is InterpLinear.",
               "type": "string"
+            },
+            "in": {
+              "description": "In is the optional incoming cubic Bezier handle offset [dt, dv] relative to (Time, Value), used when the preceding key has InterpBezier. dt must be finite and <= 0 and not reach before the preceding key.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "out": {
+              "description": "Out is the optional outgoing cubic Bezier handle offset [dt, dv] relative to (Time, Value), used when this key has InterpBezier. dt must be finite and >= 0 and not reach past the next key.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
             }
           },
           "additionalProperties": false
@@ -542,6 +560,27 @@
           },
           "additionalProperties": false
         },
+        "ColorKey": {
+          "description": "ColorKey is one keyed color on a color animation Track, moving to the next key's color according to Interp (empty is InterpLinear).",
+          "type": "object",
+          "properties": {
+            "time": {
+              "description": "Time is where the color sits, from 0 to the clip's Length; color keys must be in strictly increasing Time order.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "color": {
+              "description": "Color is a CSS color parsed with core.ParseColor, such as \"#ff4040\" or \"rgba(255, 64, 64, 0.5)\".",
+              "type": "string"
+            },
+            "interp": {
+              "description": "Interp is how the color moves from this key to the next; empty is InterpLinear. InterpBezier is not allowed on color keys.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
         "Event": {
           "description": "Event is one named cue on an Animation's timeline.",
           "type": "object",
@@ -600,6 +639,24 @@
             "interp": {
               "description": "Interp is how the value moves from this key to the next; empty is InterpLinear.",
               "type": "string"
+            },
+            "in": {
+              "description": "In is the optional incoming cubic Bezier handle offset [dt, dv] relative to (Time, Value), used when the preceding key has InterpBezier. dt must be finite and <= 0 and not reach before the preceding key.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "out": {
+              "description": "Out is the optional outgoing cubic Bezier handle offset [dt, dv] relative to (Time, Value), used when this key has InterpBezier. dt must be finite and >= 0 and not reach past the next key.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
             }
           },
           "additionalProperties": false
@@ -622,7 +679,7 @@
           "additionalProperties": false
         },
         "Track": {
-          "description": "Track keys one property of one target over an Animation's length: numeric values in Keys or discrete sprite frames in Frames.",
+          "description": "Track keys one property of one target over an Animation's length: numeric values in Keys, discrete sprite frames in Frames, or RGBA colors in Colors.",
           "type": "object",
           "properties": {
             "target": {
@@ -630,21 +687,28 @@
               "type": "string"
             },
             "property": {
-              "description": "Property names the property, such as \"x\", \"rotation\", \"alpha\" or \"sprite.frame\".",
+              "description": "Property names the property, such as \"x\", \"rotation\", \"alpha\", \"tint\" or \"sprite.frame\".",
               "type": "string"
             },
             "keys": {
-              "description": "Keys are the track's numeric keys, with times from 0 to the clip's Length. A track sets either Keys or Frames, not both.",
+              "description": "Keys are the track's numeric keys, with times from 0 to the clip's Length. A track sets one of Keys, Frames or Colors.",
               "type": "array",
               "items": {
                 "$ref": "#/definitions/Key"
               }
             },
             "frames": {
-              "description": "Frames are the track's discrete sprite frame keys, with times from 0 to the clip's Length, stepping without interpolation. A track sets either Keys or Frames, not both.",
+              "description": "Frames are the track's discrete sprite frame keys, with times from 0 to the clip's Length, stepping without interpolation. A track sets one of Keys, Frames or Colors.",
               "type": "array",
               "items": {
                 "$ref": "#/definitions/FrameKey"
+              }
+            },
+            "colors": {
+              "description": "Colors are the track's color keys, with times from 0 to the clip's Length. A track sets one of Keys, Frames or Colors.",
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/ColorKey"
               }
             }
           },
@@ -3971,6 +4035,27 @@
       },
       "additionalProperties": false
     },
+    "ColorKey": {
+      "description": "ColorKey is one keyed color on a color animation Track, moving to the next key's color according to Interp (empty is InterpLinear).",
+      "type": "object",
+      "properties": {
+        "time": {
+          "description": "Time is where the color sits, from 0 to the clip's Length; color keys must be in strictly increasing Time order.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "color": {
+          "description": "Color is a CSS color parsed with core.ParseColor, such as \"#ff4040\" or \"rgba(255, 64, 64, 0.5)\".",
+          "type": "string"
+        },
+        "interp": {
+          "description": "Interp is how the color moves from this key to the next; empty is InterpLinear. InterpBezier is not allowed on color keys.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "CompressorEffect": {
       "description": "CompressorEffect is a feed-forward peak compressor.",
       "type": "object",
@@ -4224,6 +4309,24 @@
         "interp": {
           "description": "Interp is how the value moves from this key to the next; empty is InterpLinear.",
           "type": "string"
+        },
+        "in": {
+          "description": "In is the optional incoming cubic Bezier handle offset [dt, dv] relative to (Time, Value), used when the preceding key has InterpBezier. dt must be finite and <= 0 and not reach before the preceding key.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "out": {
+          "description": "Out is the optional outgoing cubic Bezier handle offset [dt, dv] relative to (Time, Value), used when this key has InterpBezier. dt must be finite and >= 0 and not reach past the next key.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
         }
       },
       "additionalProperties": false
@@ -4766,7 +4869,7 @@
       "additionalProperties": false
     },
     "Track": {
-      "description": "Track keys one property of one target over an Animation's length: numeric values in Keys or discrete sprite frames in Frames.",
+      "description": "Track keys one property of one target over an Animation's length: numeric values in Keys, discrete sprite frames in Frames, or RGBA colors in Colors.",
       "type": "object",
       "properties": {
         "target": {
@@ -4774,21 +4877,28 @@
           "type": "string"
         },
         "property": {
-          "description": "Property names the property, such as \"x\", \"rotation\", \"alpha\" or \"sprite.frame\".",
+          "description": "Property names the property, such as \"x\", \"rotation\", \"alpha\", \"tint\" or \"sprite.frame\".",
           "type": "string"
         },
         "keys": {
-          "description": "Keys are the track's numeric keys, with times from 0 to the clip's Length. A track sets either Keys or Frames, not both.",
+          "description": "Keys are the track's numeric keys, with times from 0 to the clip's Length. A track sets one of Keys, Frames or Colors.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/Key"
           }
         },
         "frames": {
-          "description": "Frames are the track's discrete sprite frame keys, with times from 0 to the clip's Length, stepping without interpolation. A track sets either Keys or Frames, not both.",
+          "description": "Frames are the track's discrete sprite frame keys, with times from 0 to the clip's Length, stepping without interpolation. A track sets one of Keys, Frames or Colors.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/FrameKey"
+          }
+        },
+        "colors": {
+          "description": "Colors are the track's color keys, with times from 0 to the clip's Length. A track sets one of Keys, Frames or Colors.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ColorKey"
           }
         }
       },

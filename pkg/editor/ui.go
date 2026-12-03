@@ -104,6 +104,7 @@ func EditorView(cx *core.Scope, ed *Editor) core.Node {
 		ed.cleanupAudioMixerScope(cx)
 		ed.cleanupAssetDrawerScope(cx)
 		ed.cleanupChangedAudioScope(cx)
+		ed.cleanupClipAudioScope(cx)
 		ed.cancelChangesOps()
 		ed.stopAllTaskRunners()
 		ed.cancelCodeReviewChecks()

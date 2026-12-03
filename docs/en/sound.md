@@ -125,7 +125,7 @@ Every built-in effect implements both `BusEffect` (stateless in-place `ProcessSa
 The chain applies where a source is still in memory before it reaches the player:
 
 - `Music.Play(src, fade)` (and `PlayLooped`, `PlaySections`, `PlayWithIntro`) runs src through the music's group chain when src holds in-memory 16-bit PCM WAV data, and plays the result.
-- `mixer.LoadEffect(src, group, limit, done)` loads src through its group chain the same way, then wraps it as `mixer.Effect` does.
+- `mixer.LoadEffect(src, group, limit, done)` loads src through its group chain the same way, then wraps it as `mixer.Effect` does. The effect owns the sound it loaded, which no caller holds, so call the effect's `Close` when done with it to let that sound go.
 - `mixer.ProcessSource(group, src)` exposes the same processing on its own; the editor's bus audition uses it.
 
 Any other source — a URI, or in-memory MP3, AAC, Ogg or non-PCM WAV data — cannot be processed this way and plays without the chain, with one log line per group saying its effects were skipped for it. `mixer.Effect(s, group, limit)` on an already decoded `*audio.Sound` plays without the chain too: it applies at load time, so load through `LoadEffect` to hear it. Processing whole buffers as they load is the interim pipeline; live effects on every playing voice, covering every format, are a planned follow-up.

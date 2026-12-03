@@ -1,0 +1,8 @@
+### Added
+
+- `game/pkg/resource`: added `ColorKey` color tracks (`Track.Colors`, `Track.IsColorTrack`, `Track.EvalColor`, `Animation.SampleColors`, `LerpColor`), `InterpBezier` (`"bezier"`) with monotonic per-key `In`/`Out` handles (`EvalBezierSegment`), and finite-scalar guards on `Event.Args` while preserving byte-for-byte round-trips for existing `version: 1` clips (#1403).
+- `game/pkg/sceneformat`: added optional `ObjectDoc.Tint` / `ObjectOverride.Tint` synced onto `Sprite.Tint`, and `FieldColor` for color component fields (#1403).
+- `game/pkg/animclip`: added `PropertyTint` (`"tint"`) and `KindColor` tracks, Bezier handle evaluation in `Player`, `Player.OnEventArgs` (`SetOnEventArgs`), `Player.WithMixer` sound key playback (never firing on `Seek`; each variant loads once and plays its pitch as the voice's rate, and `Player.Close` releases the loaded sounds), `Player.WithClips` nested clip sub-players (which keep playing past the parent's end, hold back `Done` unless they loop, and keep one sub-player per nested key) with `CheckClips`/`CheckClipsProps` cycle and depth refusal (`MaxNestedClipDepth`), `Player.SetSpeed` (including negative reverse playback with reversed event order), and `Player.Queue` FIFO clip queueing (#1403).
+- `game/pkg/sound`: added `Effect.Close` to let an effect's sound go (#1403).
+- `game/pkg/tooling/refs` and `game/pkg/tooling/assetcheck`: added reference scanning/rewriting for animation `sounds[].sound` and `clips[].clip`, plus standalone animation checking and nested clip cycle detection (#1403).
+- `game/pkg/editor`: added color track swatches, event arguments display/editing, sound and nested clip timeline lanes, and sound preview during animation clip playback (#1403).

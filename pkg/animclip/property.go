@@ -10,10 +10,17 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 // PropertySpriteFrame is the discrete object property that steps a sprite's atlas frame name without interpolation.
 const PropertySpriteFrame = "sprite.frame"
+
+// PropertyTint is the object color property that multiplies a sprite's RGBA channels.
+const PropertyTint = "tint"
+
+// MaxNestedClipDepth caps nested clip recursion depth to prevent runaway nesting chains.
+const MaxNestedClipDepth = 16
 
 // Kind is how a keyed value is written to its property.
 type Kind uint8
@@ -27,9 +34,11 @@ const (
 	KindBool
 	// KindFrame writes a discrete atlas frame name onto the object's sprite without interpolation.
 	KindFrame
+	// KindColor writes an interpolated RGBA color onto an object's tint or a registered FieldColor component field.
+	KindColor
 )
 
-// String returns the kind's name: "float", "int", "bool" or "frame".
+// String returns the kind's name: "float", "int", "bool", "frame" or "color".
 func (k Kind) String() string {
 	switch k {
 	case KindFloat:
@@ -40,6 +49,8 @@ func (k Kind) String() string {
 		return "bool"
 	case KindFrame:
 		return "frame"
+	case KindColor:
+		return "color"
 	default:
 		return "Kind(" + strconv.Itoa(int(k)) + ")"
 	}
@@ -67,6 +78,35 @@ func (p Property) IsComponent() bool { return p.Component != "" }
 // IsFrame reports whether the property keys discrete atlas frame names rather than numbers.
 func (p Property) IsFrame() bool { return p.Kind == KindFrame }
 
+// IsColor reports whether the property keys RGBA colors rather than numbers or frames.
+func (p Property) IsColor() bool { return p.Kind == KindColor }
+
+// ColorValue packs a 32-bit RGBA core.Color into a lossless float64 for Binder callbacks.
+func ColorValue(c core.Color) float64 { return float64(uint32(c)) }
+
+// FormatColor formats a core.Color canonically as "#rrggbb" when opaque or "#rrggbbaa" otherwise.
+func FormatColor(c core.Color) string {
+	r := uint8((c >> 24) & 0xff)
+	g := uint8((c >> 16) & 0xff)
+	b := uint8((c >> 8) & 0xff)
+	a := uint8(c & 0xff)
+	if a == 0xff {
+		return fmt.Sprintf("#%02x%02x%02x", r, g, b)
+	}
+	return fmt.Sprintf("#%02x%02x%02x%02x", r, g, b, a)
+}
+
+// Color unpacks a float64 value delivered by NewPlayer on a KindColor track back to its core.Color, or 0 when p is not KindColor or v is NaN.
+func (p Property) Color(v float64) core.Color {
+	if p.Kind != KindColor || math.IsNaN(v) || v <= 0 {
+		return 0
+	}
+	if v >= float64(math.MaxUint32) {
+		return core.Color(math.MaxUint32)
+	}
+	return core.Color(uint32(math.Round(v)))
+}
+
 // Frame maps a keyed index value from NewPlayer to its frame name in p.Frames, or "" when p is not a KindFrame track or v is out of range.
 func (p Property) Frame(v float64) string {
 	if p.Kind != KindFrame || len(p.Frames) == 0 || math.IsNaN(v) {
@@ -87,6 +127,7 @@ var objectProperties = []Property{
 	{Name: "scaleX", Kind: KindFloat, Doc: "Horizontal scale about the origin; negative mirrors."},
 	{Name: "scaleY", Kind: KindFloat, Doc: "Vertical scale about the origin; negative mirrors."},
 	{Name: "alpha", Kind: KindFloat, Min: ptr(0), Max: ptr(1), Doc: "Opacity from 0 to 1."},
+	{Name: PropertyTint, Kind: KindColor, Doc: "Sprite tint color multiplying each RGBA channel; empty is untinted."},
 	{Name: "originX", Kind: KindFloat, Doc: "Pivot's horizontal offset inside the sprite's frame."},
 	{Name: "originY", Kind: KindFloat, Doc: "Pivot's vertical offset inside the sprite's frame."},
 	{Name: "flipX", Kind: KindBool, Doc: "Mirrors the sprite horizontally."},
@@ -165,6 +206,8 @@ func componentProperty(component string, f sceneformat.Field) (Property, bool) {
 		k = KindInt
 	case sceneformat.FieldBool:
 		k = KindBool
+	case sceneformat.FieldColor:
+		k = KindColor
 	default:
 		return Property{}, false
 	}
@@ -216,6 +259,15 @@ func (p Property) Convert(v float64) float64 {
 			return last
 		}
 		return v
+	case KindColor:
+		v = math.Round(v)
+		if v < 0 {
+			return 0
+		}
+		if v > float64(math.MaxUint32) {
+			return float64(math.MaxUint32)
+		}
+		return v
 	}
 	if p.Min != nil && v < *p.Min {
 		v = *p.Min
@@ -226,10 +278,13 @@ func (p Property) Convert(v float64) float64 {
 	return v
 }
 
-// CheckValue reports why v cannot be a key of the property: it is not finite, a frame property keyed with a number, a bool key other than 0 or 1, a fractional int key or one a Go int cannot hold, or outside the range.
+// CheckValue reports why v cannot be a key of the property: it is not finite, a frame or color property keyed with a number, a bool key other than 0 or 1, a fractional int key or one a Go int cannot hold, or outside the range.
 func (p Property) CheckValue(v float64) error {
 	if p.Kind == KindFrame {
 		return fmt.Errorf("animclip: property %q takes frame names, not numbers", p.Name)
+	}
+	if p.Kind == KindColor {
+		return fmt.Errorf("animclip: property %q takes colors, not numbers", p.Name)
 	}
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return fmt.Errorf("animclip: property %q key %v must be finite", p.Name, v)
@@ -290,6 +345,76 @@ func (p Property) SetFrame(o *sceneformat.ObjectDoc, frame string) {
 	o.Sprite.Frame = frame
 }
 
+// CheckColor reports why color cannot be a key of a KindColor property.
+func (p Property) CheckColor(color string) error {
+	if p.Kind != KindColor {
+		return fmt.Errorf("animclip: property %q takes numbers, not colors", p.Name)
+	}
+	if _, err := core.ParseColor(color); err != nil {
+		return fmt.Errorf("animclip: property %q color %q: %w", p.Name, color, err)
+	}
+	return nil
+}
+
+// GetColor returns the CSS color string on o for a KindColor property (object tint or a registered FieldColor component field).
+func (p Property) GetColor(o *sceneformat.ObjectDoc, reg *sceneformat.ComponentRegistry) (string, error) {
+	if o == nil {
+		return "", errors.New("animclip: nil object")
+	}
+	if p.Kind != KindColor {
+		return "", fmt.Errorf("animclip: property %q is not a color property", p.Name)
+	}
+	if p.IsComponent() {
+		var data map[string]any
+		if raw, ok := o.Components[p.Component]; ok {
+			m, ok := raw.(map[string]any)
+			if !ok {
+				return "", fmt.Errorf("animclip: object %q component %q is not a mapping of fields", o.ID, p.Component)
+			}
+			data = m
+		}
+		if reg == nil {
+			return "", fmt.Errorf("animclip: property %q is a component field, which needs a component registry", p.Name)
+		}
+		resolved, err := reg.Resolve(p.Component, data)
+		if err != nil {
+			return "", err
+		}
+		s, ok := resolved[p.Field].(string)
+		if !ok {
+			return "", fmt.Errorf("animclip: property %q holds %T, not a color string", p.Name, resolved[p.Field])
+		}
+		return s, nil
+	}
+	if p.Name == PropertyTint {
+		return o.Tint, nil
+	}
+	return "", fmt.Errorf("animclip: unknown color property %q", p.Name)
+}
+
+// SetColor writes c onto o's tint or FieldColor component field when p is a KindColor property.
+func (p Property) SetColor(o *sceneformat.ObjectDoc, c core.Color) {
+	if o == nil || p.Kind != KindColor {
+		return
+	}
+	formatted := FormatColor(c)
+	if p.IsComponent() {
+		if o.Components == nil {
+			o.Components = make(map[string]any)
+		}
+		m, ok := o.Components[p.Component].(map[string]any)
+		if !ok {
+			m = make(map[string]any)
+			o.Components[p.Component] = m
+		}
+		m[p.Field] = formatted
+		return
+	}
+	if p.Name == PropertyTint {
+		o.Tint = formatted
+	}
+}
+
 // Get returns the property's value on o as a number: an object field's value (1 for an unset scale or alpha), or a component field's value with reg's default when o leaves it unset. A bool reads as 0 or 1.
 func (p Property) Get(o *sceneformat.ObjectDoc, reg *sceneformat.ComponentRegistry) (float64, error) {
 	if o == nil {
@@ -297,6 +422,9 @@ func (p Property) Get(o *sceneformat.ObjectDoc, reg *sceneformat.ComponentRegist
 	}
 	if p.Kind == KindFrame {
 		return 0, fmt.Errorf("animclip: property %q holds a frame name, not a number", p.Name)
+	}
+	if p.Kind == KindColor {
+		return 0, fmt.Errorf("animclip: property %q holds a color, not a number", p.Name)
 	}
 	if p.IsComponent() {
 		var data map[string]any
@@ -367,6 +495,10 @@ func (p Property) Set(o *sceneformat.ObjectDoc, v float64) {
 	}
 	if p.Kind == KindFrame {
 		p.SetFrame(o, p.Frame(v))
+		return
+	}
+	if p.Kind == KindColor {
+		p.SetColor(o, p.Color(v))
 		return
 	}
 	v = p.Convert(v)
@@ -457,6 +589,83 @@ func CheckProps(clip *resource.Animation, props []Property) error {
 	})
 }
 
+// CheckClips checks clip (at clipPath, which may be empty for an anonymous root clip) against reg and recursively resolves every nested clip in clip.Clips through clips, refusing missing or invalid clips, cycles (such as A -> A or A -> B -> A), and nesting deeper than MaxNestedClipDepth.
+func CheckClips(clip *resource.Animation, clipPath string, reg *sceneformat.ComponentRegistry, clips ClipResolver) error {
+	return checkClipsWith(clip, clipPath, func(name string) (Property, error) {
+		return Lookup(reg, name)
+	}, clips)
+}
+
+// CheckClipsProps checks clip (at clipPath) against an explicit property set props and recursively validates nested clips in clip.Clips through clips, refusing cycles and nesting deeper than MaxNestedClipDepth.
+func CheckClipsProps(clip *resource.Animation, clipPath string, props []Property, clips ClipResolver) error {
+	return checkClipsWith(clip, clipPath, func(name string) (Property, error) {
+		return LookupProp(props, name)
+	}, clips)
+}
+
+func checkClipsWith(clip *resource.Animation, clipPath string, lookup func(name string) (Property, error), clips ClipResolver) error {
+	if err := checkWith(clip, lookup); err != nil {
+		return err
+	}
+	if len(clip.Clips) == 0 {
+		return nil
+	}
+	if clips == nil {
+		return errors.New("animclip: clip has nested clips, which requires a ClipResolver")
+	}
+	visiting := make(map[string]bool)
+	maxSubDepth := make(map[string]int)
+	var stack []string
+	if clipPath != "" {
+		visiting[clipPath] = true
+		stack = append(stack, clipPath)
+	}
+	var walk func(cur *resource.Animation, depth int) (int, error)
+	walk = func(cur *resource.Animation, depth int) (int, error) {
+		subMax := 0
+		for i, ck := range cur.Clips {
+			if visiting[ck.Clip] {
+				chain := append(slices.Clone(stack), ck.Clip)
+				return 0, fmt.Errorf("animclip: nested clip %d: cycle detected (%s)", i, strings.Join(chain, " -> "))
+			}
+			if depth+1 > MaxNestedClipDepth {
+				return 0, fmt.Errorf("animclip: nested clip %d (%q): nesting depth exceeds maximum %d", i, ck.Clip, MaxNestedClipDepth)
+			}
+			if h, ok := maxSubDepth[ck.Clip]; ok {
+				if depth+1+h > MaxNestedClipDepth {
+					return 0, fmt.Errorf("animclip: nested clip %d (%q): nesting depth exceeds maximum %d", i, ck.Clip, MaxNestedClipDepth)
+				}
+				if h+1 > subMax {
+					subMax = h + 1
+				}
+				continue
+			}
+			sub, err := clips.Animation(ck.Clip)
+			if err != nil {
+				return 0, fmt.Errorf("animclip: nested clip %d (%q): %w", i, ck.Clip, err)
+			}
+			if err := checkWith(sub, lookup); err != nil {
+				return 0, fmt.Errorf("animclip: nested clip %d (%q): %w", i, ck.Clip, err)
+			}
+			visiting[ck.Clip] = true
+			stack = append(stack, ck.Clip)
+			h, err := walk(sub, depth+1)
+			if err != nil {
+				return 0, err
+			}
+			stack = stack[:len(stack)-1]
+			delete(visiting, ck.Clip)
+			maxSubDepth[ck.Clip] = h
+			if h+1 > subMax {
+				subMax = h + 1
+			}
+		}
+		return subMax, nil
+	}
+	_, err := walk(clip, 0)
+	return err
+}
+
 func checkWith(clip *resource.Animation, lookup func(name string) (Property, error)) error {
 	if clip == nil {
 		return errors.New("animclip: nil clip")
@@ -470,7 +679,8 @@ func checkWith(clip *resource.Animation, lookup func(name string) (Property, err
 		if err != nil {
 			return fmt.Errorf("animclip: track %d (target %q): %s", i, tr.Target, strings.TrimPrefix(err.Error(), "animclip: "))
 		}
-		if p.Kind == KindFrame {
+		switch p.Kind {
+		case KindFrame:
 			if len(tr.Frames) == 0 {
 				return fmt.Errorf("animclip: track %d (target %q): property %q requires frame keys, not numeric keys", i, tr.Target, tr.Property)
 			}
@@ -479,14 +689,26 @@ func checkWith(clip *resource.Animation, lookup func(name string) (Property, err
 					return fmt.Errorf("animclip: track %d (target %q) frame %d: %s", i, tr.Target, j, strings.TrimPrefix(err.Error(), "animclip: "))
 				}
 			}
-			continue
-		}
-		if len(tr.Frames) > 0 {
-			return fmt.Errorf("animclip: track %d (target %q): property %q requires numeric keys, not frame keys", i, tr.Target, tr.Property)
-		}
-		for j, k := range tr.Keys {
-			if err := p.CheckValue(KeyValue(k.Value)); err != nil {
-				return fmt.Errorf("animclip: track %d (target %q) key %d: %s", i, tr.Target, j, strings.TrimPrefix(err.Error(), "animclip: "))
+		case KindColor:
+			if len(tr.Colors) == 0 {
+				return fmt.Errorf("animclip: track %d (target %q): property %q requires color keys", i, tr.Target, tr.Property)
+			}
+			for j, ck := range tr.Colors {
+				if err := p.CheckColor(ck.Color); err != nil {
+					return fmt.Errorf("animclip: track %d (target %q) color %d: %s", i, tr.Target, j, strings.TrimPrefix(err.Error(), "animclip: "))
+				}
+			}
+		default:
+			if len(tr.Frames) > 0 {
+				return fmt.Errorf("animclip: track %d (target %q): property %q requires numeric keys, not frame keys", i, tr.Target, tr.Property)
+			}
+			if len(tr.Colors) > 0 {
+				return fmt.Errorf("animclip: track %d (target %q): property %q requires numeric keys, not color keys", i, tr.Target, tr.Property)
+			}
+			for j, k := range tr.Keys {
+				if err := p.CheckValue(KeyValue(k.Value)); err != nil {
+					return fmt.Errorf("animclip: track %d (target %q) key %d: %s", i, tr.Target, j, strings.TrimPrefix(err.Error(), "animclip: "))
+				}
 			}
 		}
 	}

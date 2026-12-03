@@ -51,7 +51,7 @@ roughness: 0.9
 
 ### curve
 
-随时间变化的数值，例如缓动或粒子在生命周期内的大小。关键帧按 `time` 严格递增排列，`interp` 决定从当前关键帧到下一个关键帧的过渡方式：`linear`（默认）、`step`、`smooth`，或具名缓动曲线（`sine`、`quad`、`cubic`、`expo`、`back`、`bounce`、`elastic` 与 `_in`、`_out`、`_in_out` 组合，例如 `back_out` 或 `expo_out`）。`resource.Interps()` 返回全部支持的值，`Interp.Eval(t)` 在 `[0, 1]` 上求值。
+随时间变化的数值，例如缓动或粒子在生命周期内的大小。关键帧按 `time` 严格递增排列，`interp` 决定从当前关键帧到下一个关键帧的过渡方式：`linear`（默认）、`step`、`smooth`、`bezier`（由可选的 `[dt, dv]` `out` 手柄与下一关键帧的 `in` 手柄控制的三次贝塞尔曲线，要求时间单调），或具名缓动曲线（`sine`、`quad`、`cubic`、`expo`、`back`、`bounce`、`elastic` 与 `_in`、`_out`、`_in_out` 组合，例如 `back_out` 或 `expo_out`）。`resource.Interps()` 返回全部支持的值，`Interp.Eval(t)` 在 `[0, 1]` 上求值，`EvalBezierSegment` 负责贝塞尔手柄求值。
 
 ```yaml
 type: curve
@@ -87,7 +87,7 @@ stops:
 
 ### animation
 
-由属性轨道组成的动画片段，关键帧时间从 `0` 到 `length` 秒。`target` 指定轨道驱动的对象，由 [animclip](animclip.md) 播放时即场景中对象的 ID（为空时即播放该片段的对象）；每个 target 与 property 的组合只有一条轨道。每条轨道要么设置数值关键帧 `keys`（`time`、`value` 和可选 `interp`），要么设置离散精灵帧 `frames`（`time`、`frame`），不能同时设置；`frames` 按时间步进切换图集帧名且不做插值，用于 `sprite.frame` 逐帧动画轨道。`events` 是按时间排列的具名提示点，每个位于 `0` 到 `length` 之间的 `time`，播放越过时由播放器报告。
+由属性轨道组成的动画片段，关键帧时间从 `0` 到 `length` 秒。`target` 指定轨道驱动的对象，由 [animclip](animclip.md) 播放时即场景中对象的 ID（为空时即播放该片段的对象）；每个 target 与 property 的组合只有一条轨道。每条轨道在数值关键帧 `keys`（`time`、`value`、可选 `interp` 及可选贝塞尔 `in`/`out` `[dt, dv]` 手柄）、离散精灵帧 `frames`（`time`、`frame`）或 RGBA 颜色关键帧 `colors`（`time`、CSS `color` 与可选非贝塞尔 `interp`）中三选一；`frames` 按时间步进切换图集帧名且不做插值，用于 `sprite.frame` 逐帧动画轨道，`colors` 按通道插值驱动 `tint` 或 `FieldColor` 组件轨道。`events` 是按不递减 `time` 排列的具名提示点，可附带仅含标量值（字符串、数值或布尔）的 `args`；`sounds` 按时间触发项目相对路径的音效资源（`time`、`sound`）；`clips` 按时间在目标上启动嵌套动画片段（`time`、可选 `target`、`clip`）。
 
 ```yaml
 type: animation
@@ -106,6 +106,14 @@ tracks:
         interp: smooth
       - time: 1.5
         value: 1
+  - property: tint
+    colors:
+      - time: 0
+        color: '#ffffff'
+      - time: 0.05
+        color: '#ff4040'
+      - time: 0.2
+        color: '#ffffff'
   - property: sprite.frame
     frames:
       - time: 0
@@ -115,9 +123,18 @@ tracks:
 events:
   - time: 0.75
     name: flare
+    args:
+      intensity: 2
+sounds:
+  - time: 0.75
+    sound: sounds/flare.sound.yaml
+clips:
+  - time: 0.75
+    target: embers
+    clip: anims/ember_burst.animation.yaml
 ```
 
-`Animation.Sample(t, set)` 先把 `t` 循环或钳制到片段范围内（`ClipTime`），再以每条数值轨道的 target、property 和值调用 `set`；`Animation.SampleFrames(t, set)` 对离散帧轨道做同样处理（`Track.IsFrameTrack`、`Track.EvalFrame`）。[animclip](animclip.md) 在场景对象上播放片段，并按已注册的组件类型检查其属性；[编辑器的动画面板](editor.md#动画编辑器)用于打关键帧和保存片段。
+`Animation.Sample(t, set)` 先把 `t` 循环或钳制到片段范围内（`ClipTime`），再以每条数值轨道的 target、property 和值调用 `set`；`Animation.SampleFrames(t, set)` 对离散帧轨道做同样处理（`Track.IsFrameTrack`、`Track.EvalFrame`）；`Animation.SampleColors(t, set)` 对颜色轨道做同样处理（`Track.IsColorTrack`、`Track.EvalColor`）。[animclip](animclip.md) 在场景对象上播放片段，并按已注册的组件类型检查其属性；[编辑器的动画面板](editor.md#动画编辑器)用于打关键帧和保存片段。
 
 ### theme
 

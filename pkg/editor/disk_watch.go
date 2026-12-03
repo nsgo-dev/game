@@ -2297,7 +2297,7 @@ func (e *Editor) discardClip() {
 		e.clip = nil
 		e.clipMeta = clipMeta{}
 		e.clipScene = nil
-		e.clipPlayer = nil
+		e.closeClipPlayer()
 		e.clipErr = nil
 		e.clearClipDiskSnapshot()
 		return

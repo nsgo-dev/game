@@ -1275,16 +1275,32 @@ func (bo *BuiltObject) syncSpriteAppearance() {
 		}
 		return
 	}
-	modAlpha := float32(bo.WorldModulate&0xff) / 255
+	var tint core.Color
+	hasTint := false
+	if bo.Doc != nil && bo.Doc.Tint != "" {
+		if c, err := core.ParseColor(bo.Doc.Tint); err == nil {
+			tint = c
+			hasTint = true
+		}
+	}
+	combined := bo.WorldModulate
+	if hasTint {
+		combined = multiplyColor(combined, tint)
+	}
+	modAlpha := float32(combined&0xff) / 255
 	alpha := bo.WorldAlpha * modAlpha
 	if bo.Material != nil {
 		alpha *= bo.Material.EffectiveOpacity()
 		bo.Sprite.Blend = bo.Material.BlendOp()
 	}
 	bo.Sprite.Alpha = alpha
-	rgb := bo.WorldModulate | 0xff
+	rgb := combined | 0xff
 	if rgb == opaqueWhite {
-		bo.Sprite.Tint = 0
+		if hasTint && bo.WorldModulate == opaqueWhite {
+			bo.Sprite.Tint = opaqueWhite
+		} else {
+			bo.Sprite.Tint = 0
+		}
 	} else {
 		bo.Sprite.Tint = rgb
 	}

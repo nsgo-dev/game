@@ -537,7 +537,7 @@ func allowedColorStringInContext(relPath string, stack []ast.Node) bool {
 		switch relPath {
 		case "demo.go", "first_run.go", "state.go":
 			return key == "BackgroundColor" && structType == "sceneformat.SceneDoc"
-		case "inspector_room.go", "inspector_scene.go":
+		case "animation_ui.go", "inspector_room.go", "inspector_scene.go":
 			return key == "Placeholder" && structType == "ui.Input"
 		case "environment_panel.go":
 			if key == "Placeholder" && structType == "ui.Input" {

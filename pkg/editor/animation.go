@@ -3,16 +3,20 @@ package editor
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/animclip"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/sound"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 // ErrNoClip is returned by animation edits when no clip is open.
@@ -437,6 +441,16 @@ func (e *Editor) KeyProperty(target, property string, at time.Duration) (track, 
 		}
 		return e.KeySpriteFrame(target, frame, at)
 	}
+	if p.Kind == animclip.KindColor {
+		colorStr, err := p.GetColor(obj, e.components)
+		if err != nil {
+			return -1, -1, err
+		}
+		if colorStr == "" {
+			colorStr = animclip.FormatColor(0xffffffff)
+		}
+		return e.KeyColor(target, property, colorStr, at)
+	}
 	v, err := p.Get(obj, e.components)
 	if err != nil {
 		return -1, -1, err
@@ -612,6 +626,12 @@ func (e *Editor) SetFrameDuration(track, key int, dur time.Duration) error {
 		for _, ev := range c.Events {
 			minLen = max(minLen, animclip.Seconds(ev.Time))
 		}
+		for _, sk := range c.Sounds {
+			minLen = max(minLen, animclip.Seconds(sk.Time))
+		}
+		for _, ck := range c.Clips {
+			minLen = max(minLen, animclip.Seconds(ck.Time))
+		}
 		if newLen < minLen {
 			newLen = minLen
 		}
@@ -637,11 +657,82 @@ func (e *Editor) checkAtlasFrame(atlasName, frame string) error {
 	return nil
 }
 
+// KeyColor keys a color property (such as "tint" or a registered FieldColor component field) on target (empty for the clip's target) with CSS color color at time at, as an undoable command.
+func (e *Editor) KeyColor(target, property, color string, at time.Duration) (track, key int, err error) {
+	if e.playing {
+		return -1, -1, ErrPlaying
+	}
+	if e.clip == nil {
+		return -1, -1, ErrNoClip
+	}
+	if target == e.clipMeta.target {
+		target = ""
+	}
+	id := target
+	if id == "" {
+		id = e.clipMeta.target
+	}
+	if obj, _, _ := e.FindObject(id); obj == nil {
+		return -1, -1, fmt.Errorf("editor: object %q not found", id)
+	}
+	p, err := animclip.Lookup(e.components, property)
+	if err != nil {
+		return -1, -1, err
+	}
+	if err := p.CheckColor(color); err != nil {
+		return -1, -1, err
+	}
+	t, err := e.clipSeconds(at)
+	if err != nil {
+		return -1, -1, err
+	}
+	err = e.editClip("Key "+property, func(c *resource.Animation) error {
+		track = findTrack(c, target, property)
+		if track < 0 && target == "" {
+			track = findTrack(c, e.clipMeta.target, property)
+		}
+		if track < 0 {
+			c.Tracks = append(c.Tracks, resource.Track{Target: target, Property: property})
+			track = len(c.Tracks) - 1
+		}
+		tr := &c.Tracks[track]
+		key = slices.IndexFunc(tr.Colors, func(k resource.ColorKey) bool { return k.Time == t })
+		if key >= 0 {
+			tr.Colors[key].Color = color
+			return nil
+		}
+		key = insertColorKey(tr, resource.ColorKey{Time: t, Color: color})
+		return nil
+	})
+	if err != nil {
+		return -1, -1, err
+	}
+	e.selectClipKey(track, key)
+	return track, key, nil
+}
+
+// SetKeyColor sets the CSS color of key key on color track track as an undoable command.
+func (e *Editor) SetKeyColor(track, key int, color string) error {
+	if _, err := core.ParseColor(color); err != nil {
+		return fmt.Errorf("editor: invalid color %q: %w", color, err)
+	}
+	return e.editKey("Set key color", track, key, func(c *resource.Animation, tr *resource.Track) error {
+		if !tr.IsColorTrack() {
+			return fmt.Errorf("editor: track %q does not hold colors", tr.Property)
+		}
+		tr.Colors[key].Color = color
+		return nil
+	})
+}
+
 // SetKeyValue sets the value of key key on track track as an undoable command. The value must suit the track's property: 0 or 1 for a bool, a whole number for an int, inside the range.
 func (e *Editor) SetKeyValue(track, key int, value float64) error {
 	return e.editKey("Set key value", track, key, func(c *resource.Animation, tr *resource.Track) error {
 		if tr.IsFrameTrack() {
 			return fmt.Errorf("editor: track %q holds discrete sprite frames; use SetKeyFrame", tr.Property)
+		}
+		if tr.IsColorTrack() {
+			return fmt.Errorf("editor: track %q holds colors; use SetKeyColor", tr.Property)
 		}
 		if math.IsNaN(value) || math.IsInf(value, 0) {
 			return fmt.Errorf("editor: key value %v must be finite", value)
@@ -657,12 +748,22 @@ func (e *Editor) SetKeyValue(track, key int, value float64) error {
 
 // SetKeyInterp sets how key key on track track moves to the next key, as an undoable command.
 func (e *Editor) SetKeyInterp(track, key int, interp resource.Interp) error {
+	if interp != "" && !interp.Valid() {
+		return fmt.Errorf("editor: unknown interpolation %q", interp)
+	}
 	return e.editKey("Set key interpolation", track, key, func(c *resource.Animation, tr *resource.Track) error {
 		if tr.IsFrameTrack() {
 			return fmt.Errorf("editor: track %q steps discretely without interpolation", tr.Property)
 		}
 		if interp == resource.InterpLinear {
 			interp = ""
+		}
+		if tr.IsColorTrack() {
+			if interp == resource.InterpBezier {
+				return fmt.Errorf("editor: color track %q does not support bezier interpolation", tr.Property)
+			}
+			tr.Colors[key].Interp = interp
+			return nil
 		}
 		tr.Keys[key].Interp = interp
 		return nil
@@ -689,6 +790,18 @@ func (e *Editor) MoveKey(track, key int, to time.Duration) (int, error) {
 			moved = insertFrameKey(tr, k)
 			return nil
 		}
+		if tr.IsColorTrack() {
+			for i, k := range tr.Colors {
+				if i != key && k.Time == t {
+					return fmt.Errorf("editor: track %q already has a key at %vs", tr.Property, t)
+				}
+			}
+			k := tr.Colors[key]
+			k.Time = t
+			tr.Colors = slices.Delete(tr.Colors, key, key+1)
+			moved = insertColorKey(tr, k)
+			return nil
+		}
 		for i, k := range tr.Keys {
 			if i != key && k.Time == t {
 				return fmt.Errorf("editor: track %q already has a key at %vs", tr.Property, t)
@@ -713,6 +826,13 @@ func (e *Editor) DeleteKey(track, key int) error {
 		if tr.IsFrameTrack() {
 			tr.Frames = slices.Delete(tr.Frames, key, key+1)
 			if len(tr.Frames) == 0 {
+				c.Tracks = slices.Delete(c.Tracks, track, track+1)
+			}
+			return nil
+		}
+		if tr.IsColorTrack() {
+			tr.Colors = slices.Delete(tr.Colors, key, key+1)
+			if len(tr.Colors) == 0 {
 				c.Tracks = slices.Delete(c.Tracks, track, track+1)
 			}
 			return nil
@@ -769,6 +889,79 @@ func (e *Editor) DeleteClipEvent(i int) error {
 			return fmt.Errorf("editor: clip has no event %d", i)
 		}
 		c.Events = slices.Delete(c.Events, i, i+1)
+		return nil
+	})
+}
+
+// SetClipEventArgs replaces the scalar argument map of event i on the open clip as an undoable command.
+func (e *Editor) SetClipEventArgs(i int, args map[string]any) error {
+	return e.editClip("Set event args", func(c *resource.Animation) error {
+		if i < 0 || i >= len(c.Events) {
+			return fmt.Errorf("editor: clip has no event %d", i)
+		}
+		if len(args) == 0 {
+			c.Events[i].Args = nil
+			return nil
+		}
+		c.Events[i].Args = maps.Clone(args)
+		return nil
+	})
+}
+
+// AddClipSound adds a sound key playing soundPath at time at to the open clip, in non-decreasing time order, as an undoable command.
+func (e *Editor) AddClipSound(at time.Duration, soundPath string) error {
+	t, err := e.clipSeconds(at)
+	if err != nil {
+		return err
+	}
+	return e.editClip("Add sound "+soundPath, func(c *resource.Animation) error {
+		i, _ := slices.BinarySearchFunc(c.Sounds, t, func(sk resource.SoundKey, t float32) int {
+			if sk.Time <= t {
+				return -1
+			}
+			return 1
+		})
+		c.Sounds = slices.Insert(c.Sounds, i, resource.SoundKey{Time: t, Sound: soundPath})
+		return nil
+	})
+}
+
+// DeleteClipSound deletes sound key i of the open clip as an undoable command.
+func (e *Editor) DeleteClipSound(i int) error {
+	return e.editClip("Delete sound", func(c *resource.Animation) error {
+		if i < 0 || i >= len(c.Sounds) {
+			return fmt.Errorf("editor: clip has no sound %d", i)
+		}
+		c.Sounds = slices.Delete(c.Sounds, i, i+1)
+		return nil
+	})
+}
+
+// AddClipNested adds a nested clip key starting clipPath on target (empty for the clip's own target) at time at to the open clip, as an undoable command.
+func (e *Editor) AddClipNested(at time.Duration, target, clipPath string) error {
+	t, err := e.clipSeconds(at)
+	if err != nil {
+		return err
+	}
+	return e.editClip("Add nested clip "+clipPath, func(c *resource.Animation) error {
+		i, _ := slices.BinarySearchFunc(c.Clips, t, func(ck resource.ClipKey, t float32) int {
+			if ck.Time <= t {
+				return -1
+			}
+			return 1
+		})
+		c.Clips = slices.Insert(c.Clips, i, resource.ClipKey{Time: t, Target: target, Clip: clipPath})
+		return nil
+	})
+}
+
+// DeleteClipNested deletes nested clip key i of the open clip as an undoable command.
+func (e *Editor) DeleteClipNested(i int) error {
+	return e.editClip("Delete nested clip", func(c *resource.Animation) error {
+		if i < 0 || i >= len(c.Clips) {
+			return fmt.Errorf("editor: clip has no nested clip %d", i)
+		}
+		c.Clips = slices.Delete(c.Clips, i, i+1)
 		return nil
 	})
 }
@@ -881,7 +1074,8 @@ func (e *Editor) StepClip(dt time.Duration) {
 	}
 	e.clipPlayer.Update(dt)
 	e.clipTime = e.clipPlayer.Time()
-	if !e.clipPlayer.Playing() {
+	// Done rather than Playing, so nested clips that run past the clip's end finish playing in the preview.
+	if e.clipPlayer.Done() {
 		e.stopClipLoop()
 		e.Status = "Clip ended"
 	}
@@ -890,7 +1084,8 @@ func (e *Editor) StepClip(dt time.Duration) {
 
 // refreshClipPreview rebuilds the scene the viewport shows while a clip is open: a copy of the document posed by the clip at the playhead, so the edited scene itself never takes animated values.
 func (e *Editor) refreshClipPreview() {
-	e.clipScene, e.clipPlayer, e.clipErr = nil, nil, nil
+	e.closeClipPlayer()
+	e.clipScene, e.clipErr = nil, nil
 	if e.clip == nil || e.playing || e.Doc == nil {
 		e.stopClipLoop()
 		return
@@ -914,6 +1109,14 @@ func (e *Editor) refreshClipPreview() {
 	e.clipScene, e.clipPlayer = built, player
 }
 
+// closeClipPlayer releases the preview player's loaded sounds and nested clips and forgets it.
+func (e *Editor) closeClipPlayer() {
+	if e.clipPlayer != nil {
+		e.clipPlayer.Close()
+		e.clipPlayer = nil
+	}
+}
+
 func (e *Editor) buildClipPreview() (*sceneformat.BuiltScene, *animclip.Player, error) {
 	data, err := sceneformat.Encode(e.Doc)
 	if err != nil {
@@ -933,8 +1136,68 @@ func (e *Editor) buildClipPreview() (*sceneformat.BuiltScene, *animclip.Player, 
 	if err != nil {
 		return nil, nil, err
 	}
-	player.OnEvent = func(name string) { e.Status = "Clip event: " + name }
+	if mixer := e.ensureClipMixer(); mixer != nil {
+		player.WithMixer(mixer)
+	}
+	if root := e.agentProjectRoot(); root != "" {
+		fsys := os.DirFS(root)
+		player.WithSoundFS(fsys)
+		player.WithClips(animclip.FSClips{FS: fsys})
+	}
+	if e.clipMeta.path != "" {
+		player.WithClipPath(e.clipMeta.path)
+	}
+	player.OnEventArgs = func(name string, args map[string]any) {
+		if len(args) > 0 {
+			e.Status = "Clip event: " + name + " (" + formatEventArgs(args) + ")"
+			return
+		}
+		e.Status = "Clip event: " + name
+	}
+	player.OnSound = func(path string) {
+		e.Status = "Clip sound: " + path
+		if e.OnClipSound != nil {
+			e.OnClipSound(path)
+		}
+	}
 	return built, player, nil
+}
+
+func (e *Editor) ensureClipMixer() *sound.Mixer {
+	if e == nil || e.scope == nil {
+		return nil
+	}
+	if e.clipMixer == nil || e.clipMixerScope != e.scope {
+		var m *sound.Mixer
+		e.scope.Run(func() {
+			m = sound.NewMixer(e.scope, "editor.clipPreview")
+		})
+		e.clipMixer = m
+		e.clipMixerScope = e.scope
+	}
+	return e.clipMixer
+}
+
+func (e *Editor) cleanupClipAudioScope(cx *core.Scope) {
+	if e == nil {
+		return
+	}
+	if e.clipMixerScope == cx {
+		e.clipMixer = nil
+		e.clipMixerScope = nil
+	}
+}
+
+func formatEventArgs(args map[string]any) string {
+	if len(args) == 0 {
+		return ""
+	}
+	keys := slices.Sorted(maps.Keys(args))
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = fmt.Sprintf("%s=%v", k, args[k])
+	}
+	return strings.Join(parts, ", ")
 }
 
 func (e *Editor) clipTargetID(target string) (string, error) {
@@ -977,12 +1240,18 @@ func trackKeyLen(tr resource.Track) int {
 	if tr.IsFrameTrack() {
 		return len(tr.Frames)
 	}
+	if tr.IsColorTrack() {
+		return len(tr.Colors)
+	}
 	return len(tr.Keys)
 }
 
 func trackKeyTime(tr resource.Track, key int) float32 {
 	if tr.IsFrameTrack() {
 		return tr.Frames[key].Time
+	}
+	if tr.IsColorTrack() {
+		return tr.Colors[key].Time
 	}
 	return tr.Keys[key].Time
 }
@@ -1014,6 +1283,21 @@ func insertFrameKey(tr *resource.Track, k resource.FrameKey) int {
 		return 0
 	})
 	tr.Frames = slices.Insert(tr.Frames, i, k)
+	return i
+}
+
+// insertColorKey inserts k into tr's color keys in time order and returns its index.
+func insertColorKey(tr *resource.Track, k resource.ColorKey) int {
+	i, _ := slices.BinarySearchFunc(tr.Colors, k.Time, func(a resource.ColorKey, t float32) int {
+		switch {
+		case a.Time < t:
+			return -1
+		case a.Time > t:
+			return 1
+		}
+		return 0
+	})
+	tr.Colors = slices.Insert(tr.Colors, i, k)
 	return i
 }
 
@@ -1134,12 +1418,36 @@ func cloneClip(c *resource.Animation) *resource.Animation {
 	out.Tracks = make([]resource.Track, len(c.Tracks))
 	for i, tr := range c.Tracks {
 		out.Tracks[i] = tr
-		out.Tracks[i].Keys = slices.Clone(tr.Keys)
+		if tr.Keys != nil {
+			out.Tracks[i].Keys = make([]resource.Key, len(tr.Keys))
+			for j, k := range tr.Keys {
+				if k.In != nil {
+					v := *k.In
+					k.In = &v
+				}
+				if k.Out != nil {
+					v := *k.Out
+					k.Out = &v
+				}
+				out.Tracks[i].Keys[j] = k
+			}
+		}
 		out.Tracks[i].Frames = slices.Clone(tr.Frames)
+		out.Tracks[i].Colors = slices.Clone(tr.Colors)
 	}
 	if c.Tracks == nil {
 		out.Tracks = nil
 	}
-	out.Events = slices.Clone(c.Events)
+	if c.Events != nil {
+		out.Events = make([]resource.Event, len(c.Events))
+		for i, ev := range c.Events {
+			if ev.Args != nil {
+				ev.Args = maps.Clone(ev.Args)
+			}
+			out.Events[i] = ev
+		}
+	}
+	out.Sounds = slices.Clone(c.Sounds)
+	out.Clips = slices.Clone(c.Clips)
 	return &out
 }

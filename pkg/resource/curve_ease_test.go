@@ -19,6 +19,7 @@ func TestInterpNamedEasesReferenceValues(t *testing.T) {
 		{resource.InterpLinear, 0, 0.5, 1},
 		{resource.InterpSmooth, 0, 0.5, 1},
 		{resource.InterpStep, 0, 0, 1},
+		{resource.InterpBezier, 0, 0.5, 1},
 
 		{resource.InterpSineIn, 0, 1 - sqrt2Over2, 1},
 		{resource.InterpSineOut, 0, sqrt2Over2, 1},

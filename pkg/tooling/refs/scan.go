@@ -629,7 +629,8 @@ func (p *Project) readYAML(name string, asScene bool) bool {
 	case isResourceKind(field(doc, "type")):
 		f.Kind = KindResource
 		p.add(f)
-		if field(doc, "type").Value == string(resource.KindMaterial) {
+		switch resource.Kind(field(doc, "type").Value) {
+		case resource.KindMaterial:
 			p.ref(f, field(doc, "texture"), FieldTexture)
 			if nm := field(doc, "normalMap"); nm != nil {
 				p.ref(f, field(nm, "texture"), FieldTexture)
@@ -639,6 +640,13 @@ func (p *Project) readYAML(name string, asScene bool) bool {
 			p.ref(f, field(doc, "roughnessMap"), FieldTexture)
 			if em := field(doc, "emissiveMap"); em != nil {
 				p.ref(f, field(em, "texture"), FieldTexture)
+			}
+		case resource.KindAnimation:
+			for _, sk := range items(field(doc, "sounds")) {
+				p.ref(f, field(sk, "sound"), FieldSound)
+			}
+			for _, ck := range items(field(doc, "clips")) {
+				p.ref(f, field(ck, "clip"), FieldClip)
 			}
 		}
 		return true

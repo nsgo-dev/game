@@ -10,12 +10,12 @@ import "github.com/nsgo-dev/game/pkg/animclip"
 
 轨道的 `property` 按场景文件中的写法书写：
 
-- 对象字段：`x`、`y`、`rotation`、`scaleX`、`scaleY`、`alpha`（0 到 1）、`originX`、`originY`、`flipX`、`flipY`、`sprite.frame`（`PropertySpriteFrame`，按图集帧名离散步进且不做插值）、`posZ`、`rotX`、`rotY`、`rotZ` 和 `scaleZ`（`ObjectProperties` 连同说明列出它们）；
-- 已注册的组件字段，写作 `component.field`，在第一个点处拆分，例如 `body.speed`。该字段必须在 `sceneformat.ComponentRegistry` 中注册（见[组件类型](editor.md#组件类型)），种类为 `FieldFloat`、`FieldInt` 或 `FieldBool`；字符串组件字段没有可打关键帧的数值。
+- 对象字段：`x`、`y`、`rotation`、`scaleX`、`scaleY`、`alpha`（0 到 1）、`tint`（`PropertyTint`，精灵 RGBA 着色颜色）、`originX`、`originY`、`flipX`、`flipY`、`sprite.frame`（`PropertySpriteFrame`，按图集帧名离散步进且不做插值）、`posZ`、`rotX`、`rotY`、`rotZ` 和 `scaleZ`（`ObjectProperties` 连同说明列出它们）；
+- 已注册的组件字段，写作 `component.field`，在第一个点处拆分，例如 `body.speed` 或 `aura.glow`。该字段必须在 `sceneformat.ComponentRegistry` 中注册（见[组件类型](editor.md#组件类型)），种类为 `FieldFloat`、`FieldInt`、`FieldBool` 或 `FieldColor`；普通字符串组件字段没有可打关键帧的数值或颜色。
 
-`Properties(reg)` 返回所有可打关键帧的属性，对象字段在前；`Lookup(reg, name)` 解析其中一个。属性的 `Kind` 决定关键帧如何写入：浮点数原样写入，整数四舍五入到最近的整数，布尔值在 0.5 及以上为 true，`KindFrame`（`sprite.frame`）写入离散的图集帧名（`Property.GetFrame`、`Property.SetFrame`、`Property.CheckFrame`）。数值都会被钳制到字段的范围内。
+`Properties(reg)` 返回所有可打关键帧的属性，对象字段在前；`Lookup(reg, name)` 解析其中一个。属性的 `Kind` 决定关键帧如何写入：浮点数原样写入，整数四舍五入到最近的整数，布尔值在 0.5 及以上为 true，`KindFrame`（`sprite.frame`）写入离散的图集帧名（`Property.GetFrame`、`Property.SetFrame`、`Property.CheckFrame`），`KindColor`（`tint` 或 `FieldColor`）写入插值后的 RGBA 颜色（`Property.Color`、`Property.GetColor`、`Property.SetColor`、`Property.CheckColor`）。数值都会被钳制到字段的范围内。
 
-`Check(clip, reg)` 检查整个片段：每个属性都必须能解析，`sprite.frame` 轨道必须使用非空的 `frames` 关键帧，数值轨道必须使用 `keys` 且每个关键帧的值都是该属性能接受的值（布尔为 0 或 1，整数为整数值，并且在字段范围内）。轨道的 `target` 是场景中另一个对象的 ID，为空时即播放该片段的对象。
+`Check(clip, reg)` 检查整个片段：每个属性都必须能解析，`sprite.frame` 轨道必须使用非空的 `frames` 关键帧，`KindColor` 轨道必须使用有效的 CSS `colors` 关键帧，数值轨道必须使用 `keys` 且每个关键帧的值都是该属性能接受的值（布尔为 0 或 1，整数为整数值，并且在字段范围内）。`CheckClips(clip, clipPath, reg, clips)`（及 `CheckClipsProps`）还会通过 `ClipResolver` 递归校验 `clip.Clips` 中的嵌套片段，拒绝缺失片段、循环引用（例如 `A -> A` 或 `A -> B -> A`）以及超过 `MaxNestedClipDepth` 的嵌套深度。轨道的 `target` 是场景中另一个对象的 ID，为空时即播放该片段的对象。
 
 ## 逐帧动画片段
 
@@ -48,11 +48,15 @@ player.Play()
 player.Update(dt)
 ```
 
-`NewPlayer` 把片段转换为一个 `tween.Timeline`：每对相邻关键帧对应一个补间，按前一个关键帧的 `interp`（`linear`、`smooth`、`step`，或 `resource.Interp` 上的任意具名缓动曲线，如 `back_out`、`expo_out`、`bounce_out`、`elastic_out`）缓动，因此播放与其他[时间轴](tween.md)运行在同一个确定性时钟上。`NewPlayerProps(clip, props, bind)` 与 `CheckProps(clip, props)` 可针对显式属性列表（如 `ScreenProperties()`）而不是场景组件注册表来校验并播放片段。轨道在第一个关键帧之前保持其值，在最后一个关键帧之后保持最后的值，与 `Animation.Sample` 一致。在第一次 `Seek` 或 `Update` 之前，播放器不会写入任何值。
+`NewPlayer` 把片段转换为一个 `tween.Timeline`：每对相邻关键帧对应一个补间，按前一个关键帧的 `interp`（`linear`、`smooth`、`step`、带单帧 `in`/`out` 控制点手柄的 `bezier`，或 `resource.Interp` 上的任意具名缓动曲线，如 `back_out`、`expo_out`、`bounce_out`、`elastic_out`）缓动，因此播放与其他[时间轴](tween.md)运行在同一个确定性时钟上。`NewPlayerProps(clip, props, bind)` 与 `CheckProps(clip, props)` 可针对显式属性列表（如 `ScreenProperties()`）而不是场景组件注册表来校验并播放片段。轨道在第一个关键帧之前保持其值，在最后一个关键帧之后保持最后的值，与 `Animation.Sample` 一致。在第一次 `Seek` 或 `Update` 之前，播放器不会写入任何值。
 
-- `Play`、`Pause` 和 `Restart` 开始、暂停和重新播放；`Done` 表示不循环的片段已播放到结尾。
-- `Seek(at)` 写入每条轨道在 `at` 处的值，不触发事件。循环片段把早于 `0` 或晚于 `Length` 的时间折回 `[0, Length)`，恰好为 `Length` 时显示片段末尾，因此拖到末尾的播放头显示最后的关键帧；不循环的片段则将 `at` 钳制。
-- 播放越过片段事件时，按时间顺序以事件名调用 `OnEvent`。
+- `Play`、`Pause` 和 `Restart` 开始、暂停和重新播放；`Done` 表示不循环的片段已播放到结尾、队列中没有等待播放的后续片段，且它启动的不循环嵌套片段也都已播完。
+- `Seek(at)` 写入每条轨道在 `at` 处的值，不触发事件、音效或嵌套片段。循环片段把早于 `0` 或晚于 `Length` 的时间折回 `[0, Length)`，恰好为 `Length` 时显示片段末尾，因此拖到末尾的播放头显示最后的关键帧；不循环的片段则将 `at` 钳制。
+- 播放越过片段事件时，按播放方向顺序以事件名调用 `OnEvent`；`OnEventArgs`（`SetOnEventArgs`）还会额外收到该事件标量参数映射的浅拷贝（无参数时为 `nil`）。
+- `WithMixer(mixer)`（配合 `WithSoundFS`、`WithSoundResolver` 或 `WithAudioSource` 以及可选的 `OnSound`）会在 `Update` 期间通过 `sound.Mixer` 播放定时的 `sounds` 关键帧，而在 `Seek` 时绝不播放。每个变体只加载一次并重复使用；声音的 `pitch` 范围作为播放速率生效，因此受限于 `audio.Voice` 接受的速率范围（0.5 到 2）。`Close` 释放已加载的声音；不再使用播放器时（例如替换为新播放器之前）调用它。
+- `WithClips(resolver)`（及可选的 `WithClipPath(path)`）会在每个嵌套 `clips` 关键帧指定的 `target` 上启动子播放器，保持与步长无关的精确时序并提供运行时循环与深度防护。父片段结束后，嵌套片段会继续播放。每个关键帧最多保留一个子播放器：同一关键帧再次触发时（例如循环父片段的每一轮），会替换它之前启动的子播放器。循环的嵌套片段会一直播放到那时，或直到父片段 seek、重新开始或切换到队列中的下一个片段，且不会阻止 `Done`。
+- `SetSpeed(speed)` 缩放播放倍速：负值会倒放并按逆序触发越过的事件，`0` 会冻结推进但不暂停，`NaN` 或无穷大值会被忽略。
+- `Queue(clip)` 会立即校验并绑定片段，将其追加到 FIFO 播放队列（`QueueLen`、`ClearQueue`），使当前非循环片段播完后自动衔接播放下一个片段。
 - `SetLoop` 为单个播放器覆盖片段的 `loop`。
 - 关键帧的时间和值从文件中的 float32 按最短十进制形式扩展（`KeyValue`、`Seconds`），因此写作 `0.1` 的关键帧恰好位于 100ms，播放的值也是 0.1。
 

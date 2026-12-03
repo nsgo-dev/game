@@ -312,19 +312,30 @@ strings:
   agentUI.workingStepOf: 处理中 · 第 {step}/{total} 步
   anim.addEvent: 添加事件
   anim.addEventTooltip: 在当前播放头时间添加命名事件
+  anim.addNestedClip: 添加片段
+  anim.addNestedClipTooltip: 在当前播放头时间添加嵌套动画片段
+  anim.addSound: 添加音效
+  anim.addSoundTooltip: 在当前播放头时间添加音效触发点
   anim.asepriteTag: Aseprite 标签
   anim.clipLengthLabel: 片段时长（秒）
   anim.clipNameLabel: 片段名称
   anim.clipNamePlaceholder: 片段名称
+  anim.clipsSection: 嵌套片段
   anim.closeAnimation: 关闭动画
   anim.currentFramePlaceholder: 当前帧
   anim.deleteEvent: 删除事件
   anim.deleteEventTooltip: 删除选中的事件标记
   anim.deleteKey: 删除关键帧
   anim.deleteKeyTooltip: 删除选中的关键帧
+  anim.deleteNestedClip: 删除片段
+  anim.deleteNestedClipTooltip: 删除选中的嵌套片段标记
+  anim.deleteSound: 删除音效
+  anim.deleteSoundTooltip: 删除选中的音效标记
   anim.emptyDesc: 在上方选择属性并点击「添加关键帧」，即可在播放头处插入关键帧。
   anim.emptyTitle: 暂无轨道
   anim.errorPrefix: 错误：{err}
+  anim.eventArgsLabel: 事件参数
+  anim.eventArgsPlaceholder: key=val, count=3
   anim.eventMarkerLabel: 事件 {name}
   anim.eventNameLabel: 事件名称
   anim.eventNamePlaceholder: 事件名称
@@ -346,6 +357,7 @@ strings:
   anim.interpBackIn: 回弹缓入
   anim.interpBackInOut: 回弹缓入缓出
   anim.interpBackOut: 回弹缓出
+  anim.interpBezier: 贝塞尔
   anim.interpBounceIn: 弹跳缓入
   anim.interpBounceInOut: 弹跳缓入缓出
   anim.interpBounceOut: 弹跳缓出
@@ -372,6 +384,7 @@ strings:
   anim.interpTooltip: 将关键帧插值设为{mode}
   anim.interpolation: 插值
   anim.key: 添加关键帧
+  anim.keyColorLabel: 关键帧颜色
   anim.keyFrameLabel: 关键帧图像
   anim.keyLabel: 在播放头处为属性添加关键帧
   anim.keyMarkerLabel: '{track} 关键帧 {index}'
@@ -382,6 +395,12 @@ strings:
   anim.loadingClip: 正在加载动画片段…
   anim.loop: 循环
   anim.loopLabel: 循环播放片段
+  anim.nestedClipLabel: 嵌套片段路径
+  anim.nestedClipMarkerLabel: 片段 {clip}
+  anim.nestedClipPlaceholder: anims/sub.animation.yaml
+  anim.nestedClipTip: 片段 {clip} @ {time}s
+  anim.nestedTargetLabel: 嵌套片段目标
+  anim.nestedTargetPlaceholder: 目标对象
   anim.onTarget: 作用于 {target}
   anim.pause: 暂停
   anim.pauseLabel: 暂停片段预览
@@ -397,6 +416,11 @@ strings:
   anim.saveClip: 保存片段
   anim.savedClip: 已保存片段
   anim.secondsValue: '{value} 秒'
+  anim.soundMarkerLabel: 音效 {sound}
+  anim.soundPathLabel: 音效资源路径
+  anim.soundPathPlaceholder: sounds/hit.sound.yaml
+  anim.soundTip: 音效 {sound} @ {time}s
+  anim.soundsSection: 音效
   anim.spriteFrameLabel: 要添加关键帧的精灵帧
   anim.timeReadout: '{current} / {total} 秒'
   anim.timeSection: 时间

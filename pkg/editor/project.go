@@ -167,7 +167,7 @@ func (e *Editor) openProject(path, scene string, withScene bool) error {
 	e.clip = nil
 	e.clipMeta = clipMeta{}
 	e.clipScene = nil
-	e.clipPlayer = nil
+	e.closeClipPlayer()
 	e.clipLoading = false
 	e.clipErr = nil
 	e.clipSaved = nil

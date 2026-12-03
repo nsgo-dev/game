@@ -1563,6 +1563,8 @@ events:
     name: footstep
 ```
 
+动画轨道还可通过 `colors`（`time`、CSS `color` 与可选 `interp`）为对象 `tint` 或已注册的 `FieldColor` 组件字段打 RGBA 颜色关键帧，数值 `keys` 支持 `interp: bezier` 及保持时间单调的单帧 `[dt, dv]` `in`/`out` 手柄。事件支持可选的纯标量 `args`，片段还支持按时间排列的 `sounds`（`time`、`sound`）与嵌套 `clips`（`time`、可选 `target`、`clip`）列表。
+
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
 type: animgraph

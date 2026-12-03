@@ -11,6 +11,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/entities"
 	"github.com/nsgo-dev/game/pkg/flow"
+	"github.com/nsgo-dev/nsgo/core"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -44,9 +45,11 @@ const (
 	FieldBezierPoints
 	// FieldEventPages holds a list of map-event pages (flow.EventPage) and decodes to a Go []flow.EventPage.
 	FieldEventPages
+	// FieldColor holds a CSS color string parsed with core.ParseColor (such as "#ff4040" or "rgba(255, 64, 64, 1)") and decodes to a Go string; empty is unset.
+	FieldColor
 )
 
-// String returns the kind's name as written in error messages: "bool", "int", "float", "string", "[]string", "[][2]float64", "point", "rect", "circle", "polygon", "smart_slots", "bezier_points" or "event_pages".
+// String returns the kind's name as written in error messages: "bool", "int", "float", "string", "[]string", "[][2]float64", "point", "rect", "circle", "polygon", "smart_slots", "bezier_points", "event_pages" or "color".
 func (k FieldKind) String() string {
 	switch k {
 	case FieldBool:
@@ -75,6 +78,8 @@ func (k FieldKind) String() string {
 		return "bezier_points"
 	case FieldEventPages:
 		return "event_pages"
+	case FieldColor:
+		return "color"
 	default:
 		return "FieldKind(" + strconv.Itoa(int(k)) + ")"
 	}
@@ -232,7 +237,7 @@ func normalizeFields(owner, noun string, fields []Field) ([]Field, error) {
 		}
 		seen[f.Name] = struct{}{}
 		where := fmt.Sprintf("%s %s %q", owner, noun, f.Name)
-		if f.Kind < FieldBool || f.Kind > FieldEventPages {
+		if f.Kind < FieldBool || f.Kind > FieldColor {
 			return nil, fmt.Errorf("sceneformat: %s has unknown kind %v", where, f.Kind)
 		}
 		if len(f.Enum) > 0 && f.Kind != FieldString {
@@ -711,6 +716,17 @@ func (f Field) check(v any) (any, string) {
 			return nil, msg
 		}
 		return pages, ""
+	case FieldColor:
+		s, ok := v.(string)
+		if !ok {
+			return nil, "want color string, got " + describeValue(v)
+		}
+		if s != "" {
+			if _, err := core.ParseColor(s); err != nil {
+				return nil, fmt.Sprintf("invalid color %q: %v", s, err)
+			}
+		}
+		return s, ""
 	default:
 		return nil, fmt.Sprintf("unknown kind %v", f.Kind)
 	}

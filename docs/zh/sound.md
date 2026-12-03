@@ -125,7 +125,7 @@ hit.PlayWith(audio.Voice{Volume: 0.9}, sound.PlayOptions{Owner: enemyID})
 效果链在音频源到达播放器之前、仍在内存中时生效：
 
 - `Music.Play(src, fade)`（以及 `PlayLooped`、`PlaySections`、`PlayWithIntro`）在 src 持有内存中的 16-bit PCM WAV 数据时，先经音乐所属分组的效果链处理再播放处理结果。
-- `mixer.LoadEffect(src, group, limit, done)` 以同样方式先处理再加载，然后像 `mixer.Effect` 一样包装成音效。
+- `mixer.LoadEffect(src, group, limit, done)` 以同样方式先处理再加载，然后像 `mixer.Effect` 一样包装成音效。该音效持有它加载的声音，调用方拿不到这个声音，因此用完后调用音效的 `Close` 释放它。
 - `mixer.ProcessSource(group, src)` 单独暴露同一处理过程；编辑器的总线试听即使用它。
 
 其他来源——URI，或内存中的 MP3、AAC、Ogg 及非 PCM 的 WAV 数据——无法以这种方式处理，会不加效果播放，并按分组输出一条日志说明该来源跳过了效果。对已解码的 `*audio.Sound` 调用 `mixer.Effect(s, group, limit)` 同样不加效果：效果链在加载时应用，要听到效果请改用 `LoadEffect` 加载。在加载时处理整个缓冲区只是过渡方案；覆盖所有格式、作用于每个播放中声音的实时效果链计划在后续版本提供。

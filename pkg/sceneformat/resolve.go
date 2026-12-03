@@ -612,6 +612,7 @@ func (ov *ObjectOverride) applyTo(o *ObjectDoc) {
 			o.VisibilityLayers = slices.Clone(*ov.VisibilityLayers)
 		}
 	}
+	setValue(&o.Tint, ov.Tint)
 	setValue(&o.Z, ov.Z)
 	setPointer(&o.Sprite, ov.Sprite)
 	setValue(&o.Material, ov.Material)
@@ -920,6 +921,7 @@ func cloneOverrides(ovs map[string]ObjectOverride) map[string]ObjectOverride {
 		c.SelfModulate = clonePtr(ov.SelfModulate)
 		c.Visible = clonePtr(ov.Visible)
 		c.VisibilityLayers = cloneStringSlicePtr(ov.VisibilityLayers)
+		c.Tint = clonePtr(ov.Tint)
 		c.Z = clonePtr(ov.Z)
 		c.Sprite = clonePtr(ov.Sprite)
 		c.Material = clonePtr(ov.Material)

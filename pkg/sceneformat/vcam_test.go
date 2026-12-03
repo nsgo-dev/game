@@ -381,3 +381,31 @@ layers:
 	}
 	_ = camera.Dim2D
 }
+
+// A vcam's blendCurve has no key handles, so "bezier" is not taken as an ease (which would quietly blend linearly) but as a curve file path, which needs a file to load.
+func TestVCamBlendCurveRefusesBezierAsAnEase(t *testing.T) {
+	src := `version: 4
+name: CamScene
+layers:
+  - name: world
+    objects:
+      - id: main_cam
+        components:
+          vcam:
+            version: 1
+            kind: fixed
+            blendDuration: 0.5
+            blendCurve: bezier
+`
+	doc, err := sceneformat.ParseWith([]byte(src), sceneformat.ParseOptions{Components: sceneformat.VCamComponentRegistry()})
+	if err != nil {
+		t.Fatalf("ParseWith: %v", err)
+	}
+	built, err := sceneformat.Build(doc, nil)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if _, err := built.BuildVCamDirector(1280, 720, sceneformat.VCamBuildOptions{}); err == nil || !strings.Contains(err.Error(), "bezier") {
+		t.Fatalf("BuildVCamDirector with blendCurve bezier = %v, want an error naming the curve", err)
+	}
+}

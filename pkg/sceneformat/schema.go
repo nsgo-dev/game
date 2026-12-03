@@ -193,6 +193,8 @@ func fieldSchema(f Field) *jsonschema.Schema {
 	case FieldEventPages:
 		fs.Types = []jsonschema.Type{jsonschema.TypeArray}
 		fs.Items = eventPageSchema()
+	case FieldColor:
+		fs.Types = []jsonschema.Type{jsonschema.TypeString}
 	}
 	return fs
 }

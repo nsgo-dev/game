@@ -6,8 +6,10 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 // Interp is how a key's value moves to the next key's.
@@ -20,6 +22,8 @@ const (
 	InterpStep Interp = "step"
 	// InterpSmooth eases in and out with a smoothstep.
 	InterpSmooth Interp = "smooth"
+	// InterpBezier moves along a cubic Bezier segment shaped by this key's Out handle and the next key's In handle.
+	InterpBezier Interp = "bezier"
 
 	// InterpSineIn starts slowly and accelerates along a quarter sine wave.
 	InterpSineIn Interp = "sine_in"
@@ -75,6 +79,7 @@ var allInterps = []Interp{
 	InterpLinear,
 	InterpSmooth,
 	InterpStep,
+	InterpBezier,
 	InterpSineIn,
 	InterpSineOut,
 	InterpSineInOut,
@@ -106,7 +111,7 @@ func Interps() []Interp {
 // Valid reports whether interp is one of the recognized interpolation modes (not empty).
 func (interp Interp) Valid() bool {
 	switch interp {
-	case InterpLinear, InterpStep, InterpSmooth,
+	case InterpLinear, InterpStep, InterpSmooth, InterpBezier,
 		InterpSineIn, InterpSineOut, InterpSineInOut,
 		InterpQuadIn, InterpQuadOut, InterpQuadInOut,
 		InterpCubicIn, InterpCubicOut, InterpCubicInOut,
@@ -118,6 +123,11 @@ func (interp Interp) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// Eases reports whether interp is a recognized mode that Eval evaluates on its own: every Valid mode but InterpBezier, whose shape comes from a key pair's handles. A curve named without keys, such as a camera blend's, takes only these.
+func (interp Interp) Eases() bool {
+	return interp != InterpBezier && interp.Valid()
 }
 
 const (
@@ -255,6 +265,10 @@ type Key struct {
 	Value float32 `yaml:"value"`
 	// Interp is how the value moves from this key to the next; empty is InterpLinear.
 	Interp Interp `yaml:"interp,omitempty"`
+	// In is the optional incoming cubic Bezier handle offset [dt, dv] relative to (Time, Value), used when the preceding key has InterpBezier. dt must be finite and <= 0 and not reach before the preceding key.
+	In *[2]float32 `yaml:"in,omitempty"`
+	// Out is the optional outgoing cubic Bezier handle offset [dt, dv] relative to (Time, Value), used when this key has InterpBezier. dt must be finite and >= 0 and not reach past the next key.
+	Out *[2]float32 `yaml:"out,omitempty"`
 }
 
 // FrameKey is one discrete sprite frame key on an animation Track, holding an atlas frame name from Time until the next key without interpolation.
@@ -263,6 +277,24 @@ type FrameKey struct {
 	Time float32 `yaml:"time"`
 	// Frame is the atlas frame name shown from Time until the next key; it must not be empty.
 	Frame string `yaml:"frame"`
+}
+
+// ColorKey is one keyed color on a color animation Track, moving to the next key's color according to Interp (empty is InterpLinear).
+type ColorKey struct {
+	// Time is where the color sits, from 0 to the clip's Length; color keys must be in strictly increasing Time order.
+	Time float32 `yaml:"time"`
+	// Color is a CSS color parsed with core.ParseColor, such as "#ff4040" or "rgba(255, 64, 64, 0.5)".
+	Color string `yaml:"color"`
+	// Interp is how the color moves from this key to the next; empty is InterpLinear. InterpBezier is not allowed on color keys.
+	Interp Interp `yaml:"interp,omitempty"`
+}
+
+func keyFloat64(v float32) float64 {
+	f, err := strconv.ParseFloat(strconv.FormatFloat(float64(v), 'g', -1, 32), 64)
+	if err != nil {
+		return float64(v)
+	}
+	return f
 }
 
 func validateKeys(fieldPrefix, where string, keys []Key, minTime, maxTime float32) error {
@@ -284,7 +316,60 @@ func validateKeys(fieldPrefix, where string, keys []Key, minTime, maxTime float3
 			return loaderr.Errorf(kPath+".time", fmt.Sprintf("order keys in strictly increasing time order (after %v)", keys[i-1].Time), "resource: %s key %d time %v must be after the previous key's %v", where, i, k.Time, keys[i-1].Time)
 		}
 		if k.Interp != "" && !k.Interp.Valid() {
-			return loaderr.Errorf(kPath+".interp", `set interp to "linear", "step", "smooth", or a named ease such as "back_out" or "expo_out" (or omit it for linear)`, "resource: %s key %d has unknown interp %q", where, i, k.Interp)
+			return loaderr.Errorf(kPath+".interp", `set interp to "linear", "step", "smooth", "bezier", or a named ease such as "back_out" or "expo_out" (or omit it for linear)`, "resource: %s key %d has unknown interp %q", where, i, k.Interp)
+		}
+		if k.In != nil {
+			if !isFinite(k.In[0]) || !isFinite(k.In[1]) {
+				return loaderr.Errorf(kPath+".in", "set incoming Bezier handle [dt, dv] to finite numbers", "resource: %s key %d in handle must be finite", where, i)
+			}
+			if k.In[0] > 0 {
+				return loaderr.Errorf(kPath+".in", "set incoming Bezier handle dt <= 0 so the curve stays monotonic in time", "resource: %s key %d in handle dt %v must be <= 0", where, i, k.In[0])
+			}
+			if i > 0 {
+				dt := keyFloat64(k.Time) - keyFloat64(keys[i-1].Time)
+				if keyFloat64(k.In[0]) < -(dt + dt*1e-9) {
+					return loaderr.Errorf(kPath+".in", fmt.Sprintf("keep incoming Bezier handle dt within [-%g, 0]", dt), "resource: %s key %d in handle dt %v reaches before the previous key at %v", where, i, k.In[0], keys[i-1].Time)
+				}
+			}
+		}
+		if k.Out != nil {
+			if !isFinite(k.Out[0]) || !isFinite(k.Out[1]) {
+				return loaderr.Errorf(kPath+".out", "set outgoing Bezier handle [dt, dv] to finite numbers", "resource: %s key %d out handle must be finite", where, i)
+			}
+			if k.Out[0] < 0 {
+				return loaderr.Errorf(kPath+".out", "set outgoing Bezier handle dt >= 0 so the curve stays monotonic in time", "resource: %s key %d out handle dt %v must be >= 0", where, i, k.Out[0])
+			}
+			if i+1 < len(keys) {
+				dt := keyFloat64(keys[i+1].Time) - keyFloat64(k.Time)
+				if keyFloat64(k.Out[0]) > dt+dt*1e-9 {
+					return loaderr.Errorf(kPath+".out", fmt.Sprintf("keep outgoing Bezier handle dt within [0, %g]", dt), "resource: %s key %d out handle dt %v reaches past the next key at %v", where, i, k.Out[0], keys[i+1].Time)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validateColorKeys(fieldPrefix, where string, colors []ColorKey, minTime, maxTime float32) error {
+	if len(colors) == 0 {
+		return loaderr.Errorf(fieldPrefix, fmt.Sprintf("add at least one color key under %s", fieldPrefix), "resource: %s needs at least one color key", where)
+	}
+	for i, k := range colors {
+		cPath := fmt.Sprintf("%s[%d]", fieldPrefix, i)
+		if !isFinite(k.Time) {
+			return loaderr.Errorf(cPath+".time", "set color key time to a finite number", "resource: %s color key %d must have a finite time", where, i)
+		}
+		if k.Time < minTime || k.Time > maxTime {
+			return loaderr.Errorf(cPath+".time", fmt.Sprintf("set color key time within [%v, %v]", minTime, maxTime), "resource: %s color key %d time %v must be in [%v, %v]", where, i, k.Time, minTime, maxTime)
+		}
+		if i > 0 && k.Time <= colors[i-1].Time {
+			return loaderr.Errorf(cPath+".time", fmt.Sprintf("order color keys in strictly increasing time order (after %v)", colors[i-1].Time), "resource: %s color key %d time %v must be after the previous color key's %v", where, i, k.Time, colors[i-1].Time)
+		}
+		if _, err := core.ParseColor(k.Color); err != nil {
+			return loaderr.Errorf(cPath+".color", `set color to a valid CSS color such as "#ff4040" or "rgba(255, 64, 64, 1)"`, "resource: %s color key %d color %q: %w", where, i, k.Color, err)
+		}
+		if k.Interp != "" && (!k.Interp.Valid() || k.Interp == InterpBezier) {
+			return loaderr.Errorf(cPath+".interp", `set interp to "linear", "step", "smooth", or a named ease such as "back_out" (or omit it for linear)`, "resource: %s color key %d has unsupported interp %q", where, i, k.Interp)
 		}
 	}
 	return nil
@@ -329,6 +414,144 @@ func evalFrameKeys(frames []FrameKey, t float32) string {
 	return frames[i-1].Frame
 }
 
+// EvalBezierSegment evaluates a cubic Bezier segment of duration dt between values v0 and v1 at normalized time progress u in [0, 1], shaped by outgoing handle out (offset [dt, dv] from (0, v0)) and incoming handle in (offset [dt, dv] from (dt, v1)). Non-finite or out-of-range handle offsets are clamped so time stays monotonic, and degenerate zero-slope tangents fall back to bisection.
+func EvalBezierSegment(dt, v0, v1 float64, out, in *[2]float32, u float64) float64 {
+	if math.IsNaN(u) || u <= 0 {
+		return v0
+	}
+	if u >= 1 {
+		return v1
+	}
+	if math.IsNaN(dt) || math.IsInf(dt, 0) || dt <= 0 {
+		return v0 + (v1-v0)*u
+	}
+	var outT, outV, inT, inV float64
+	if out != nil {
+		if isFinite(out[0]) {
+			outT = keyFloat64(out[0])
+		}
+		if isFinite(out[1]) {
+			outV = keyFloat64(out[1])
+		}
+	}
+	if in != nil {
+		if isFinite(in[0]) {
+			inT = keyFloat64(in[0])
+		}
+		if isFinite(in[1]) {
+			inV = keyFloat64(in[1])
+		}
+	}
+	x1 := min(max(outT/dt, 0), 1)
+	x2 := min(max(1+inT/dt, 0), 1)
+	y0 := v0
+	y1 := v0 + outV
+	y2 := v1 + inV
+	y3 := v1
+
+	// Solve X(s) = u on [0, 1]. Because 0 <= x1, x2 <= 1, X(s) is monotonically non-decreasing with X(0) = 0 and X(1) = 1.
+	lo, hi := 0.0, 1.0
+	s := u
+	for range 12 {
+		x := bezierCubic(0, x1, x2, 1, s)
+		err := x - u
+		if math.Abs(err) <= 1e-12 {
+			break
+		}
+		if err < 0 {
+			lo = s
+		} else {
+			hi = s
+		}
+		dx := bezierCubicDeriv(0, x1, x2, 1, s)
+		if dx > 1e-12 {
+			next := s - err/dx
+			if next > lo && next < hi {
+				s = next
+				continue
+			}
+		}
+		s = 0.5 * (lo + hi)
+	}
+	if math.Abs(bezierCubic(0, x1, x2, 1, s)-u) > 1e-9 {
+		for range 52 {
+			mid := 0.5 * (lo + hi)
+			x := bezierCubic(0, x1, x2, 1, mid)
+			if math.Abs(x-u) <= 1e-12 {
+				s = mid
+				break
+			}
+			if x < u {
+				lo = mid
+			} else {
+				hi = mid
+			}
+			s = mid
+		}
+	}
+	return bezierCubic(y0, y1, y2, y3, s)
+}
+
+func bezierCubic(p0, p1, p2, p3, s float64) float64 {
+	omt := 1 - s
+	return omt*omt*omt*p0 + 3*omt*omt*s*p1 + 3*omt*s*s*p2 + s*s*s*p3
+}
+
+func bezierCubicDeriv(p0, p1, p2, p3, s float64) float64 {
+	omt := 1 - s
+	return 3*omt*omt*(p1-p0) + 6*omt*s*(p2-p1) + 3*s*s*(p3-p2)
+}
+
+// LerpColor mixes each 8-bit RGBA channel of a and b at progress u, clamping each channel to [0, 255] so overshooting eases stay valid.
+func LerpColor(a, b core.Color, u float64) core.Color {
+	if math.IsNaN(u) {
+		return a
+	}
+	var out core.Color
+	for shift := 0; shift < 32; shift += 8 {
+		ca := float64((a >> shift) & 0xff)
+		cb := float64((b >> shift) & 0xff)
+		if ca == cb {
+			out |= core.Color(uint32(ca)) << shift
+			continue
+		}
+		v := math.Round(ca + (cb-ca)*u)
+		if v < 0 {
+			v = 0
+		} else if v > 255 {
+			v = 255
+		}
+		out |= core.Color(uint32(v)) << shift
+	}
+	return out
+}
+
+// evalColorKeys returns the color at t, holding the first and last colors beyond the ends and interpolating according to each key's Interp.
+func evalColorKeys(colors []ColorKey, t float32) core.Color {
+	n := len(colors)
+	if n == 0 {
+		return 0
+	}
+	parse := func(i int) core.Color {
+		c, _ := core.ParseColor(colors[i].Color)
+		return c
+	}
+	if t <= colors[0].Time || math.IsNaN(float64(t)) {
+		return parse(0)
+	}
+	if t >= colors[n-1].Time {
+		return parse(n - 1)
+	}
+	i := sort.Search(n, func(i int) bool { return colors[i].Time > t })
+	a, b := colors[i-1], colors[i]
+	ca, cb := parse(i-1), parse(i)
+	if a.Interp == InterpStep {
+		return ca
+	}
+	u := float64(t-a.Time) / float64(b.Time-a.Time)
+	return LerpColor(ca, cb, a.Interp.Eval(u))
+}
+
 // evalKeys returns the value of keys at t, holding the first and last values beyond the ends.
 func evalKeys(keys []Key, t float32) float32 {
 	n := len(keys)
@@ -347,7 +570,11 @@ func evalKeys(keys []Key, t float32) float32 {
 	if a.Interp == InterpStep {
 		return a.Value
 	}
-	u := float64(t-a.Time) / float64(b.Time-a.Time)
+	dt := float64(b.Time - a.Time)
+	u := float64(t-a.Time) / dt
+	if a.Interp == InterpBezier {
+		return float32(EvalBezierSegment(keyFloat64(b.Time)-keyFloat64(a.Time), keyFloat64(a.Value), keyFloat64(b.Value), a.Out, b.In, u))
+	}
 	e := a.Interp.Eval(u)
 	return float32(float64(a.Value) + (float64(b.Value)-float64(a.Value))*e)
 }
@@ -430,21 +657,28 @@ type Event struct {
 	Args map[string]any `yaml:"args,omitempty"`
 }
 
-// Track keys one property of one target over an Animation's length: numeric values in Keys or discrete sprite frames in Frames.
+// Track keys one property of one target over an Animation's length: numeric values in Keys, discrete sprite frames in Frames, or RGBA colors in Colors.
 type Track struct {
 	// Target names the object the track drives, such as the ID of an object in a scene (animclip binds it that way); empty is the object the clip plays on.
 	Target string `yaml:"target,omitempty"`
-	// Property names the property, such as "x", "rotation", "alpha" or "sprite.frame".
+	// Property names the property, such as "x", "rotation", "alpha", "tint" or "sprite.frame".
 	Property string `yaml:"property"`
-	// Keys are the track's numeric keys, with times from 0 to the clip's Length. A track sets either Keys or Frames, not both.
+	// Keys are the track's numeric keys, with times from 0 to the clip's Length. A track sets one of Keys, Frames or Colors.
 	Keys []Key `yaml:"keys,omitempty"`
-	// Frames are the track's discrete sprite frame keys, with times from 0 to the clip's Length, stepping without interpolation. A track sets either Keys or Frames, not both.
+	// Frames are the track's discrete sprite frame keys, with times from 0 to the clip's Length, stepping without interpolation. A track sets one of Keys, Frames or Colors.
 	Frames []FrameKey `yaml:"frames,omitempty"`
+	// Colors are the track's color keys, with times from 0 to the clip's Length. A track sets one of Keys, Frames or Colors.
+	Colors []ColorKey `yaml:"colors,omitempty"`
 }
 
-// IsFrameTrack reports whether tr holds discrete sprite frame keys rather than numeric keys.
+// IsFrameTrack reports whether tr holds discrete sprite frame keys rather than numeric or color keys.
 func (tr *Track) IsFrameTrack() bool {
 	return tr != nil && len(tr.Frames) > 0
+}
+
+// IsColorTrack reports whether tr holds color keys rather than numeric or sprite frame keys.
+func (tr *Track) IsColorTrack() bool {
+	return tr != nil && len(tr.Colors) > 0
 }
 
 // Kind returns KindAnimation.
@@ -478,11 +712,19 @@ func (a *Animation) Validate() error {
 		if len(tr.Keys) > 0 && len(tr.Frames) > 0 {
 			return loaderr.Errorf(tPath, "use either keys (numeric track) or frames (sprite frame track) on a track, not both", "resource: %s cannot have both keys and frames", where)
 		}
-		if len(tr.Frames) > 0 {
+		if len(tr.Colors) > 0 && (len(tr.Keys) > 0 || len(tr.Frames) > 0) {
+			return loaderr.Errorf(tPath, "use only one of keys (numeric track), frames (sprite frame track) or colors (color track) on a track", "resource: %s cannot combine colors with keys or frames", where)
+		}
+		switch {
+		case len(tr.Frames) > 0:
 			if err := validateFrameKeys(tPath+".frames", where, tr.Frames, 0, a.Length); err != nil {
 				return err
 			}
-		} else {
+		case len(tr.Colors) > 0:
+			if err := validateColorKeys(tPath+".colors", where, tr.Colors, 0, a.Length); err != nil {
+				return err
+			}
+		default:
 			if err := validateKeys(tPath+".keys", where, tr.Keys, 0, a.Length); err != nil {
 				return err
 			}
@@ -500,8 +742,16 @@ func (a *Animation) Validate() error {
 			return loaderr.Errorf(ePath+".time", fmt.Sprintf("order events in non-decreasing time order (at or after %v)", a.Events[i-1].Time), "resource: animation event %d time %v must not be before the previous event's %v", i, ev.Time, a.Events[i-1].Time)
 		}
 		for _, name := range slices.Sorted(maps.Keys(ev.Args)) {
-			switch ev.Args[name].(type) {
-			case string, bool, int, int64, uint64, float64:
+			switch v := ev.Args[name].(type) {
+			case string, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+			case float32:
+				if !isFinite(v) {
+					return loaderr.Errorf(ePath+".args."+name, "set the argument to a finite number", "resource: animation event %d argument %q must be finite, not %v", i, name, v)
+				}
+			case float64:
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					return loaderr.Errorf(ePath+".args."+name, "set the argument to a finite number", "resource: animation event %d argument %q must be finite, not %v", i, name, v)
+				}
 			default:
 				return loaderr.Errorf(ePath+".args."+name, "set the argument to a string, number or boolean", "resource: animation event %d argument %q must be a scalar, not %T", i, name, ev.Args[name])
 			}
@@ -582,6 +832,21 @@ func (a *Animation) SampleFrames(t float32, set func(target, property, frame str
 	}
 }
 
+// SampleColors evaluates every color track at play time t (mapped through ClipTime) and calls set with each track's target, property and color, in track order.
+func (a *Animation) SampleColors(t float32, set func(target, property string, color core.Color)) {
+	if a == nil || set == nil {
+		return
+	}
+	ct := a.ClipTime(t)
+	for i := range a.Tracks {
+		tr := &a.Tracks[i]
+		if len(tr.Colors) == 0 {
+			continue
+		}
+		set(tr.Target, tr.Property, evalColorKeys(tr.Colors, ct))
+	}
+}
+
 // Eval returns the numeric track's value at clip time t, holding the first and last keys' values before and after them.
 func (tr *Track) Eval(t float32) float32 {
 	if tr == nil {
@@ -596,4 +861,12 @@ func (tr *Track) EvalFrame(t float32) string {
 		return ""
 	}
 	return evalFrameKeys(tr.Frames, t)
+}
+
+// EvalColor returns the color track's interpolated color at clip time t, holding the first and last colors before and after them.
+func (tr *Track) EvalColor(t float32) core.Color {
+	if tr == nil {
+		return 0
+	}
+	return evalColorKeys(tr.Colors, t)
 }
