@@ -3656,15 +3656,16 @@ rooms:
 version: 1
 seed: 7
 steps:
+  - id: scatter
+    sampler: poisson
+    minDistance: 2
   - id: trees
-    sampler: grid
-    spacing: 2
-    count: 6
+    filter: subtract
+    input: scatter
+    shapes:
+      - circle: {x: 10, "y": 10, radius: 4}
+    rotation: [0, 360]
     prefab: tree
-  - id: lamps
-    sampler: grid
-    spacing: 4
-    prefab: lamp
 ```
 
 <!-- format: vn -->

@@ -4,65 +4,138 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
-	"github.com/nsgo-dev/game/pkg/random"
 	"go.yaml.in/yaml/v3"
 )
 
-const fixPlacement = "write the placement file as version: 1 YAML with a seed and grid steps"
+const fixPlacement = "write the placement file as version: 1 YAML with a seed and sampler or filter steps"
 
 // PlacementVersion is the placement file schema version this package reads and writes.
 const PlacementVersion = 1
 
-// SamplerGrid is the sampler name of a step that places points on a regular lattice of cells.
-const SamplerGrid = "grid"
+// Sampler names: a step with one of these as its sampler creates a point set.
+const (
+	// SamplerGrid places points on a regular lattice of cells over the area.
+	SamplerGrid = "grid"
+	// SamplerPoisson fills the area with points no closer than the step's minDistance to each other (Poisson disk sampling).
+	SamplerPoisson = "poisson"
+	// SamplerShape places count random points inside the union of the step's shapes, optionally no closer than minDistance to each other.
+	SamplerShape = "shape"
+)
 
-// Placement is a procedural placement file, usually named *.placement.yaml: an ordered list of steps that each sample points over an area and name the prefab to spawn at them, for example:
+// Filter names: a step with one of these as its filter reads the point set of an earlier step named by input and keeps some of its points.
+const (
+	// FilterDensity keeps each point with probability density, scaled by seeded noise when noiseFrequency is set.
+	FilterDensity = "density"
+	// FilterDistanceTo keeps the points whose nearest point in the set named by to lies between minDistance and maxDistance.
+	FilterDistanceTo = "distanceTo"
+	// FilterSubtract drops the points inside any of the step's shapes.
+	FilterSubtract = "subtract"
+)
+
+// Placement is a procedural placement file, usually named *.placement.yaml: an ordered list of steps that each write a named point set, either by sampling an area or shapes or by filtering an earlier step's set, and optionally transform its points and name the prefabs to spawn at them, for example:
 //
 //	version: 1
 //	seed: 7
 //	steps:
+//	  - id: scatter
+//	    sampler: poisson
+//	    minDistance: 2
 //	  - id: trees
-//	    sampler: grid
-//	    spacing: 2
-//	    count: 8
+//	    filter: subtract
+//	    input: scatter
+//	    shapes:
+//	      - circle: {x: 10, y: 10, radius: 4}
+//	    rotation: [0, 360]
 //	    prefab: tree
 //
-// Grid is the only sampler so far. Points runs the steps over an area of cells.
+// Points runs the steps over an area.
 type Placement struct {
 	// Version is the schema version; it must equal PlacementVersion.
 	Version int `yaml:"version"`
 	// Seed seeds every step's random stream. Each step forks its own stream from Seed by its ID, so adding, removing or reordering steps leaves the points of the others unchanged.
 	Seed uint64 `yaml:"seed"`
-	// Steps lists the steps in the order Points runs them.
+	// Steps lists the steps in the order Points runs them. A step may read only the sets of steps before it.
 	Steps []PlacementStep `yaml:"steps"`
 }
 
-// PlacementStep is one step of a Placement.
+// PlacementStep is one step of a Placement. It has exactly one of Sampler and Filter; each field below names the samplers and filters that read it, and a field set on a step that does not read it is refused.
 type PlacementStep struct {
-	// ID names the step; it must be non-empty and unique. It prefixes the IDs of the step's points and names the step's random stream.
+	// ID names the step and the point set it writes; it must be non-empty and unique. It prefixes the IDs of the step's points and names the step's random stream.
 	ID string `yaml:"id"`
-	// Sampler selects how the step samples points; it must be SamplerGrid.
-	Sampler string `yaml:"sampler"`
-	// Spacing is the distance in cells between neighboring lattice points of a grid step, at least 1; 0 means 1.
+	// Sampler selects how the step samples points: SamplerGrid, SamplerPoisson or SamplerShape.
+	Sampler string `yaml:"sampler,omitempty"`
+	// Filter selects how the step filters the set named by Input: FilterDensity, FilterDistanceTo or FilterSubtract.
+	Filter string `yaml:"filter,omitempty"`
+	// Input names the earlier step whose set a filter reads; filters only, required.
+	Input string `yaml:"input,omitempty"`
+	// To names the earlier step whose set FilterDistanceTo measures distances to; required there.
+	To string `yaml:"to,omitempty"`
+	// Spacing is the distance in cells between neighboring lattice points of a grid step, at least 1; 0 means 1. Grid only.
 	Spacing int `yaml:"spacing,omitempty"`
-	// Count, when positive, keeps that many lattice points chosen at random from the step's stream; 0 keeps every lattice point, and a Count above the number of lattice points keeps them all.
+	// Count is how many points to keep or place. A grid step keeps Count of its lattice points chosen at random (0 keeps all, and a Count above the lattice size keeps all); a shape step places Count points and requires it.
 	Count int `yaml:"count,omitempty"`
-	// Prefab names the prefab to spawn at each of the step's points; it must be non-empty.
+	// MinDistance is a distance in cells: the minimum spacing between a poisson step's points (required, positive), an optional minimum spacing between a shape step's points, or the distance below which FilterDistanceTo drops a point.
+	MinDistance float64 `yaml:"minDistance,omitempty"`
+	// MaxDistance is the distance above which FilterDistanceTo drops a point; 0 means no limit. FilterDistanceTo needs MinDistance or MaxDistance.
+	MaxDistance float64 `yaml:"maxDistance,omitempty"`
+	// Shapes are the areas a shape step samples inside (their union) or a subtract filter removes points from; required by both.
+	Shapes []PlacementShape `yaml:"shapes,omitempty"`
+	// Density is the probability in (0, 1] that FilterDensity keeps a point; required there.
+	Density float64 `yaml:"density,omitempty"`
+	// NoiseFrequency, when positive, scales FilterDensity's probability at each point by seeded simplex noise sampled at the point times NoiseFrequency and mapped to [0, 1], so points thin out in patches instead of evenly.
+	NoiseFrequency float64 `yaml:"noiseFrequency,omitempty"`
+	// Rotation is a [min, max] range in degrees; each point of the step gets a rotation drawn uniformly from it. Any step.
+	Rotation []float64 `yaml:"rotation,omitempty,flow"`
+	// Scale is a [min, max] range of positive factors; each point of the step gets a scale drawn uniformly from it. Any step.
+	Scale []float64 `yaml:"scale,omitempty,flow"`
+	// Jitter moves each point of the step by a random offset inside a circle of this radius in cells. Any step.
+	Jitter float64 `yaml:"jitter,omitempty"`
+	// Prefab names the one prefab to spawn at each of the step's points. A step with Prefab or Spawn adds its points to Points' result; a step with neither only feeds later steps.
+	Prefab string `yaml:"prefab,omitempty"`
+	// Spawn is a weighted list of prefabs; each point spawns one of them, chosen at random by weight. It replaces Prefab when a step spawns more than one kind.
+	Spawn []PlacementSpawn `yaml:"spawn,omitempty"`
+}
+
+// PlacementShape is a circle or a polygon in cell coordinates; exactly one of its fields is set.
+type PlacementShape struct {
+	// Circle is a disc.
+	Circle *PlacementCircle `yaml:"circle,omitempty,flow"`
+	// Polygon lists at least three [x, y] vertices of a simple polygon, in either winding; a point is inside by the even-odd rule.
+	Polygon [][2]float64 `yaml:"polygon,omitempty,flow"`
+}
+
+// PlacementCircle is a disc of Radius centered on X, Y.
+type PlacementCircle struct {
+	X      float64 `yaml:"x"`
+	Y      float64 `yaml:"y"`
+	Radius float64 `yaml:"radius"`
+}
+
+// PlacementSpawn is one entry of a step's weighted spawn list.
+type PlacementSpawn struct {
+	// Prefab names the prefab; it must be non-empty.
 	Prefab string `yaml:"prefab"`
+	// Weight is the entry's relative chance, a positive number; 0 or absent means 1.
+	Weight float64 `yaml:"weight,omitempty"`
 }
 
 // PlacementPoint is one point a Placement step produced.
 type PlacementPoint struct {
 	// X and Y are the point's position in cells.
 	X, Y float32
+	// Rotation is the point's rotation in degrees; 0 unless a step set Rotation.
+	Rotation float32
+	// Scale is the point's uniform scale; 1 unless a step set Scale.
+	Scale float32
 	// ID identifies the point: the step's ID, a dash and the point's index within the step, such as "trees-3".
 	ID string
 	// Step is the ID of the step that produced the point.
 	Step string
-	// Prefab is the prefab of the step that produced the point.
+	// Prefab is the prefab to spawn at the point.
 	Prefab string
 }
 
@@ -116,7 +189,7 @@ func EncodePlacement(p *Placement) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// Validate checks p against the version 1 schema: the version, at least one step, unique non-empty step IDs, a known sampler, a non-negative spacing and count, and a non-empty prefab.
+// Validate checks p against the version 1 schema: the version, at least one step and one that spawns, unique non-empty step IDs, exactly one known sampler or filter per step with the fields it reads and no others, inputs that name earlier steps, finite numbers in range, well-formed shapes, and either a prefab or a weighted spawn list of named prefabs.
 func (p *Placement) Validate() error {
 	if p.Version != PlacementVersion {
 		return loaderr.Errorf("version", fmt.Sprintf("set version to %d", PlacementVersion), "procgen: unsupported placement version %d (want %d)", p.Version, PlacementVersion)
@@ -125,7 +198,9 @@ func (p *Placement) Validate() error {
 		return loaderr.Errorf("steps", "add at least one step under steps", "procgen: placement has no steps")
 	}
 	seen := make(map[string]bool, len(p.Steps))
-	for i, s := range p.Steps {
+	spawns := false
+	for i := range p.Steps {
+		s := &p.Steps[i]
 		sPath := loaderr.Path("steps", i)
 		if s.ID == "" {
 			return loaderr.Errorf(loaderr.Join(sPath, "id"), "give the step a non-empty id", "procgen: placement step %d has no id", i)
@@ -133,54 +208,202 @@ func (p *Placement) Validate() error {
 		if seen[s.ID] {
 			return loaderr.Errorf(loaderr.Join(sPath, "id"), "give each step a unique id", "procgen: duplicate placement step %q", s.ID)
 		}
+		if err := s.validate(sPath, seen); err != nil {
+			return err
+		}
 		seen[s.ID] = true
-		if s.Sampler != SamplerGrid {
-			return loaderr.Errorf(loaderr.Join(sPath, "sampler"), fmt.Sprintf("set sampler to %s", SamplerGrid), "procgen: placement step %q has unknown sampler %q", s.ID, s.Sampler)
+		spawns = spawns || s.spawns()
+	}
+	if !spawns {
+		return loaderr.Errorf("steps", "give at least one step a prefab or a spawn list", "procgen: no placement step spawns anything")
+	}
+	return nil
+}
+
+func (s *PlacementStep) spawns() bool { return s.Prefab != "" || len(s.Spawn) > 0 }
+
+// stepField is one optional field of a step, with whether it is set, for refusing fields the step's sampler or filter does not read.
+type stepField struct {
+	name string
+	set  bool
+}
+
+func (s *PlacementStep) kindFields() []stepField {
+	return []stepField{
+		{"input", s.Input != ""},
+		{"to", s.To != ""},
+		{"spacing", s.Spacing != 0},
+		{"count", s.Count != 0},
+		{"minDistance", s.MinDistance != 0},
+		{"maxDistance", s.MaxDistance != 0},
+		{"shapes", len(s.Shapes) > 0},
+		{"density", s.Density != 0},
+		{"noiseFrequency", s.NoiseFrequency != 0},
+	}
+}
+
+// kindReads lists the kind-specific fields each sampler and filter reads.
+var kindReads = map[string][]string{
+	SamplerGrid:      {"spacing", "count"},
+	SamplerPoisson:   {"minDistance"},
+	SamplerShape:     {"shapes", "count", "minDistance"},
+	FilterDensity:    {"input", "density", "noiseFrequency"},
+	FilterDistanceTo: {"input", "to", "minDistance", "maxDistance"},
+	FilterSubtract:   {"input", "shapes"},
+}
+
+func (s *PlacementStep) validate(sPath string, earlier map[string]bool) error {
+	at := func(parts ...any) string { return loaderr.Join(sPath, parts...) }
+	errf := func(path, fix, format string, args ...any) error {
+		return loaderr.Errorf(path, fix, "procgen: placement step %q "+format, append([]any{s.ID}, args...)...)
+	}
+	var kind string
+	switch {
+	case s.Sampler != "" && s.Filter != "":
+		return errf(at("filter"), "keep either sampler or filter, not both", "has both a sampler and a filter")
+	case s.Sampler != "":
+		kind = s.Sampler
+		if kind != SamplerGrid && kind != SamplerPoisson && kind != SamplerShape {
+			return errf(at("sampler"), fmt.Sprintf("set sampler to %s, %s or %s", SamplerGrid, SamplerPoisson, SamplerShape), "has unknown sampler %q", kind)
 		}
-		if s.Spacing < 0 {
-			return loaderr.Errorf(loaderr.Join(sPath, "spacing"), "set spacing to 1 or more, or leave it out", "procgen: placement step %q spacing %d is negative", s.ID, s.Spacing)
+	case s.Filter != "":
+		kind = s.Filter
+		if kind != FilterDensity && kind != FilterDistanceTo && kind != FilterSubtract {
+			return errf(at("filter"), fmt.Sprintf("set filter to %s, %s or %s", FilterDensity, FilterDistanceTo, FilterSubtract), "has unknown filter %q", kind)
 		}
-		if s.Count < 0 {
-			return loaderr.Errorf(loaderr.Join(sPath, "count"), "set count to 1 or more, or leave it out to keep every point", "procgen: placement step %q count %d is negative", s.ID, s.Count)
+	default:
+		return errf(at("sampler"), "give the step a sampler, or a filter with an input", "has neither a sampler nor a filter")
+	}
+	reads := kindReads[kind]
+	for _, f := range s.kindFields() {
+		if f.set && !slices.Contains(reads, f.name) {
+			return errf(at(f.name), fmt.Sprintf("remove %s, which a %s step does not read", f.name, kind), "sets %s, which %s does not read", f.name, kind)
 		}
-		if s.Prefab == "" {
-			return loaderr.Errorf(loaderr.Join(sPath, "prefab"), "name the prefab to spawn", "procgen: placement step %q has no prefab", s.ID)
+	}
+	for _, f := range []struct {
+		name string
+		v    float64
+	}{{"minDistance", s.MinDistance}, {"maxDistance", s.MaxDistance}, {"density", s.Density}, {"noiseFrequency", s.NoiseFrequency}, {"jitter", s.Jitter}} {
+		if math.IsNaN(f.v) || math.IsInf(f.v, 0) || f.v < 0 {
+			return errf(at(f.name), fmt.Sprintf("set %s to a finite number of 0 or more", f.name), "%s %v is negative or not finite", f.name, f.v)
+		}
+	}
+	if s.Filter != "" {
+		if s.Input == "" {
+			return errf(at("input"), "name the earlier step whose points this filter reads", "has no input")
+		}
+		if !earlier[s.Input] {
+			return errf(at("input"), "name a step that comes before this one", "input %q is not an earlier step", s.Input)
+		}
+	}
+	if s.Spacing < 0 {
+		return errf(at("spacing"), "set spacing to 1 or more, or leave it out", "spacing %d is negative", s.Spacing)
+	}
+	if s.Count < 0 {
+		return errf(at("count"), "set count to 1 or more, or leave it out to keep every point", "count %d is negative", s.Count)
+	}
+	switch kind {
+	case SamplerPoisson:
+		if s.MinDistance == 0 {
+			return errf(at("minDistance"), "set minDistance to the spacing between points, above 0", "poisson sampler needs a minDistance above 0")
+		}
+	case SamplerShape:
+		if s.Count == 0 {
+			return errf(at("count"), "set count to the number of points to place inside the shapes", "shape sampler needs a count")
+		}
+	case FilterDensity:
+		if s.Density == 0 || s.Density > 1 {
+			return errf(at("density"), "set density to the chance of keeping a point, above 0 and at most 1", "density %v is not in (0, 1]", s.Density)
+		}
+	case FilterDistanceTo:
+		if s.To == "" {
+			return errf(at("to"), "name the earlier step to measure distances to", "has no to")
+		}
+		if !earlier[s.To] {
+			return errf(at("to"), "name a step that comes before this one", "to %q is not an earlier step", s.To)
+		}
+		if s.MinDistance == 0 && s.MaxDistance == 0 {
+			return errf(at("maxDistance"), "set minDistance, maxDistance or both", "distanceTo filter needs a minDistance or a maxDistance")
+		}
+		if s.MaxDistance != 0 && s.MaxDistance < s.MinDistance {
+			return errf(at("maxDistance"), "set maxDistance to at least minDistance", "maxDistance %v is below minDistance %v", s.MaxDistance, s.MinDistance)
+		}
+	}
+	if (kind == SamplerShape || kind == FilterSubtract) && len(s.Shapes) == 0 {
+		return errf(at("shapes"), "add at least one circle or polygon under shapes", "%s needs shapes", kind)
+	}
+	for j, sh := range s.Shapes {
+		if err := sh.validate(loaderr.Join(sPath, "shapes", j)); err != nil {
+			return err
+		}
+	}
+	if err := validRange(s.Rotation, false); err != "" {
+		return errf(at("rotation"), "write rotation as [min, max] degrees with min at most max", "rotation %s", err)
+	}
+	if err := validRange(s.Scale, true); err != "" {
+		return errf(at("scale"), "write scale as [min, max] with 0 < min <= max", "scale %s", err)
+	}
+	if s.Prefab != "" && len(s.Spawn) > 0 {
+		return errf(at("spawn"), "keep either prefab or spawn, not both", "has both a prefab and a spawn list")
+	}
+	for j, e := range s.Spawn {
+		if e.Prefab == "" {
+			return errf(at("spawn", j, "prefab"), "name the prefab to spawn", "spawn entry %d has no prefab", j)
+		}
+		if math.IsNaN(e.Weight) || math.IsInf(e.Weight, 0) || e.Weight < 0 {
+			return errf(at("spawn", j, "weight"), "set weight to a positive number, or leave it out for 1", "spawn entry %d weight %v is negative or not finite", j, e.Weight)
 		}
 	}
 	return nil
 }
 
-// Points runs p's steps over an area of width by height cells and returns their points: the steps' points in step order, and each step's points ordered by Y and then X. A grid step places a point at every cell whose coordinates are multiples of its spacing, then keeps Count of them chosen with a random.Stream forked from Seed by the step's ID, so the same file and area give the same points on every machine. An area with no cells gives no points.
-func (p *Placement) Points(width, height int) []PlacementPoint {
-	var out []PlacementPoint
-	if width <= 0 || height <= 0 {
-		return out
+// validRange reports what is wrong with an optional [min, max] range, or "" when it is absent or valid.
+func validRange(r []float64, positive bool) string {
+	if len(r) == 0 {
+		return ""
 	}
-	root := random.New(p.Seed)
-	for _, s := range p.Steps {
-		if s.Sampler != SamplerGrid {
-			continue
+	if len(r) != 2 {
+		return fmt.Sprintf("has %d values, want 2", len(r))
+	}
+	for _, v := range r {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return "is not finite"
 		}
-		spacing := max(s.Spacing, 1)
-		var cells [][2]int
-		for y := 0; y < height; y += spacing {
-			for x := 0; x < width; x += spacing {
-				cells = append(cells, [2]int{x, y})
+	}
+	if r[0] > r[1] {
+		return fmt.Sprintf("min %v is above max %v", r[0], r[1])
+	}
+	if positive && r[0] <= 0 {
+		return fmt.Sprintf("min %v is not above 0", r[0])
+	}
+	return ""
+}
+
+func (sh PlacementShape) validate(path string) error {
+	switch {
+	case sh.Circle != nil && len(sh.Polygon) > 0:
+		return loaderr.Errorf(path, "keep either circle or polygon in one shape entry", "procgen: placement shape has both a circle and a polygon")
+	case sh.Circle != nil:
+		c := sh.Circle
+		for _, v := range []float64{c.X, c.Y, c.Radius} {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return loaderr.Errorf(loaderr.Join(path, "circle"), "use finite numbers", "procgen: placement circle is not finite")
 			}
 		}
-		if s.Count > 0 && s.Count < len(cells) {
-			random.Shuffle(root.Fork(s.ID), cells)
-			cells = cells[:s.Count]
-			slices.SortFunc(cells, func(a, b [2]int) int {
-				if a[1] != b[1] {
-					return a[1] - b[1]
-				}
-				return a[0] - b[0]
-			})
+		if c.Radius <= 0 {
+			return loaderr.Errorf(loaderr.Join(path, "circle", "radius"), "set radius above 0", "procgen: placement circle radius %v is not above 0", c.Radius)
 		}
-		for i, c := range cells {
-			out = append(out, PlacementPoint{X: float32(c[0]), Y: float32(c[1]), ID: fmt.Sprintf("%s-%d", s.ID, i), Step: s.ID, Prefab: s.Prefab})
+	case len(sh.Polygon) > 0:
+		if len(sh.Polygon) < 3 {
+			return loaderr.Errorf(loaderr.Join(path, "polygon"), "list at least three [x, y] vertices", "procgen: placement polygon has %d vertices, want at least 3", len(sh.Polygon))
 		}
+		for _, v := range sh.Polygon {
+			if math.IsNaN(v[0]) || math.IsInf(v[0], 0) || math.IsNaN(v[1]) || math.IsInf(v[1], 0) {
+				return loaderr.Errorf(loaderr.Join(path, "polygon"), "use finite numbers", "procgen: placement polygon vertex is not finite")
+			}
+		}
+	default:
+		return loaderr.Errorf(path, "give the shape a circle or a polygon", "procgen: placement shape is empty")
 	}
-	return out
+	return nil
 }

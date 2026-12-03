@@ -29,7 +29,7 @@ func TestFormatConformance(t *testing.T) {
 		formattest.Run(t, formattest.Format[*procgen.Placement]{
 			Decode: procgen.ParsePlacement,
 			Encode: procgen.EncodePlacement,
-			Files:  []string{"testdata/canonical/forest.placement.yaml"},
+			Files:  []string{"testdata/canonical/forest.placement.yaml", "testdata/canonical/village.placement.yaml"},
 			Doc:    "procgen#placement",
 		})
 	})

@@ -207,33 +207,66 @@ lvl, err := procgen.GenerateRooms(random.New(seed), procgen.RoomsConfig{
 
 ## Procedural placement
 
-A placement file (`*.placement.yaml`) lists steps that each sample points over an area and name the prefab to spawn at them:
+A placement file (`*.placement.yaml`) is an ordered list of steps. Each step writes a point set named by its `id`: a sampler step samples the area or shapes, and a filter step keeps some of the points of an earlier step named by `input`. Any step may also rotate, scale and jitter its points, and a step with a `prefab` or a weighted `spawn` list adds its points to the result; a step with neither only feeds later steps:
 
 ```yaml
 version: 1
-seed: 7
+seed: 42
 steps:
-  - id: trees
-    sampler: grid
-    spacing: 2
-    count: 6
-    prefab: tree
-  - id: lamps
-    sampler: grid
-    spacing: 4
+  - id: road
+    sampler: shape
+    count: 10
+    minDistance: 3
+    shapes:
+      - polygon: [[0, 9], [40, 9], [40, 11], [0, 11]]
     prefab: lamp
+  - id: scatter
+    sampler: poisson
+    minDistance: 2.5
+  - id: off-road
+    filter: distanceTo
+    input: scatter
+    to: road
+    minDistance: 3
+  - id: wild
+    filter: subtract
+    input: off-road
+    shapes:
+      - circle: {x: 30, "y": 25, radius: 6}
+  - id: trees
+    filter: density
+    input: wild
+    density: 0.8
+    noiseFrequency: 0.1
+    rotation: [0, 360]
+    scale: [0.8, 1.2]
+    jitter: 0.4
+    spawn:
+      - prefab: oak
+        weight: 3
+      - prefab: pine
 ```
 
-- `version` must be 1 (`PlacementVersion`), and unknown fields are refused.
-- Each step has a unique `id`, a `sampler`, and a `prefab`. `grid` (`SamplerGrid`) is the only sampler so far: it places a point at every cell whose coordinates are multiples of `spacing` (default 1). A positive `count` keeps that many of those points, chosen at random; without it every lattice point is kept.
-- Each step forks its own `random.Stream` from `seed` by its `id`, so adding, removing or reordering steps does not move the points of the others, and the same file and area give the same points on every machine.
+| Step | Reads | Does |
+| --- | --- | --- |
+| `sampler: grid` | `spacing`, `count` | A point at every cell whose coordinates are multiples of `spacing` (default 1); a positive `count` keeps that many, chosen at random |
+| `sampler: poisson` | `minDistance` | Fills the area with points no closer than `minDistance` to each other |
+| `sampler: shape` | `shapes`, `count`, `minDistance` | `count` random points inside the union of `shapes`, optionally no closer than `minDistance`; it stops short when the shapes are full |
+| `filter: density` | `input`, `density`, `noiseFrequency` | Keeps each point with probability `density`, scaled by seeded simplex noise mapped to 0–1 when `noiseFrequency` is set |
+| `filter: distanceTo` | `input`, `to`, `minDistance`, `maxDistance` | Keeps the points whose nearest point in `to` is at least `minDistance` and at most `maxDistance` away |
+| `filter: subtract` | `input`, `shapes` | Drops the points inside any of `shapes` |
+
+- `version` must be 1 (`PlacementVersion`). Unknown fields, a field the step's sampler or filter does not read, and an `input` or `to` that is not an earlier step are refused.
+- A shape is a `circle` (`x`, `y`, `radius`) or a `polygon` of at least three `[x, y]` vertices, inside by the even-odd rule. Coordinates and distances are in cells. Grid and poisson steps sample the area passed to `Points`; shape steps sample their shapes wherever they lie.
+- `rotation` and `scale` are `[min, max]` ranges drawn per point (degrees, and positive factors), and `jitter` moves each point by a random offset inside a circle of that radius. A `spawn` entry's `weight` defaults to 1.
+- Each step forks its own `random.Stream` from `seed` by its `id`, and forks that stream again for sampling, density, transform and spawn, so adding, removing or reordering steps does not move the points of the others, adding a transform or a spawn list does not move a step's points, and the same file and area give bit-identical points on every machine, amd64 and arm64 alike.
 
 ```go
 p, err := procgen.ParsePlacement(data)
-points := p.Points(width, height) // []PlacementPoint{X, Y, ID, Step, Prefab}
+points := p.Points(width, height) // []PlacementPoint{X, Y, Rotation, Scale, ID, Step, Prefab}
 ```
 
-`Points` returns the steps' points in step order, each step's ordered by Y and then X, with IDs such as `trees-0`. Spawning the prefabs is up to the game. `ParsePlacement` and `EncodePlacement` round-trip canonical 2-space YAML byte for byte.
+`Points` returns the spawning steps' points in step order, each step's ordered by Y and then X, with IDs such as `trees-0`. Spawning the prefabs is up to the game. `ParsePlacement` and `EncodePlacement` round-trip canonical 2-space YAML byte for byte.
 
 ## Seeds
 

@@ -1,0 +1,41 @@
+version: 1
+seed: 42
+steps:
+  - id: road
+    sampler: shape
+    count: 10
+    minDistance: 3
+    shapes:
+      - polygon: [[0, 9], [40, 9], [40, 11], [0, 11]]
+    prefab: lamp
+  - id: scatter
+    sampler: poisson
+    minDistance: 2.5
+  - id: off-road
+    filter: distanceTo
+    input: scatter
+    to: road
+    minDistance: 3
+  - id: wild
+    filter: subtract
+    input: off-road
+    shapes:
+      - circle: {x: 30, "y": 25, radius: 6}
+  - id: trees
+    filter: density
+    input: wild
+    density: 0.8
+    noiseFrequency: 0.1
+    rotation: [0, 360]
+    scale: [0.8, 1.2]
+    jitter: 0.4
+    spawn:
+      - prefab: oak
+        weight: 3
+      - prefab: pine
+  - id: roadside-rocks
+    filter: distanceTo
+    input: scatter
+    to: road
+    maxDistance: 2
+    prefab: rock

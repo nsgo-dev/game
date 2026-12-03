@@ -207,33 +207,66 @@ lvl, err := procgen.GenerateRooms(random.New(seed), procgen.RoomsConfig{
 
 ## 程序化放置
 
-放置文件（`*.placement.yaml`）列出若干步骤，每个步骤在一块区域上采样点，并指定在这些点上生成的 prefab：
+放置文件（`*.placement.yaml`）是一串有序的步骤。每个步骤写出一个以其 `id` 命名的点集：采样步骤在区域或形状上采样，过滤步骤从 `input` 指定的某个先前步骤的点集中保留一部分点。任何步骤都可以旋转、缩放和抖动自己的点；带 `prefab` 或带权重 `spawn` 列表的步骤会把它的点加入结果，两者都没有的步骤只供后续步骤读取：
 
 ```yaml
 version: 1
-seed: 7
+seed: 42
 steps:
-  - id: trees
-    sampler: grid
-    spacing: 2
-    count: 6
-    prefab: tree
-  - id: lamps
-    sampler: grid
-    spacing: 4
+  - id: road
+    sampler: shape
+    count: 10
+    minDistance: 3
+    shapes:
+      - polygon: [[0, 9], [40, 9], [40, 11], [0, 11]]
     prefab: lamp
+  - id: scatter
+    sampler: poisson
+    minDistance: 2.5
+  - id: off-road
+    filter: distanceTo
+    input: scatter
+    to: road
+    minDistance: 3
+  - id: wild
+    filter: subtract
+    input: off-road
+    shapes:
+      - circle: {x: 30, "y": 25, radius: 6}
+  - id: trees
+    filter: density
+    input: wild
+    density: 0.8
+    noiseFrequency: 0.1
+    rotation: [0, 360]
+    scale: [0.8, 1.2]
+    jitter: 0.4
+    spawn:
+      - prefab: oak
+        weight: 3
+      - prefab: pine
 ```
 
-- `version` 必须为 1（`PlacementVersion`），未知字段会被拒绝。
-- 每个步骤有唯一的 `id`、一个 `sampler` 和一个 `prefab`。目前只有 `grid`（`SamplerGrid`）一种采样器：它在坐标为 `spacing`（默认 1）整数倍的每个格子上放一个点。`count` 为正数时，从这些点中随机保留这么多个；不写时保留全部格点。
-- 每个步骤按自己的 `id` 从 `seed` 派生独立的 `random.Stream`，因此增加、删除或调整步骤顺序不会移动其他步骤的点，同一文件和区域在任何机器上都得到相同的点。
+| 步骤 | 读取字段 | 作用 |
+| --- | --- | --- |
+| `sampler: grid` | `spacing`、`count` | 在坐标为 `spacing`（默认 1）整数倍的每个格子上放一个点；`count` 为正数时随机保留这么多个 |
+| `sampler: poisson` | `minDistance` | 用彼此距离不小于 `minDistance` 的点填满区域 |
+| `sampler: shape` | `shapes`、`count`、`minDistance` | 在 `shapes` 的并集内随机放 `count` 个点，可选地保持不小于 `minDistance` 的间距；形状放满时会少于 `count` |
+| `filter: density` | `input`、`density`、`noiseFrequency` | 以概率 `density` 保留每个点；设置 `noiseFrequency` 时再乘以映射到 0–1 的带种子 simplex 噪声 |
+| `filter: distanceTo` | `input`、`to`、`minDistance`、`maxDistance` | 保留到 `to` 中最近点的距离不小于 `minDistance` 且不大于 `maxDistance` 的点 |
+| `filter: subtract` | `input`、`shapes` | 去掉落在任一 `shapes` 内的点 |
+
+- `version` 必须为 1（`PlacementVersion`）。未知字段、步骤的采样器或过滤器不读取的字段，以及不是先前步骤的 `input` 或 `to` 都会被拒绝。
+- 形状是 `circle`（`x`、`y`、`radius`）或至少三个 `[x, y]` 顶点的 `polygon`，按奇偶规则判断内部。坐标与距离以格为单位。grid 与 poisson 步骤在传给 `Points` 的区域上采样；shape 步骤在形状所在的位置采样。
+- `rotation` 与 `scale` 是逐点抽取的 `[min, max]` 范围（分别为角度和正的缩放系数），`jitter` 把每个点在该半径的圆内随机偏移。`spawn` 条目的 `weight` 默认为 1。
+- 每个步骤按自己的 `id` 从 `seed` 派生独立的 `random.Stream`，再为采样、密度、变换和生成各派生一次，因此增加、删除或调整步骤顺序不会移动其他步骤的点，给步骤加上变换或生成列表不会移动它的点，同一文件和区域在任何机器上（amd64 与 arm64 一样）都得到逐位相同的点。
 
 ```go
 p, err := procgen.ParsePlacement(data)
-points := p.Points(width, height) // []PlacementPoint{X, Y, ID, Step, Prefab}
+points := p.Points(width, height) // []PlacementPoint{X, Y, Rotation, Scale, ID, Step, Prefab}
 ```
 
-`Points` 按步骤顺序返回各步骤的点，每个步骤内部先按 Y 再按 X 排序，ID 形如 `trees-0`。生成 prefab 由游戏自己完成。`ParsePlacement` 与 `EncodePlacement` 以规范的 2 空格缩进 YAML 逐字节往返。
+`Points` 按步骤顺序返回生成步骤的点，每个步骤内部先按 Y 再按 X 排序，ID 形如 `trees-0`。生成 prefab 由游戏自己完成。`ParsePlacement` 与 `EncodePlacement` 以规范的 2 空格缩进 YAML 逐字节往返。
 
 ## 种子
 

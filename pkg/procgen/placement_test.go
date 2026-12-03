@@ -90,12 +90,12 @@ func TestParsePlacementErrors(t *testing.T) {
 	cases := []struct {
 		name, data, field string
 	}{
-		{"unknown sampler", "version: 1\nsteps:\n  - id: a\n    sampler: poisson\n    prefab: p\n", "steps[0].sampler"},
+		{"unknown sampler", "version: 1\nsteps:\n  - id: a\n    sampler: hexagon\n    prefab: p\n", "steps[0].sampler"},
 		{"duplicate id", "version: 1\nsteps:\n  - id: a\n    sampler: grid\n    prefab: p\n  - id: a\n    sampler: grid\n    prefab: p\n", "steps[1].id"},
 		{"missing id", "version: 1\nsteps:\n  - sampler: grid\n    prefab: p\n", "steps[0].id"},
 		{"negative spacing", "version: 1\nsteps:\n  - id: a\n    sampler: grid\n    spacing: -1\n    prefab: p\n", "steps[0].spacing"},
 		{"negative count", "version: 1\nsteps:\n  - id: a\n    sampler: grid\n    count: -2\n    prefab: p\n", "steps[0].count"},
-		{"missing prefab", "version: 1\nsteps:\n  - id: a\n    sampler: grid\n", "steps[0].prefab"},
+		{"missing prefab", "version: 1\nsteps:\n  - id: a\n    sampler: grid\n", "steps"},
 		{"no steps", "version: 1\nsteps: []\n", "steps"},
 	}
 	for _, c := range cases {

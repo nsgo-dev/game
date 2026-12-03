@@ -125,7 +125,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/worldmap` | Experimental | YAML room maps, saved discovery/markers, minimap and world map |
 | `game/pkg/fog` | Experimental | Per-team shadowcast fog of war, explored vs visible cells, map overlay, JSON saves |
 | `game/pkg/rts` | Experimental | Flow fields, `Crowd` separation, YAML formations, box selection and control groups |
-| `game/pkg/procgen` | Experimental | Seeded BSP rooms, cellular-automata caves and wave function collapse from YAML rules |
+| `game/pkg/procgen` | Experimental | Seeded BSP rooms, cellular-automata caves and wave function collapse from YAML rules, and YAML placement pipelines that sample, filter and spawn prefabs |
 | `game/pkg/rhythm` | Experimental | YAML beat maps, audio-clock music timing and per-device A/V latency calibration |
 | `game/pkg/undo` | Experimental | Reversible moves with unlimited undo/redo/`Seek` and YAML `Log` |
 | `game/pkg/fighting` | Experimental | Per-step input buffer, numpad motion inputs, charges, chords and combos from YAML |
