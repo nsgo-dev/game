@@ -4,6 +4,10 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/nsgo-dev/game/pkg/scene3d"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/scenemodel"
 )
 
 func TestCSGChecks(t *testing.T) {
@@ -43,34 +47,25 @@ layers:
 		}
 	})
 
-	t.Run("CSG child outside combiner reports file and line", func(t *testing.T) {
-		fsys := project(t)
-		scene := `version: 4
+	// A primitive outside a combiner is evaluated on its own by scenemodel.Build (with op ignored), so game check, sceneformat.Validate and Build must all accept it.
+	for _, tc := range []struct {
+		name, scene, id string
+	}{
+		{
+			name: "CSG primitive at layer root",
+			id:   "stray",
+			scene: `version: 4
 layers:
   - name: world
     objects:
       - id: stray
         csg: {shape: box, size: [1, 1, 1], op: subtract}
-`
-		fsys["scenes/stray.scene.yaml"] = &fstest.MapFile{Data: []byte(scene)}
-		r := mustCheck(t, fsys)
-		if r.OK() {
-			t.Fatal("expected problem for CSG child outside a combiner")
-		}
-		var found bool
-		for _, p := range r.Problems {
-			if p.File == "scenes/stray.scene.yaml" && p.Line == 6 && strings.Contains(p.Message, "must be a child of a CSG combiner") {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatalf("want problem at scenes/stray.scene.yaml:6 for CSG child outside combiner, got:\n%s", problems(r))
-		}
-	})
-
-	t.Run("CSG child under non-CSG parent reports file and line", func(t *testing.T) {
-		fsys := project(t)
-		scene := `version: 4
+`,
+		},
+		{
+			name: "CSG primitive under non-CSG parent",
+			id:   "orphan",
+			scene: `version: 4
 layers:
   - name: world
     objects:
@@ -78,22 +73,34 @@ layers:
         children:
           - id: orphan
             csg: {shape: sphere, radius: 1}
-`
-		fsys["scenes/orphan.scene.yaml"] = &fstest.MapFile{Data: []byte(scene)}
-		r := mustCheck(t, fsys)
-		if r.OK() {
-			t.Fatal("expected problem for CSG child under non-CSG parent")
-		}
-		var found bool
-		for _, p := range r.Problems {
-			if p.File == "scenes/orphan.scene.yaml" && p.Line == 8 && strings.Contains(p.Message, "must be a child of a CSG combiner") {
-				found = true
+`,
+		},
+	} {
+		t.Run(tc.name+" is valid in check, Validate and Build", func(t *testing.T) {
+			fsys := project(t)
+			fsys["scenes/standalone.scene.yaml"] = &fstest.MapFile{Data: []byte(tc.scene)}
+			if r := mustCheck(t, fsys); !r.OK() {
+				t.Fatalf("game check rejected a standalone CSG primitive:\n%s", problems(r))
 			}
-		}
-		if !found {
-			t.Fatalf("want problem at scenes/orphan.scene.yaml:8, got:\n%s", problems(r))
-		}
-	})
+			doc, err := sceneformat.Parse([]byte(tc.scene))
+			if err != nil {
+				t.Fatalf("sceneformat.Parse: %v", err)
+			}
+			built, err := scenemodel.Build(doc, scene3d.NewNode("root"), scenemodel.NewAssets(fsys))
+			if err != nil {
+				t.Fatalf("scenemodel.Build: %v", err)
+			}
+			var drawn bool
+			for _, d := range built.Drawables {
+				if d.Object == tc.id && len(d.Parts) > 0 {
+					drawn = true
+				}
+			}
+			if !drawn {
+				t.Fatalf("scenemodel.Build drew no mesh for standalone CSG primitive %q", tc.id)
+			}
+		})
+	}
 
 	t.Run("CSG polygon missing path3d target", func(t *testing.T) {
 		fsys := project(t)

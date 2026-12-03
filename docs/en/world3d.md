@@ -221,7 +221,7 @@ In scene files, a combiner sets `csg: {op: union|intersection|subtract, collisio
     - {id: door, csg: {shape: box, size: [1, 2.2, 1], op: subtract}, x: 4.8, y: -0.8, posZ: 0}
 ```
 
-`scenemodel.Build` evaluates each CSG combiner once and caches its mesh by a SHA-256 hash of the document subtree so unchanged CSG is not rebuilt. Setting `collision: true` records a world-space `*physics3d.TriMeshCollider` in `Built.CSGColliders` (register all of them with `Built.AddCSGCollidersToWorld`). `game check` reports a CSG primitive placed outside a combiner with file and line, validates `csg.mesh` files and `csg.path` references to `Path3D` objects, and `go tool game bake csg <scene.yaml> <object>` writes the combined mesh as a `.glb` (preserving materials and `extras.collider` metadata) and replaces the CSG subtree with a `model:` object.
+`scenemodel.Build` evaluates each CSG combiner once and caches its mesh by a SHA-256 hash of the document subtree so unchanged CSG is not rebuilt. Setting `collision: true` records a world-space `*physics3d.TriMeshCollider` in `Built.CSGColliders` (register all of them with `Built.AddCSGCollidersToWorld`). A primitive outside a combiner is valid and is evaluated on its own as a root CSG object (its `op` is ignored), so a single blockout box needs no one-child `union`; `game check`, `sceneformat.Validate` and `scenemodel.Build` all accept it. `game check` validates `csg.mesh` files and `csg.path` references to `Path3D` objects, and `go tool game bake csg <scene.yaml> <object>` writes the combined mesh as a `.glb` (preserving materials and `extras.collider` metadata) and replaces the CSG subtree with a `model:` object.
 
 ## Feeding instanced rendering
 

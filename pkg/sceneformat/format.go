@@ -784,7 +784,7 @@ func (t *TilemapDoc) TileLayer(name string) *TileLayerDoc {
 	return nil
 }
 
-// CSGDoc describes one constructive-solid-geometry node or primitive (ObjectDoc.CSG). A combiner sets Op and no Shape and combines its children; a primitive sets Shape and has no children. Package scenemodel evaluates CSG subtrees with pkg/world3d/csg into meshes and optional physics3d.TriMeshCollider colliders.
+// CSGDoc describes one constructive-solid-geometry node or primitive (ObjectDoc.CSG). A combiner sets Op and no Shape and combines its children; a primitive sets Shape and has no children. A primitive whose parent is not a combiner is valid and is evaluated on its own as a root CSG object, with its Op ignored. Package scenemodel evaluates CSG subtrees with pkg/world3d/csg into meshes and optional physics3d.TriMeshCollider colliders.
 type CSGDoc struct {
 	// Op is how this node combines with the nodes before it: "union", "intersection" or "subtract". Required on a combiner, optional on a primitive (defaults to "union").
 	Op string `yaml:"op,omitempty" schema:"enum=union|intersection|subtract"`

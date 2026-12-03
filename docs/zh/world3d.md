@@ -221,7 +221,7 @@ _, _, _ = err, res, collider
     - {id: door, csg: {shape: box, size: [1, 2.2, 1], op: subtract}, x: 4.8, y: -0.8, posZ: 0}
 ```
 
-`scenemodel.Build` 会按文档子树的 SHA-256 哈希缓存 CSG 结果，避免重复构建未改动的灰盒。设置 `collision: true` 会在 `Built.CSGColliders` 中生成世界空间 `*physics3d.TriMeshCollider`（可用 `Built.AddCSGCollidersToWorld` 批量注册到物理世界）。`game check` 会按文件和行号报告放在组合节点之外的 CSG 形状，并校验 `csg.mesh` 模型路径与 `csg.path` 指向的 `Path3D` 对象；`go tool game bake csg <scene.yaml> <object>` 将组合结果烘焙为 `.glb`（保留材质与 `extras.collider` 碰撞元数据），并把场景中的 CSG 子树替换为 `model:` 对象。
+`scenemodel.Build` 会按文档子树的 SHA-256 哈希缓存 CSG 结果，避免重复构建未改动的灰盒。设置 `collision: true` 会在 `Built.CSGColliders` 中生成世界空间 `*physics3d.TriMeshCollider`（可用 `Built.AddCSGCollidersToWorld` 批量注册到物理世界）。放在组合节点之外的 CSG 形状是合法的，会作为独立的根 CSG 对象单独求值（忽略其 `op`），因此单个灰盒方块无需再包一层只有一个子对象的 `union`；`game check`、`sceneformat.Validate` 与 `scenemodel.Build` 对此结论一致。`game check` 会校验 `csg.mesh` 模型路径与 `csg.path` 指向的 `Path3D` 对象；`go tool game bake csg <scene.yaml> <object>` 将组合结果烘焙为 `.glb`（保留材质与 `extras.collider` 碰撞元数据），并把场景中的 CSG 子树替换为 `model:` 对象。
 
 ## 为实例化渲染提供数据
 

@@ -1038,10 +1038,6 @@ func (s *sceneCheck) checkResolvedSceneLights(doc, resolved *sceneformat.SceneDo
 
 // objects checks the sprites and materials of objs, found at steps in the scene, and of their descendants.
 func (s *sceneCheck) objects(objs []sceneformat.ObjectDoc, steps ...string) {
-	s.objectsInCSG(objs, false, steps...)
-}
-
-func (s *sceneCheck) objectsInCSG(objs []sceneformat.ObjectDoc, inCSGCombiner bool, steps ...string) {
 	for j := range objs {
 		o := &objs[j]
 		op := append(slices.Clip(steps), strconv.Itoa(j))
@@ -1072,7 +1068,7 @@ func (s *sceneCheck) objectsInCSG(objs []sceneformat.ObjectDoc, inCSGCombiner bo
 				s.lightProbeGridData(o.LightProbeGrid.Data, append(slices.Clip(op), "lightProbeGrid", "data")...)
 			}
 			if o.CSG != nil {
-				s.csgObject(o, inCSGCombiner, op)
+				s.csgObject(o, op)
 			}
 			_, hasSoundComp := o.Components[sceneformat.SoundComponentName]
 			if o.Sound != nil || hasSoundComp {
@@ -1083,17 +1079,13 @@ func (s *sceneCheck) objectsInCSG(objs []sceneformat.ObjectDoc, inCSGCombiner bo
 				s.mapEvent(o, op)
 			}
 		})
-		childInCombiner := o.CSG != nil && o.CSG.Shape == ""
-		s.objectsInCSG(o.Children, childInCombiner, append(slices.Clip(op), "children")...)
+		s.objects(o.Children, append(slices.Clip(op), "children")...)
 	}
 }
 
-func (s *sceneCheck) csgObject(o *sceneformat.ObjectDoc, inCSGCombiner bool, op []string) {
+// csgObject checks the files and Path3D references of o's CSG node. A primitive outside a combiner is valid: scenemodel.Build evaluates it on its own, as sceneformat.Validate allows.
+func (s *sceneCheck) csgObject(o *sceneformat.ObjectDoc, op []string) {
 	c := o.CSG
-	if c.Shape != "" && !inCSGCombiner {
-		line, col := s.pos(append(slices.Clip(op), "csg")...)
-		s.problemOnObject(s.path, line, col, o.ID, "CSG shape %q must be a child of a CSG combiner", c.Shape)
-	}
 	if c.Shape == "mesh" && c.Mesh != "" {
 		s.model(c.Mesh, "", "", s.line(append(slices.Clip(op), "csg", "mesh")...), 0, 0, true)
 	}
