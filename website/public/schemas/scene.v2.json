@@ -282,13 +282,19 @@
           }
         },
         "radius": {
-          "description": "Radius is a sphere's, cylinder's, cone's, capsule's or torus's (major) radius; must be positive for those shapes.",
+          "description": "Radius is a sphere's, cylinder's, cone's, capsule's or torus's (major) radius, and the bottom radius of a cylinder or cone; must be positive for those shapes, except that a cylinder or cone with a positive TopRadius may leave it 0.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "tubeRadius": {
           "description": "TubeRadius is a torus's minor (tube) radius; must be positive and smaller than Radius for a torus.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "topRadius": {
+          "description": "TopRadius is the radius at the top (+Y) of a cylinder or cone, whose bottom radius is Radius, for tapered cylinders and frustums; 0 or omitted keeps each shape's own top, Radius for a cylinder and a point for a cone. Radius and TopRadius must not both be 0.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38

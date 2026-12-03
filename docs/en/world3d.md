@@ -221,6 +221,8 @@ In scene files, a combiner sets `csg: {collision: true, collisionLayer, collisio
     - {id: door, csg: {shape: box, size: [1, 2.2, 1], op: subtract}, x: 4.8, y: -0.8, posZ: 0}
 ```
 
+A `cylinder` or `cone` takes `radius` as its bottom radius and an optional `topRadius` for its top (`CylinderCone`), so `csg: {shape: cylinder, radius: 1, topRadius: 0.5, height: 2}` is a frustum and `csg: {shape: cone, radius: 0, topRadius: 1, height: 2}` an upside-down cone; without `topRadius` a cylinder stays straight and a cone closes to a point, and the two radii must not both be 0.
+
 An object's `csg` is its only geometry: a CSG combiner or primitive cannot also set `mesh`, `model`, `gridMap` or `terrain`, and the scene fails to load with an error at the object's `csg` field naming both (keep one, or move the other geometry to a child object).
 
 `scenemodel.Build` evaluates each CSG combiner once and caches its mesh by a SHA-256 hash of the document subtree so unchanged CSG is not rebuilt. Setting `collision: true` records a world-space `*physics3d.TriMeshCollider` in `Built.CSGColliders` (register all of them with `Built.AddCSGCollidersToWorld`). A primitive outside a combiner is valid and is evaluated on its own as a root CSG object (its `op` is ignored), so a single blockout box needs no one-child `union`; `game check`, `sceneformat.Validate` and `scenemodel.Build` all accept it. `game check` validates `csg.mesh` files and `csg.path` references to `Path3D` objects, and `go tool game bake csg <scene.yaml> <object>` writes the combined mesh as a `.glb` (preserving materials and `extras.collider` metadata) and replaces the CSG subtree with a `model:` object.

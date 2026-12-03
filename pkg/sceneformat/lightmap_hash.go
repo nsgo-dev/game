@@ -167,6 +167,11 @@ func hashCSGForLightmap(h hash.Hash, c *CSGDoc, children []ObjectDoc) {
 		writeFloat32(h, pt[0])
 		writeFloat32(h, pt[1])
 	}
+	// TopRadius is hashed only when set so that existing lightmap sidecars stay fresh for scenes that do not use it.
+	if c.TopRadius != 0 {
+		writeTag(h, "topRadius")
+		writeFloat32(h, c.TopRadius)
+	}
 	// Include CSG children of a static CSG combiner even if they omit lightmap.static.
 	if c.Shape == "" {
 		for i := range children {

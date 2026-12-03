@@ -309,6 +309,7 @@ func (b *builder) hashCSGSubtree(h interface{ Write([]byte) (int, error) }, o *s
 	}
 	writeFloat32Hash(h, c.Radius)
 	writeFloat32Hash(h, c.TubeRadius)
+	writeFloat32Hash(h, c.TopRadius)
 	writeFloat32Hash(h, c.Height)
 	writeUint32Hash(h, uint32(c.Segments))
 	writeUint32Hash(h, uint32(c.Rings))
@@ -445,10 +446,13 @@ func (b *builder) evalCSGShape(o *sceneformat.ObjectDoc, prep *csgEvalPrep) (*cs
 		return csg.Box(math3d.Vec3{X: c.Size[0], Y: c.Size[1], Z: c.Size[2]})
 	case "sphere":
 		return csg.Sphere(c.Radius, c.Segments, c.Rings)
-	case "cylinder":
-		return csg.Cylinder(c.Radius, c.Height, c.Segments)
-	case "cone":
-		return csg.Cone(c.Radius, c.Height, c.Segments)
+	case "cylinder", "cone":
+		// Radius is the bottom radius; an unset TopRadius keeps a cylinder straight and closes a cone to a point.
+		top := c.TopRadius
+		if top == 0 && c.Shape == "cylinder" {
+			top = c.Radius
+		}
+		return csg.CylinderCone(c.Radius, top, c.Height, c.Segments)
 	case "capsule":
 		return csg.Capsule(c.Radius, c.Height, c.Segments, c.Rings)
 	case "torus":

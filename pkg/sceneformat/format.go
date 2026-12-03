@@ -793,10 +793,12 @@ type CSGDoc struct {
 	Shape string `yaml:"shape,omitempty" schema:"enum=box|sphere|cylinder|cone|capsule|plane|torus|polygon|mesh"`
 	// Size is a box's or plane's width, height and depth; each must be positive for those shapes and finite and non-negative otherwise.
 	Size [3]float32 `yaml:"size,omitempty"`
-	// Radius is a sphere's, cylinder's, cone's, capsule's or torus's (major) radius; must be positive for those shapes.
+	// Radius is a sphere's, cylinder's, cone's, capsule's or torus's (major) radius, and the bottom radius of a cylinder or cone; must be positive for those shapes, except that a cylinder or cone with a positive TopRadius may leave it 0.
 	Radius float32 `yaml:"radius,omitempty" schema:"minimum=0"`
 	// TubeRadius is a torus's minor (tube) radius; must be positive and smaller than Radius for a torus.
 	TubeRadius float32 `yaml:"tubeRadius,omitempty" schema:"minimum=0"`
+	// TopRadius is the radius at the top (+Y) of a cylinder or cone, whose bottom radius is Radius, for tapered cylinders and frustums; 0 or omitted keeps each shape's own top, Radius for a cylinder and a point for a cone. Radius and TopRadius must not both be 0.
+	TopRadius float32 `yaml:"topRadius,omitempty" schema:"minimum=0"`
 	// Height is a cylinder's, cone's or capsule's height; must be positive for those shapes.
 	Height float32 `yaml:"height,omitempty" schema:"minimum=0"`
 	// Segments is the optional radial tessellation count for round shapes; 0 uses the shape default.
@@ -2402,6 +2404,7 @@ func validateCSG(p []string, where string, o *ObjectDoc) error {
 	}{
 		{[]string{"radius"}, "radius", c.Radius},
 		{[]string{"tubeRadius"}, "tubeRadius", c.TubeRadius},
+		{[]string{"topRadius"}, "topRadius", c.TopRadius},
 		{[]string{"height"}, "height", c.Height},
 		{[]string{"depth"}, "depth", c.Depth},
 		{[]string{"spinDegrees"}, "spinDegrees", c.SpinDegrees},
@@ -2443,7 +2446,11 @@ func validateCSG(p []string, where string, o *ObjectDoc) error {
 		if c.Radius <= 0 {
 			return fieldErr(at(p, "csg", "radius"), "sceneformat: %s CSG sphere requires a positive radius", where)
 		}
-	case "cylinder", "cone", "capsule":
+	case "cylinder", "cone":
+		if (c.Radius <= 0 && c.TopRadius <= 0) || c.Height <= 0 {
+			return fieldErr(at(p, "csg"), "sceneformat: %s CSG %s requires positive height and a positive radius or topRadius", where, c.Shape)
+		}
+	case "capsule":
 		if c.Radius <= 0 || c.Height <= 0 {
 			return fieldErr(at(p, "csg"), "sceneformat: %s CSG %s requires positive radius and height", where, c.Shape)
 		}

@@ -2,6 +2,8 @@ package scenemodel_test
 
 import (
 	"image"
+	"math"
+	"reflect"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/scenemodel"
+	"github.com/nsgo-dev/game/pkg/world3d/csg"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
@@ -291,5 +294,79 @@ func TestCSGOpOnRootAndFirstChild(t *testing.T) {
 	first := csgCollider(t, "      - id: c\n        csg: {collision: true}\n        children:\n          - {id: a, csg: {shape: box, size: [4, 4, 4], op: subtract}}\n")
 	if len(first.Triangles) != len(plain.Triangles) || first.Bounds != plain.Bounds {
 		t.Errorf("first child op subtract: %d triangles in %v, want %d in %v as without op", len(first.Triangles), first.Bounds, len(plain.Triangles), plain.Bounds)
+	}
+}
+
+// csgRingRadii returns the largest distance from the Y axis of the mesh's vertices on its bottom (y = -height/2) and top (y = +height/2) planes.
+func csgRingRadii(m render3d.Mesh, height float32) (bottom, top float32) {
+	const eps = 1e-4
+	for _, p := range m.Positions {
+		r := float32(math.Hypot(float64(p.X), float64(p.Z)))
+		switch {
+		case math.Abs(float64(p.Y+height/2)) < eps:
+			bottom = max(bottom, r)
+		case math.Abs(float64(p.Y-height/2)) < eps:
+			top = max(top, r)
+		}
+	}
+	return bottom, top
+}
+
+func buildCSGShape(t *testing.T, shape string) render3d.Mesh {
+	t.Helper()
+	doc, err := sceneformat.Parse([]byte("version: 4\nlayers: [{name: world, objects: [{id: o, csg: {op: union}, children: [{id: c, csg: " + shape + "}]}]}]\n"))
+	if err != nil {
+		t.Fatalf("Parse(%s): %v", shape, err)
+	}
+	built, err := scenemodel.Build(doc, scene3d.NewNode("root"), csgTestAssets())
+	if err != nil {
+		t.Fatalf("Build(%s): %v", shape, err)
+	}
+	if len(built.Drawables) != 1 || len(built.Drawables[0].Parts) != 1 {
+		t.Fatalf("Build(%s) drawables = %+v, want one drawable with one part", shape, built.Drawables)
+	}
+	return built.Drawables[0].Parts[0].Mesh
+}
+
+func TestCSGCylinderAndConeTopRadius(t *testing.T) {
+	scenemodel.ClearCSGCache()
+	for _, tc := range []struct {
+		shape       string
+		bottom, top float32
+	}{
+		{"{shape: cylinder, radius: 1, topRadius: 0.5, height: 2, segments: 16}", 1, 0.5},
+		{"{shape: cylinder, radius: 0.5, topRadius: 1.5, height: 2, segments: 16}", 0.5, 1.5},
+		{"{shape: cone, radius: 1, topRadius: 0.25, height: 2, segments: 16}", 1, 0.25},
+		{"{shape: cone, radius: 0, topRadius: 1, height: 2, segments: 16}", 0, 1},
+		{"{shape: cylinder, radius: 1, height: 2, segments: 16}", 1, 1},
+		{"{shape: cone, radius: 1, height: 2, segments: 16}", 1, 0},
+	} {
+		bottom, top := csgRingRadii(buildCSGShape(t, tc.shape), 2)
+		if math.Abs(float64(bottom-tc.bottom)) > 1e-4 || math.Abs(float64(top-tc.top)) > 1e-4 {
+			t.Errorf("%s ring radii = (bottom %v, top %v), want (%v, %v)", tc.shape, bottom, top, tc.bottom, tc.top)
+		}
+	}
+
+	// Scenes without topRadius build exactly the mesh csg.Cylinder and csg.Cone build.
+	for shape, want := range map[string]func() (*csg.Solid, error){
+		"{shape: cylinder, radius: 1, height: 2, segments: 16}": func() (*csg.Solid, error) { return csg.Cylinder(1, 2, 16) },
+		"{shape: cone, radius: 1, height: 2, segments: 16}":     func() (*csg.Solid, error) { return csg.Cone(1, 2, 16) },
+	} {
+		solid, err := want()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantMesh := solid.ToMesh().Mesh
+		got := buildCSGShape(t, shape)
+		if !reflect.DeepEqual(got.Positions, wantMesh.Positions) || !reflect.DeepEqual(got.Indices, wantMesh.Indices) {
+			t.Errorf("%s mesh differs from the csg package's own shape", shape)
+		}
+	}
+
+	// The CSG cache tells frustums with different top radii apart.
+	_, first := csgRingRadii(buildCSGShape(t, "{shape: cylinder, radius: 1, topRadius: 0.5, height: 2}"), 2)
+	_, second := csgRingRadii(buildCSGShape(t, "{shape: cylinder, radius: 1, topRadius: 0.75, height: 2}"), 2)
+	if math.Abs(float64(first-0.5)) > 1e-4 || math.Abs(float64(second-0.75)) > 1e-4 {
+		t.Fatalf("top radii across cached builds = %v then %v, want 0.5 then 0.75", first, second)
 	}
 }

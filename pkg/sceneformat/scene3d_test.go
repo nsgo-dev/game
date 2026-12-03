@@ -688,3 +688,79 @@ layers:
 		t.Fatalf("SceneSchema rejected encoded CSG YAML: %v", err)
 	}
 }
+
+func TestCSGTopRadius(t *testing.T) {
+	scene := func(body string) []byte {
+		return []byte("version: 4\nlayers: [{name: world, objects: [{id: o, csg: {op: union}, children: [{id: c, " + body + "}]}]}]\n")
+	}
+	for name, body := range map[string]string{
+		"cylinder frustum":       "csg: {shape: cylinder, radius: 1, topRadius: 0.5, height: 2}",
+		"cone frustum":           "csg: {shape: cone, radius: 1, topRadius: 0.25, height: 2}",
+		"inverted cone":          "csg: {shape: cone, radius: 0, topRadius: 1, height: 2}",
+		"cylinder flared top":    "csg: {shape: cylinder, radius: 0.5, topRadius: 1.5, height: 2}",
+		"cylinder without top":   "csg: {shape: cylinder, radius: 1, height: 2}",
+		"cone without top":       "csg: {shape: cone, radius: 1, height: 2}",
+		"cylinder zero top kept": "csg: {shape: cylinder, radius: 1, topRadius: 0, height: 2}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc, err := sceneformat.Parse(scene(body))
+			if err != nil {
+				t.Fatalf("Parse refused %s: %v", body, err)
+			}
+			encoded, err := sceneformat.Encode(doc)
+			if err != nil {
+				t.Fatalf("Encode: %v", err)
+			}
+			again, err := sceneformat.Parse(encoded)
+			if err != nil {
+				t.Fatalf("re-Parse: %v", err)
+			}
+			if got, want := again.Layers[0].Objects[0].Children[0].CSG.TopRadius, doc.Layers[0].Objects[0].Children[0].CSG.TopRadius; got != want {
+				t.Fatalf("topRadius after round trip = %v, want %v", got, want)
+			}
+			schema, err := sceneformat.SceneSchema(nil)
+			if err != nil {
+				t.Fatalf("SceneSchema: %v", err)
+			}
+			if err := schema.ValidateYAML(encoded); err != nil {
+				t.Fatalf("SceneSchema rejected %s: %v", encoded, err)
+			}
+		})
+	}
+	for name, tc := range map[string]struct{ body, path string }{
+		"negative topRadius":            {"csg: {shape: cylinder, radius: 1, topRadius: -0.5, height: 2}", "layers.0.objects.0.children.0.csg.topRadius"},
+		"infinite topRadius":            {"csg: {shape: cone, radius: 1, topRadius: .inf, height: 2}", "layers.0.objects.0.children.0.csg.topRadius"},
+		"NaN topRadius":                 {"csg: {shape: cone, radius: 1, topRadius: .nan, height: 2}", "layers.0.objects.0.children.0.csg.topRadius"},
+		"cylinder with both radii zero": {"csg: {shape: cylinder, radius: 0, topRadius: 0, height: 2}", "layers.0.objects.0.children.0.csg"},
+		"cone with both radii zero":     {"csg: {shape: cone, height: 2}", "layers.0.objects.0.children.0.csg"},
+		"frustum without height":        {"csg: {shape: cylinder, radius: 1, topRadius: 0.5}", "layers.0.objects.0.children.0.csg"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := sceneformat.Parse(scene(tc.body))
+			var fe *sceneformat.FieldError
+			if !errors.As(err, &fe) {
+				t.Fatalf("Parse(%s) error = %v, want a FieldError", tc.body, err)
+			}
+			if got := strings.Join(fe.Path, "."); got != tc.path {
+				t.Fatalf("FieldError path = %s, want %s (%v)", got, tc.path, err)
+			}
+		})
+	}
+
+	// A baked lightmap goes stale when a static frustum changes its top radius, and scenes without topRadius keep their hash.
+	hash := func(body string) string {
+		doc, err := sceneformat.Parse([]byte("version: 4\nlayers: [{name: world, objects: [{id: o, lightmap: {static: true}, csg: {op: union}, children: [{id: c, " + body + "}]}]}]\n"))
+		if err != nil {
+			t.Fatalf("Parse(%s): %v", body, err)
+		}
+		return sceneformat.LightmapSceneHash(doc)
+	}
+	plain := hash("csg: {shape: cylinder, radius: 1, height: 2}")
+	if plain != hash("csg: {shape: cylinder, radius: 1, topRadius: 0, height: 2}") {
+		t.Fatal("LightmapSceneHash changed for topRadius: 0, which is the same as omitting it")
+	}
+	half := hash("csg: {shape: cylinder, radius: 1, topRadius: 0.5, height: 2}")
+	if half == plain || half == hash("csg: {shape: cylinder, radius: 1, topRadius: 0.75, height: 2}") {
+		t.Fatal("LightmapSceneHash ignores csg.topRadius")
+	}
+}
