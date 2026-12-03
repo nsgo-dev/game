@@ -61,7 +61,7 @@ type Level struct {
 
 // levelFromScene reads the level from doc, the level scene, and the files it names from files, the project's files by their paths from the project root.
 //
-// The scene has one layer with an inline tilemap whose tileset is a YAML tileset (tilemap.TilesetDoc). A tile marked solid is ground, a tile marked oneWay is a ledge and a tile whose hurt property is true is spikes; any other tile is only drawn. Every object of the scene has a kind property, player, checkpoint, spark or goal, and stands in the tile its x and y fall in, which must hold no solid, one-way or hurting tile. The player object also holds the run's lives in its lives property.
+// The scene has one layer with an inline tilemap at the scene's origin whose tileset is a YAML tileset (tilemap.TilesetDoc). A tile marked solid is ground, a tile marked oneWay is a ledge and a tile whose hurt property is true is spikes; any other tile is only drawn. Every object of the scene has a kind property, player, checkpoint, spark or goal, and stands in the tile its x and y fall in, which must hold no solid, one-way or hurting tile. The player object also holds the run's lives in its lives property.
 func levelFromScene(doc *sceneformat.SceneDoc, files fs.FS) (*Level, error) {
 	var layer *sceneformat.LayerDoc
 	for i := range doc.Layers {
@@ -79,6 +79,9 @@ func levelFromScene(doc *sceneformat.SceneDoc, files fs.FS) (*Level, error) {
 	tm := layer.Tilemap
 	if tm.Ref != "" || tm.Source != "" || tm.TilesetFile == "" {
 		return nil, fmt.Errorf("level: layer %q: the tilemap must be a grid of tile layers in the scene with a tilesetFile", layer.Name)
+	}
+	if tm.OffsetX != 0 || tm.OffsetY != 0 {
+		return nil, fmt.Errorf("level: layer %q: the tilemap is offset by (%g, %g), want it at the scene's origin, where the objects' positions count from", layer.Name, tm.OffsetX, tm.OffsetY)
 	}
 	if tm.TileWidth != tm.TileHeight {
 		return nil, fmt.Errorf("level: layer %q: tiles are %d by %d points, want square tiles", layer.Name, tm.TileWidth, tm.TileHeight)
@@ -116,7 +119,11 @@ func levelFromScene(doc *sceneformat.SceneDoc, files fs.FS) (*Level, error) {
 			if gid&tilemap.TileIDMask == 0 {
 				continue
 			}
-			t := tiles[int(gid&tilemap.TileIDMask)-1]
+			id := int(gid&tilemap.TileIDMask) - 1
+			if id >= set.Count() {
+				return nil, fmt.Errorf("level: tile layer %q places tile %d in column %d, row %d, which %s does not have", tl.Name, id, i%tm.Width, i/tm.Width, tm.TilesetFile)
+			}
+			t := tiles[id]
 			if t == nil {
 				continue
 			}

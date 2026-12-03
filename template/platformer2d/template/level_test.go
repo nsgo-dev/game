@@ -142,6 +142,13 @@ func TestLevelFromSceneReadsTilesAndObjects(t *testing.T) {
 	}
 }
 
+func TestLevelFromSceneRefusesAnOffsetTilemap(t *testing.T) {
+	src := strings.Replace(strings.Replace(validScene, "version: 2", "version: 3", 1), "      tileWidth: 16\n", "      offsetX: 8\n      tileWidth: 16\n", 1)
+	if _, err := levelFromYAML(src); err == nil || !strings.Contains(err.Error(), "offset by (8, 0)") {
+		t.Fatalf("error = %v, want one naming the offset", err)
+	}
+}
+
 func TestLevelFromSceneRefusesInvalidLevels(t *testing.T) {
 	for _, tc := range []struct {
 		name, from, to, want string
@@ -149,6 +156,7 @@ func TestLevelFromSceneRefusesInvalidLevels(t *testing.T) {
 		{"no name", "name: Test", "name: ' '", "name is empty"},
 		{"tile size", "tileWidth: 16\n      tileHeight: 16", "tileWidth: 2\n      tileHeight: 2", "2 points"},
 		{"tall tiles", "tileHeight: 16", "tileHeight: 32", "want square tiles"},
+		{"unknown tile", "1 0 3 2 0 0 1", "1 0 3 2 0 9 1", "places tile 9 in column 5, row 1"},
 		{"missing tileset", "tilesets/terrain.tileset.yaml", "tilesets/rock.tileset.yaml", "rock.tileset.yaml"},
 		{"unknown kind", "kind: spark", "kind: coin", `kind "coin" is not`},
 		{"no kind", "{kind: spark}", "{color: red}", `kind "" is not`},

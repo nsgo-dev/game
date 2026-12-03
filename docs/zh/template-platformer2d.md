@@ -45,6 +45,7 @@ go tool game playtest
 | `controls.touch.yaml` | 屏幕触控布局：左下角方向盘和右下角跳跃按钮，由 `input.TouchControls` 读取。 |
 | `scenes/level1.scene.yaml` | 关卡：图块、带有一局开始时命数的玩家、火花、灯和信标。 |
 | `tilesets/terrain.tileset.yaml`、`tilesets/terrain.png` | 图块以及每个图块的作用。 |
+| `CREDITS.md` | 每张图片的作者和许可证。 |
 | `data/rooms.yaml` | 以世界坐标表示的房间，以及进入房间时的相机过渡，格式见 [`rooms`](rooms.md#房间地图)。 |
 | `data/player.yaml` | 控制器的调校参数，格式见 [`platformer`](platformer.md)。 |
 | `level.go` | 从场景读出一局所用的关卡网格，并检查它。 |
@@ -105,5 +106,5 @@ layers:
 - **新图块**：把它画进 `tilesets/terrain.png`，增大图块集里的 `columns` 和 `tileCount`，并在那里标记 `solid`、`oneWay` 或 `hurt`。新的规则种类需要在图块集里加一个属性，在 `levelFromScene` 里加一个分支，在 `newWorld` 里加一个分支决定它的作用。
 - **敌人和移动平台**：给每个对象一个 `physics.Body`，在 `world.step` 里移动它，把移动平台传给 `Controller.Step`，再加一个设置 `hurt` 的感应区。
 - **操作**：键盘和手柄在 `game.yaml` 的 `input` 部分，屏幕触控控件在 `controls.touch.yaml`。
-- **美术**：重画 `tilesets/terrain.png`，并在 `newPlayerAtlas` 里用 `sprite.LoadAtlas` 加载图集。
+- **美术**：重画 `tilesets/terrain.png`，并在 `newPlayerAtlas` 里用 `sprite.LoadAtlas` 加载图集；然后运行 `go tool game index` 并更新 `CREDITS.md`。
 - **声音**：用 `game.yaml` 里 `audio` 部分配置的 `sound.Mixer`。

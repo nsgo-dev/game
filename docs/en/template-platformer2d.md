@@ -45,6 +45,7 @@ The run also pauses when the window loses focus or the app goes to the backgroun
 | `controls.touch.yaml` | The on-screen touch layout: a bottom-left d-pad and a bottom-right jump button, read by `input.TouchControls`. |
 | `scenes/level1.scene.yaml` | The level: its tiles, the player with the lives a run starts with, the sparks, the lamp and the beacon. |
 | `tilesets/terrain.tileset.yaml`, `tilesets/terrain.png` | The tiles and what each does. |
+| `CREDITS.md` | The author and license of each image. |
 | `data/rooms.yaml` | The rooms in world points and the camera transition into them, in the format of [`rooms`](rooms.md#room-maps). |
 | `data/player.yaml` | The controller's tuning, in the format of [`platformer`](platformer.md). |
 | `level.go` | Reading the level from its scene into the grid a run plays, and checking it. |
@@ -105,5 +106,5 @@ An object stands in the tile its `x` and `y` fall in, which holds no solid, one-
 - **A new tile**: draw it into `tilesets/terrain.png`, raise `columns` and `tileCount` in the tileset and mark it `solid`, `oneWay` or `hurt` there. A new kind of rule takes a property in the tileset, a case in `levelFromScene` and one in `newWorld` for what it does.
 - **Enemies and moving platforms**: give each a `physics.Body`, move it in `world.step`, pass moving platforms to `Controller.Step`, and add a sensor that sets `hurt`.
 - **Controls**: the `input` section of `game.yaml` for keyboard and controller, and `controls.touch.yaml` for the on-screen touch controls.
-- **Art**: redraw `tilesets/terrain.png`, and load an atlas with `sprite.LoadAtlas` in `newPlayerAtlas`.
+- **Art**: redraw `tilesets/terrain.png`, and load an atlas with `sprite.LoadAtlas` in `newPlayerAtlas`; then run `go tool game index` and update `CREDITS.md`.
 - **Sound**: a `sound.Mixer` configured from an `audio` section in `game.yaml`.

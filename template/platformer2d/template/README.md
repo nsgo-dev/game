@@ -60,6 +60,7 @@ go run github.com/nsgo-dev/game/cmd/game project check
 - `controls.touch.yaml`: the on-screen touch layout (a bottom-left d-pad and a bottom-right jump button) read by `input.TouchControls`.
 - `scenes/level1.scene.yaml`: the level, the main scene `game.yaml` autoloads: its tiles, the player (with the lives a run starts with in its `lives` property), the sparks, the lamp and the beacon.
 - `tilesets/terrain.tileset.yaml` and `tilesets/terrain.png`: the tiles and what each does: grass and dirt are `solid`, the ledge is `oneWay`, and the spikes have `hurt: true`.
+- `CREDITS.md`: the author and license of each image; list your own there when you add them.
 - `data/rooms.yaml`: the rooms, in world points, and the camera transition into them.
 - `data/player.yaml`: the controller's tuning.
 - `data.go`: embeds and parses the scenes, tilesets and data files.
@@ -78,7 +79,7 @@ go run github.com/nsgo-dev/game/cmd/game project check
 - Add a tile: draw it into `tilesets/terrain.png`, raise `columns` and `tileCount` in the tileset and mark it `solid`, `oneWay` or `hurt` there. A new kind of rule takes a property in the tileset, a glyph and a case in `levelFromScene` and one in `newWorld` for what it does.
 - Add enemies or moving platforms: give each a `physics.Body`, move it in `world.step`, pass moving platforms to `Controller.Step` and add a sensor that sets `w.hurt`.
 - Rebind a control: the `input` section of `game.yaml` for keyboard and controller, and `controls.touch.yaml` for the on-screen touch controls.
-- Replace the art: redraw `tilesets/terrain.png`, and load an atlas with `sprite.LoadAtlas` in `newPlayerAtlas`.
+- Replace the art: redraw `tilesets/terrain.png`, and load an atlas with `sprite.LoadAtlas` in `newPlayerAtlas`; then run `go tool game index` and update `CREDITS.md`.
 - Add sound with `sound.Mixer`, configured from an `audio` section in `game.yaml`.
 
 ## Git setup
