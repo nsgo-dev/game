@@ -679,14 +679,21 @@ func (p *TimelinePlayer) applyPose3D(at time.Duration, notify bool, gen uint64) 
 		}
 	}
 
-	// 2. Evaluate 3D camera tracks and optional BlendOut.
+	// 2. Evaluate animation tracks over the actor poses, then activation tracks, so camera tracks see the animated nodes.
+	alphaWritten := p.evalAnimations(at)
+	p.evalActivations(at, notify, alphaWritten)
+	if p.poseGen != gen {
+		return
+	}
+
+	// 3. Evaluate 3D camera tracks and optional BlendOut.
 	if len(p.camTracks) > 0 || (p.c.BlendOut > 0 && p.hadCam3D) {
 		cam := p.evalCamera3D(at)
 		p.curCam3D = cam
 		p.hasCam3DPose = true
 	}
 
-	// 3. Evaluate dialogue tracks.
+	// 4. Evaluate dialogue tracks.
 	dl := p.evalDialogue(at)
 	if dl != p.dialogue {
 		p.dialogue = dl
@@ -1074,4 +1081,114 @@ func (p *TimelinePlayer) reset3D() {
 	}
 	p.curCam3D = p.initCam3D
 	p.hasCam3DPose = false
+}
+
+// trackObject3D prepares id as an animation or activation target in 3D mode. It resolves the node through Scene3DTarget.Node (which takes precedence over Built.Objects), gives a node with no scene object a private ObjectDoc built from its local transform so animation tracks see the same properties as on scene objects, and snapshots the object and the node's visibility for Reset.
+func (p *TimelinePlayer) trackObject3D(id string) {
+	if id == "" {
+		return
+	}
+	if s3 := p.target.Scene3D; s3 != nil && s3.Node != nil {
+		if n := s3.Node(id); n != nil && n != p.nodes3D[id] {
+			p.registerNode3D(id, n)
+		}
+	}
+	n := p.nodes3D[id]
+	if n != nil {
+		if p.initVisible3D == nil {
+			p.initVisible3D = make(map[string]bool)
+		}
+		if _, ok := p.initVisible3D[id]; !ok {
+			p.initVisible3D[id] = n.Visible
+		}
+	}
+	o := p.docObjects[id]
+	if o == nil && n != nil {
+		o = objectDocFromTransform3D(id, p.initNodes3D[id])
+		p.docObjects[id] = o
+	}
+	if o != nil && p.initObjects[id] == nil {
+		p.initObjects[id] = snapshotObjectDoc(o)
+	}
+}
+
+// objectDocFromTransform3D returns an ObjectDoc whose 3D transform fields reproduce t under sceneformat.ObjectLocalTransform3D.
+func objectDocFromTransform3D(id string, t math3d.Transform) *sceneformat.ObjectDoc {
+	// ObjectLocalTransform3D builds Rz(z) * Ry(y) * Rx(x); its inverse is Rx(-x) * Ry(-y) * Rz(-z), the intrinsic XYZ rotation of the negated angles, so the conjugate's XYZ angles are the negated fixed-axis angles.
+	x, y, z := t.Rot.Conj().ToEulerXYZ()
+	sx, sy, sz := t.Scale.X, t.Scale.Y, t.Scale.Z
+	return &sceneformat.ObjectDoc{
+		ID:     id,
+		X:      t.Pos.X,
+		Y:      t.Pos.Y,
+		PosZ:   t.Pos.Z,
+		RotX:   -x,
+		RotY:   -y,
+		RotZ:   -z,
+		ScaleX: &sx,
+		ScaleY: &sy,
+		ScaleZ: &sz,
+	}
+}
+
+// Transform channels of a scene3d.Node that animation track properties write in 3D mode.
+const (
+	animNodePosX uint8 = 1 << iota
+	animNodePosY
+	animNodePosZ
+	animNodeRot
+	animNodeScaleX
+	animNodeScaleY
+	animNodeScaleZ
+)
+
+// animNodeChannel maps an animation property to the node transform channel it drives, or 0 for properties that only live on the ObjectDoc (alpha, 2D rotation and origin, flips, components).
+func animNodeChannel(property string) uint8 {
+	switch property {
+	case "x":
+		return animNodePosX
+	case "y":
+		return animNodePosY
+	case "posZ":
+		return animNodePosZ
+	case "rotX", "rotY", "rotZ":
+		return animNodeRot
+	case "scaleX":
+		return animNodeScaleX
+	case "scaleY":
+		return animNodeScaleY
+	case "scaleZ":
+		return animNodeScaleZ
+	}
+	return 0
+}
+
+// writeAnimNode3D copies the animated channels of id's ObjectDoc onto its scene3d.Node. Rotation is rebuilt from the object's rotX, rotY and rotZ together, so an axis no clip animates keeps the object's value.
+func (p *TimelinePlayer) writeAnimNode3D(id string, channels uint8) {
+	n := p.nodes3D[id]
+	o := p.docObjects[id]
+	if n == nil || o == nil || channels == 0 {
+		return
+	}
+	if channels&animNodePosX != 0 {
+		n.Local.Pos.X = o.X
+	}
+	if channels&animNodePosY != 0 {
+		n.Local.Pos.Y = o.Y
+	}
+	if channels&animNodePosZ != 0 {
+		n.Local.Pos.Z = o.PosZ
+	}
+	if channels&animNodeRot != 0 {
+		n.Local.Rot = sceneformat.ObjectLocalTransform3D(o).Rot
+	}
+	if channels&animNodeScaleX != 0 {
+		n.Local.Scale.X = o.EffectiveScaleX()
+	}
+	if channels&animNodeScaleY != 0 {
+		n.Local.Scale.Y = o.EffectiveScaleY()
+	}
+	if channels&animNodeScaleZ != 0 {
+		n.Local.Scale.Z = o.EffectiveScaleZ()
+	}
 }

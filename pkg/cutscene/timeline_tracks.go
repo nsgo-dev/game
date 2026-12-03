@@ -314,6 +314,9 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 			p.markerFired[ti] = make([]bool, len(tr.Markers))
 
 		case TrackActivation:
+			if p.mode3D {
+				p.trackObject3D(tr.Target)
+			}
 			if hasScene && p.docObjects[tr.Target] == nil {
 				return fmt.Errorf("cutscene: track %d: scene has no activation target %q", ti, tr.Target)
 			}
@@ -321,12 +324,13 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 			p.activationOrder = append(p.activationOrder, tr.Target)
 			if snap := p.initObjects[tr.Target]; snap != nil {
 				snap.touchedByActivate = true
-				p.activationActive[tr.Target] = snap.effAlpha > 0
-			} else {
-				p.activationActive[tr.Target] = true
 			}
+			p.activationActive[tr.Target] = p.initActivationActive(tr.Target)
 
 		case TrackAnimation:
+			if p.mode3D {
+				p.trackObject3D(tr.Target)
+			}
 			if hasScene && p.docObjects[tr.Target] == nil {
 				return fmt.Errorf("cutscene: track %d: scene has no animation target %q", ti, tr.Target)
 			}
@@ -344,6 +348,9 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 					objID := atr.Target
 					if objID == "" {
 						objID = tr.Target
+					}
+					if p.mode3D {
+						p.trackObject3D(objID)
 					}
 					if hasScene && p.docObjects[objID] == nil {
 						return fmt.Errorf("cutscene: track %d clip %d: animation %q targets missing scene object %q", ti, ci, cl.Animation, objID)
@@ -495,6 +502,17 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 	return nil
 }
 
+// initActivationActive reports whether activation target id is active before the timeline touches it: its scene3d.Node's visibility in 3D mode, otherwise whether its object's effective alpha is above zero.
+func (p *TimelinePlayer) initActivationActive(id string) bool {
+	if v, ok := p.initVisible3D[id]; ok {
+		return v
+	}
+	if snap := p.initObjects[id]; snap != nil {
+		return snap.effAlpha > 0
+	}
+	return true
+}
+
 // ObjectActive reports whether target is currently active on an activation track, and whether an activation track controls target.
 func (p *TimelinePlayer) ObjectActive(target string) (active bool, ok bool) {
 	if _, tracked := p.activationTracks[target]; !tracked {
@@ -571,6 +589,11 @@ func (p *TimelinePlayer) evalAnimations(at time.Duration) map[string]bool {
 	}
 	alphaWritten := make(map[string]bool)
 	dirty := make(map[string]bool)
+	// In 3D mode the transform properties written to an object are also copied onto its scene3d.Node after every clip has blended.
+	var nodeChannels map[string]uint8
+	if p.mode3D {
+		nodeChannels = make(map[string]uint8)
+	}
 	for i := range p.animClips {
 		ac := &p.animClips[i]
 		start := time.Duration(ac.clip.Start)
@@ -604,6 +627,9 @@ func (p *TimelinePlayer) evalAnimations(at time.Duration) map[string]bool {
 			}
 			if p.applyAnimNumeric(id, property, float64(value), weight) {
 				dirty[id] = true
+				if nodeChannels != nil {
+					nodeChannels[id] |= animNodeChannel(property)
+				}
 				if property == "alpha" {
 					alphaWritten[id] = true
 				}
@@ -622,12 +648,15 @@ func (p *TimelinePlayer) evalAnimations(at time.Duration) map[string]bool {
 		}
 	}
 	for id := range dirty {
-		if o := p.docObjects[id]; o != nil {
+		if o := p.docObjects[id]; o != nil && !p.mode3D {
 			p.curActors[id] = vec2{x: o.X, y: o.Y}
 		}
 		if bo := p.builtObjects[id]; bo != nil {
 			bo.Sync()
 		}
+	}
+	for id, channels := range nodeChannels {
+		p.writeAnimNode3D(id, channels)
 	}
 	return alphaWritten
 }
@@ -765,6 +794,9 @@ func (p *TimelinePlayer) evalActivations(at time.Duration, notify bool, alphaWri
 			if bo := p.builtObjects[id]; bo != nil {
 				bo.Sync()
 			}
+		}
+		if n := p.nodes3D[id]; n != nil {
+			n.Visible = active
 		}
 		if prev := p.activationActive[id]; prev != active {
 			p.activationActive[id] = active
@@ -989,9 +1021,9 @@ func (p *TimelinePlayer) resetExtendedTracks() {
 		p.restoreObjectSnapshot(id)
 	}
 	for _, id := range p.activationOrder {
-		initActive := true
-		if snap := p.initObjects[id]; snap != nil {
-			initActive = snap.effAlpha > 0
+		initActive := p.initActivationActive(id)
+		if n := p.nodes3D[id]; n != nil {
+			n.Visible = initActive
 		}
 		if prev := p.activationActive[id]; prev != initActive {
 			p.activationActive[id] = initActive

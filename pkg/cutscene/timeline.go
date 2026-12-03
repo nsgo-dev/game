@@ -156,6 +156,7 @@ type TimelinePlayer struct {
 	mode3D         bool
 	nodes3D        map[string]*scene3d.Node
 	initNodes3D    map[string]math3d.Transform
+	initVisible3D  map[string]bool
 	initDoc3D      map[string]docPose3D
 	initActors3D   map[string]actorPose3D
 	curActors3D    map[string]actorPose3D
@@ -599,6 +600,15 @@ func (p *TimelinePlayer) applyPose(at time.Duration, notify, fromSeek bool) {
 	p.poseGen++
 	poseGen := p.poseGen
 	if p.mode3D {
+		// Restore base snapshots for objects and nodes touched by animation or activation tracks before actors and animations write over them.
+		for _, id := range p.touchedOrder {
+			p.restoreObjectSnapshot(id)
+			if snap := p.initObjects[id]; snap != nil && snap.touchedByAnimation {
+				if n, initTr := p.nodes3D[id], p.initNodes3D[id]; n != nil {
+					n.Local = initTr
+				}
+			}
+		}
 		p.applyPose3D(at, notify, poseGen)
 		if p.gen != gen || p.poseGen != poseGen {
 			return
