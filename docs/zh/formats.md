@@ -4628,6 +4628,29 @@ entries:
     size: 512
 ```
 
+<!-- format: editor/editorcmd -->
+### 构建信息
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 编辑器命令的 `-build-hook before\|after -build-info <file.json>` 读取的 JSON 文件；`go tool game release` 为每个预设把它写到一个临时文件 | `version: 1` | `editorcmd.ParseBuildInfo`、`editorcmd.MarshalBuildInfo` | [编辑器](editor.md#构建钩子1281) |
+
+`projectDir` 和 `outputDir` 是运行钩子的机器上的绝对目录；`platform` 是预设的平台，一次构建多个平台时为空；`targets` 列出它的 `nsgo build` 目标；`channel` 是发布渠道，`dryRun` 表示试运行；`platform`、`channel` 和 `dryRun` 为空或 false 时省略。`MarshalBuildInfo` 按上述顺序写出字段，用两个空格缩进，以换行结尾。未知字段、多余的数据、1 以外的版本，以及缺少或不是绝对路径的 `projectDir`、`outputDir` 都会被拒绝。
+
+```json
+{
+  "version": 1,
+  "projectDir": "/games/cave",
+  "platform": "ios",
+  "targets": [
+    "ios"
+  ],
+  "outputDir": "/games/cave/dist",
+  "channel": "store",
+  "dryRun": true
+}
+```
+
 <!-- format: editor/agentdir -->
 ### 智能体缓存
 

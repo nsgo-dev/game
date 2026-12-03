@@ -4628,6 +4628,29 @@ entries:
     size: 512
 ```
 
+<!-- format: editor/editorcmd -->
+### Build info
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| The JSON file an editor command's `-build-hook before\|after -build-info <file.json>` reads; `go tool game release` writes one to a temporary file for each preset | `version: 1` | `editorcmd.ParseBuildInfo`, `editorcmd.MarshalBuildInfo` | [Editor](editor.md#build-hooks-1281) |
+
+`projectDir` and `outputDir` are absolute directories on the machine that runs the hooks; `platform` is the preset's platform, empty for one build of several; `targets` lists its `nsgo build` targets; `channel` is the release channel and `dryRun` marks a dry run; `platform`, `channel` and `dryRun` are omitted when empty or false. `MarshalBuildInfo` writes the fields in this order, indented with two spaces and ending in a newline. Unknown fields, trailing data, any version other than 1, and a `projectDir` or `outputDir` that is missing or not absolute are refused.
+
+```json
+{
+  "version": 1,
+  "projectDir": "/games/cave",
+  "platform": "ios",
+  "targets": [
+    "ios"
+  ],
+  "outputDir": "/games/cave/dist",
+  "channel": "store",
+  "dryRun": true
+}
+```
+
 <!-- format: editor/agentdir -->
 ### Agent cache
 

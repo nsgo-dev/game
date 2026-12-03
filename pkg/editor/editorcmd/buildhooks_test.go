@@ -3,25 +3,31 @@ package editorcmd_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/nsgo-dev/game/internal/formattest"
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/editor/editorcmd"
 	"github.com/nsgo-dev/game/pkg/gameplugin"
 )
 
 func TestBuildInfoRoundTripsAsStableJSON(t *testing.T) {
-	info := editor.BuildInfo{ProjectDir: "/games/cave", Platform: "ios", Targets: []string{"ios"}, OutputDir: "/games/cave/dist", Channel: "store", DryRun: true}
+	// The directories must be absolute on the host, so they sit under a temporary directory rather than a Unix path, which Windows does not take as absolute.
+	project := filepath.Join(t.TempDir(), "cave")
+	output := filepath.Join(project, "dist")
+	info := editor.BuildInfo{ProjectDir: project, Platform: "ios", Targets: []string{"ios"}, OutputDir: output, Channel: "store", DryRun: true}
 	data, err := editorcmd.MarshalBuildInfo(info)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "{\n  \"version\": 1,\n  \"projectDir\": \"/games/cave\",\n  \"platform\": \"ios\",\n  \"targets\": [\n    \"ios\"\n  ],\n  \"outputDir\": \"/games/cave/dist\",\n  \"channel\": \"store\",\n  \"dryRun\": true\n}\n"
+	want := "{\n  \"version\": 1,\n  \"projectDir\": " + jsonString(t, project) + ",\n  \"platform\": \"ios\",\n  \"targets\": [\n    \"ios\"\n  ],\n  \"outputDir\": " + jsonString(t, output) + ",\n  \"channel\": \"store\",\n  \"dryRun\": true\n}\n"
 	if string(data) != want {
 		t.Fatalf("MarshalBuildInfo =\n%s\nwant\n%s", data, want)
 	}
@@ -33,17 +39,42 @@ func TestBuildInfoRoundTripsAsStableJSON(t *testing.T) {
 	if err != nil || !bytes.Equal(again, data) {
 		t.Fatalf("a round trip changed the file:\n%s", again)
 	}
+	p, o := jsonString(t, project), jsonString(t, output)
 	for _, bad := range []string{
-		`{"version": 1, "projectDir": "/p", "targets": [], "outputDir": "/o", "extra": 1}`,
-		`{"version": 2, "projectDir": "/p", "targets": [], "outputDir": "/o"}`,
-		`{"version": 1, "projectDir": "p", "targets": [], "outputDir": "/o"}`,
-		`{"version": 1, "projectDir": "/p", "targets": []}`,
-		`{"version": 1, "projectDir": "/p", "targets": [], "outputDir": "/o"} {}`,
+		`{"version": 1, "projectDir": ` + p + `, "targets": [], "outputDir": ` + o + `, "extra": 1}`,
+		`{"version": 2, "projectDir": ` + p + `, "targets": [], "outputDir": ` + o + `}`,
+		`{"version": 1, "projectDir": "p", "targets": [], "outputDir": ` + o + `}`,
+		`{"version": 1, "projectDir": ` + p + `, "targets": []}`,
+		`{"version": 1, "projectDir": ` + p + `, "targets": [], "outputDir": ` + o + `} {}`,
 	} {
 		if _, err := editorcmd.ParseBuildInfo([]byte(bad)); err == nil {
 			t.Errorf("ParseBuildInfo(%s) accepted it", bad)
 		}
 	}
+}
+
+// TestBuildInfoExamplesOnFormatsPage loads the build info examples of the File Formats page with ParseBuildInfo.
+func TestBuildInfoExamplesOnFormatsPage(t *testing.T) {
+	for _, ex := range formattest.Examples(t, "editor/editorcmd", "json") {
+		data := ex.Data
+		if runtime.GOOS == "windows" {
+			// The examples use Unix paths, which Windows takes as absolute only on a volume.
+			data = bytes.ReplaceAll(data, []byte(`": "/`), []byte(`": "`+filepath.VolumeName(os.TempDir())+`/`))
+		}
+		if _, err := editorcmd.ParseBuildInfo(data); err != nil {
+			t.Errorf("%s:%d: the example does not load: %v", ex.Page, ex.Line, err)
+		}
+	}
+}
+
+// jsonString is s as a JSON string literal.
+func jsonString(t *testing.T, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 // writeBuildInfo writes info as a build info file and returns its path.

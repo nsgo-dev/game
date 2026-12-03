@@ -179,10 +179,12 @@ type BuildHookError struct {
 	Err error
 }
 
+// Error names the plugin, the phase and what the hook returned.
 func (e *BuildHookError) Error() string {
 	return fmt.Sprintf("plugin %s: build hook %s: %v", e.Plugin, e.Phase, e.Err)
 }
 
+// Unwrap returns what the hook returned, so errors.Is and errors.As see through a BuildHookError.
 func (e *BuildHookError) Unwrap() error { return e.Err }
 
 // pluginBuildHooks are a plugin's BuildHooks, captured on the editor goroutine for a build that runs on another.
