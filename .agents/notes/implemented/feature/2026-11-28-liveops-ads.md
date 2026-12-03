@@ -24,5 +24,6 @@ Ads were declared out of scope in #199 because ad networks such as AdMob need pr
 ## Consequences
 
 - **Delivered**: the policy wrapper and its tests with a fake host (`pkg/online/liveops/ads_test.go`).
-- **Not yet delivered**: the versioned `ads.yaml` with unit IDs and placements, banner ads, a mini-game `AdHost`, reward grants through the server with the show's ID as idempotency key, and analytics or consent wiring. Those remain open under #1739.
+- **Delivered since**: the versioned `ads.yaml` ([ad lifecycle configuration](2026-11-30-liveops-ads-1739.md)), banners, and the mini-game `AdHost` over a driver ([mini-game ad host](2026-12-03-liveops-minigame-ad-host-1739.md)).
+- **Not yet delivered**: reward grants through the server with the show's ID as idempotency key, and analytics or consent wiring. Those remain open under #1739.
 - **Host contract**: adapters must pass `ended` accurately; `Ads` cannot detect a host that reports a skipped video as ended.

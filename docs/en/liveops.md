@@ -52,7 +52,7 @@ import "github.com/nsgo-dev/game/pkg/online/liveops"
 | **Review prompts** ([#1767](https://github.com/nsgo-dev/game/issues/1767)) | In scope | `ReviewPrompt` over `core.Storage` and `core.Scope.RequestReview`: gates store rating requests on sessions, elapsed days, positive moments, cooldown and once-per-version rules, suppresses prompts after negative moments, and fails closed on corrupt state or unsupported platforms. |
 | **Share cards and invites** ([#1738](https://github.com/nsgo-dev/game/issues/1738)) | In scope | `Invites` over `ShareHost`: bounded canonical `key=value&…` payloads with optional HMAC-SHA256 signing, at-most-once cold-launch and warm-resume delivery, native/web `PlatformShareHost`, mini-game `MiniGameShareHost` (ready for [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)), and 5:4 frame snapshot helpers. |
 | **Remote push** ([#1310](https://github.com/nsgo-dev/game/issues/1310)) | Pending upstream | Waiting on NSGo remote push ([nsgo#59](https://github.com/nsgo-dev/nsgo/issues/59)) and its design decisions ([nsgo#1323](https://github.com/nsgo-dev/nsgo/issues/1323)). Remote push is currently unavailable everywhere. |
-| **Mini-game ads** ([#1739](https://github.com/nsgo-dev/game/issues/1739)) | In scope | `Ads` over a host `AdHost`: rewards only for a video watched to the end and at most once per show, no-fill and failure results, one ad at a time, interstitial cap, interval and `Disabled` predicate, and pause and input-reset hooks. The mini-game host waits on [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672). |
+| **Mini-game ads** ([#1739](https://github.com/nsgo-dev/game/issues/1739)) | In scope | `Ads` over a host `AdHost`: rewards only for a video watched to the end and at most once per show, no-fill and failure results, one ad at a time, interstitial cap, interval and `Disabled` predicate, banners shown and hidden, and pause and input-reset hooks. `MiniGameAdHost` drives WeChat and Douyin ad objects through a `MiniGameAdDriver`, which NSGo will provide with [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672). |
 | **Web portal SDKs** ([#1766](https://github.com/nsgo-dev/game/issues/1766)) | In scope | `Portal` and `NewPortal` over `hostbridge.Bridge` (#1486) and `input.Actions`: Poki (`PokiSDK`) and CrazyGames SDK v3 (`CrazyGames.SDK`) bindings on `js/wasm` with script loading, `game.yaml` or host detection, `muteAudio`, non-overlapping commercial/rewarded breaks with timeout fallback, and no-op `PortalNone` off the web. |
 | **Wall-clock schedules** ([#1333](https://github.com/nsgo-dev/game/issues/1333)) | In scope | NSGo-free `pkg/online/liveops/schedule` for daily, weekly and monthly resets and half-open `[start, end)` event windows in IANA time zones (embedded `time/tzdata`), driven by caller-supplied server time. |
 | **Native ad SDKs** ([#199](https://github.com/nsgo-dev/game/issues/199)) | Out of scope | Ad networks (AdMob, AppLovin and similar) require proprietary native SDKs with heavy store-policy and privacy obligations. Keep them out of the core `game` module; games that need them embed native SDK views directly via NSGo. |
@@ -792,7 +792,7 @@ ads.ShowRewarded("revive", func(r liveops.AdResult) {
 - `ShowRewarded` reports `AdRewarded` only when the host says the video played to the end, `AdSkipped` when it closed early, `AdNoFill` when the host's error wraps `ErrAdNoFill`, and `AdFailed` for any other error. The callback runs once per show even if the host calls `done` twice.
 - `ShowInterstitial` reports `AdCapped` without asking the host when `Disabled` returns true, `InterstitialCap` shows have already been made this session, or less than `InterstitialInterval` has passed since the last one, and `AdShown` when the interstitial closes. `Disabled` leaves rewarded ads alone, since the player chooses to watch them.
 - Only one ad shows at a time: a show requested while another is active reports `AdFailed` and returns `ErrAdBusy`.
-- `ShowBanner` shows a banner placement with the same lifecycle and overlap check as the other kinds; `Disabled` suppresses it with `AdCapped`, and it does not count against the interstitial cap.
+- `ShowBanner` shows a banner placement with the same lifecycle and overlap check as the other kinds and reports `AdShown` once the banner is on screen; it stays there until `HideBanner`, which returns `ErrAdUnsupported` when the host does not implement `AdBannerHost`. `Disabled` suppresses it with `AdCapped`, and it does not count against the interstitial cap; call `HideBanner` when `Disabled` turns true, such as after the player buys `noads`.
 - `Pause(true)`, `Mute(true)` and `ResetInput` run before the ad shows and `Pause(false)` and `Mute(false)` before the result is reported, so the loop and the mixer stay paused and no key stays held while the ad covers the game.
 
 Declare the placements, their platform unit IDs and the interstitial interval and cap in a versioned `ads.yaml` ([File formats](formats.md#mini-game-ads), schema `https://nsgo.games/schemas/ads.v1.json`), read it with `ParseAds` or `LoadAdsConfigFS`, and pass it to `NewAds`:
@@ -807,7 +807,24 @@ ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAd
 
 `ParseAds` refuses unknown fields, a missing or unsupported version, an invalid interval, an unknown kind and a duplicate placement name, and `EncodeAds` writes the file back in canonical form. When the file declares placements, a show names one of them with the matching kind and the host receives its unit ID; any other name reports `AdFailed` and returns `ErrAdPlacement`.
 
-Not yet available: the mini-game `AdHost`, which waits on NSGo's mini-game ad API ([nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)). Grant currency rewards on the server, keyed by your own show ID, so a reward is not granted twice.
+### Mini-game host
+
+`MiniGameAdHost` is the `AdHost` for mini games, over a `MiniGameAdDriver` that creates the platform's ad objects (`wx.createRewardedVideoAd`, `wx.createInterstitialAd` and `wx.createCustomAd`, or Douyin's `tt` equivalents) behind the `MiniGameAd` interface: `Load`, `Show` and `Hide` for the object's methods and `OnClose` and `OnError` for its events.
+
+```go
+host := liveops.NewMiniGameAdHost(driver)
+if err := host.Prepare(cfg); err != nil {
+	return err
+}
+ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAds, Pause: pauseLoop, Mute: muteMixer, ResetInput: resetHeldInput})
+```
+
+- It creates each ad object once per kind and unit ID and registers its close and error handlers once, so a reused rewarded video never reports one close to two shows. `Prepare` creates every placement's object up front, which starts the platform loading them.
+- A show the platform rejects, such as one whose ad has not loaded, is retried once after `Load`, as WeChat recommends; a rejected load ends the show. A promise that settles after its show ended, for example after an error event, neither retries nor ends a later show.
+- `MiniGameAdError` carries a runtime's `errCode` and `errMsg` and matches `ErrAdNoFill` for code 1004 (`MiniGameAdNoFillCode`), WeChat's no-fill code; a driver for a platform with another code wraps `ErrAdNoFill` itself.
+- A driver passes the close event's `isEnded` as `ended`, and `true` when the event carries no result, as WeChat documents for base libraries before 2.1.0.
+
+NSGo does not yet provide a driver ([nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)); until it does, `NewMiniGameAdHost(nil)` fails every show with `ErrAdUnavailable`, and a game may pass its own driver. Grant currency rewards on the server, keyed by your own show ID, so a reward is not granted twice.
 
 ## Wall-clock schedules
 

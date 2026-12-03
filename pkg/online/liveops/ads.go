@@ -37,12 +37,19 @@ var (
 	ErrAdBusy = errors.New("liveops: an ad is already showing")
 	// ErrAdPlacement is returned when Ads was built from an AdsConfig with placements and a show names a placement the config does not declare, or one declared with another kind.
 	ErrAdPlacement = errors.New("liveops: unknown ad placement")
-	errNilAdHost   = errors.New("liveops: nil ad host")
+	// ErrAdUnsupported is returned by HideBanner when the host cannot hide banners.
+	ErrAdUnsupported = errors.New("liveops: ad host cannot hide banners")
+	errNilAdHost     = errors.New("liveops: nil ad host")
 )
 
 // AdHost is the host platform bridge. placement is the placement's unitId when Ads was built by NewAds from an AdsConfig that declares placements, and the name the game passed otherwise. Show must invoke done at most once, with ended true only when a rewarded video played to the end; Ads ignores any further calls. An error wrapping ErrAdNoFill means the platform had no ad to show.
 type AdHost interface {
 	Show(kind AdKind, placement string, done func(ended bool, err error)) error
+}
+
+// AdBannerHost is an AdHost that can hide a banner it showed, such as MiniGameAdHost. placement is the same name or unitId Show received.
+type AdBannerHost interface {
+	HideBanner(placement string) error
 }
 
 // AdsOptions wires an AdHost to the game lifecycle. Config supplies the interstitial cap, interval and placements declared in ads.yaml.
@@ -171,9 +178,7 @@ func (a *Ads) ShowInterstitial(placement string, done func(AdResult)) error {
 	return a.show(Interstitial, unit, done)
 }
 
-// ShowBanner asks the host to show a banner placement. Banners do not consume
-// the interstitial frequency budget, but share the same pause/mute/overlap
-// lifecycle while the host reports the show operation.
+// ShowBanner asks the host to show a banner placement, which stays on screen until HideBanner. Banners do not consume the interstitial frequency budget, but share the same pause/mute/overlap lifecycle while the host reports the show operation.
 func (a *Ads) ShowBanner(placement string, done func(AdResult)) error {
 	if a == nil || a.Host == nil {
 		return errNilAdHost
@@ -199,6 +204,22 @@ func (a *Ads) ShowBanner(placement string, done func(AdResult)) error {
 	a.active = true
 	a.mu.Unlock()
 	return a.show(Banner, unit, done)
+}
+
+// HideBanner hides a banner placement ShowBanner showed. It returns ErrAdUnsupported when the host does not implement AdBannerHost, and ErrAdPlacement for a placement the config does not declare as a banner.
+func (a *Ads) HideBanner(placement string) error {
+	if a == nil || a.Host == nil {
+		return errNilAdHost
+	}
+	unit, err := a.unit(Banner, placement)
+	if err != nil {
+		return err
+	}
+	h, ok := a.Host.(AdBannerHost)
+	if !ok {
+		return ErrAdUnsupported
+	}
+	return h.HideBanner(unit)
 }
 
 // show runs one host show with a.active already set, pausing the game and resetting input around it and reporting exactly one result.
