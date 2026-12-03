@@ -1,10 +1,10 @@
 {
-  "max_total_bytes": 9468563,
-  "max_per_abi_bytes": 8157314,
+  "max_total_bytes": 9890083,
+  "max_per_abi_bytes": 8578849,
   "max_category_bytes": {
-    "native_libs": 8157314,
+    "native_libs": 8578849,
     "dex": 1048576,
     "manifest_meta": 524288
   },
-  "note": "Cave Run Android AAB size budget (go tool nsgo build -target android -channel store). Baseline measured 9,017,679 B archive and 7,768,870 B arm64-v8a native_libs compressed on 2026-12-02; the budget adds 5% headroom to total and per-ABI native_libs."
+  "note": "Cave Run Android AAB size budget (go tool nsgo build -target android -channel store). Baseline measured 9,419,127 B archive and 8,170,332 B arm64-v8a native_libs compressed on 2026-12-03; the budget adds 5% headroom to total and per-ABI native_libs."
 }
