@@ -270,6 +270,8 @@ type ScreenBuildOptions struct {
 	ViewportHeight float32
 	// Text resolves localization textKey values. When nil and Catalog is set, Catalog.T(Locale, key) is used; when both are nil, the key itself is displayed.
 	Text func(key string) string
+	// Bindings resolves declarative node properties from screen files. When set, values are applied initially and updated from subscriptions; call BuiltScreen.Dispose to release them.
+	Bindings *Bindings
 	// Catalog optionally resolves textKey values when Text is nil.
 	Catalog *l10n.Catalog
 	// Locale optionally selects the locale in Catalog (empty uses Catalog's active locale).
@@ -375,6 +377,7 @@ type BuiltScreen struct {
 	spriteInsets func(path, frame string) (NineSliceInsets, bool)
 	stateSets    map[screenStateKey]*builtStateSet
 	nodeStates   map[string][]*builtStateSet
+	bindingStops []func()
 }
 
 func effectiveSafeArea(safeArea, titleBar core.Edges) core.Edges {
@@ -1670,6 +1673,11 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 
 	built.Root = root
 	built.Navigator = nav
+	if opts.Bindings != nil {
+		if err := built.ApplyBindings(opts.Bindings); err != nil {
+			return nil, err
+		}
+	}
 	if opts.Animations != nil && len(doc.Animations) > 0 {
 		for _, name := range slices.Sorted(maps.Keys(doc.Animations)) {
 			clip, err := opts.Animations(built, name, doc.Animations[name])

@@ -359,6 +359,21 @@ This writes `hud_screen_gen.go` into the project package with a `// Code generat
 
 Field names are derived deterministically from node and callback IDs; two IDs that map to the same Go field name (or to `BuiltScreen`) are refused. Regenerating an unchanged screen writes byte-identical output, and `game check` reports any generated screen binding file that is stale against its `*.screen.yaml` source.
 
+### Declarative screen data bindings
+
+Screen nodes can follow registered game values without per-frame polling. Put a dotted path in `bind` for a property supported by the node type:
+
+```yaml
+- id: score
+  type: label
+  bind: {text: player.score}
+- id: hearts
+  type: sprite_row
+  bind: {count: player.hearts}
+```
+
+Register values before building the screen with `gameui.NewBindings`, then pass the registry in `ScreenBuildOptions.Bindings`. `BuildScreen` applies each bound value when the screen is built and again after every `Set` or `Func` on its path, evaluating function sources first. `text` accepts any value and formats it with `fmt.Sprint`; `visible`, `enabled`, and `state` take a `bool`, `count` an integer, and `value` a number, and a value of another type leaves the widget unchanged. A `visible` binding keeps `deviceClasses` filtering in effect, like `BuiltScreen.SetHidden`. `ValidateBindings` reports an unregistered path with its node ID and property, while `BuiltScreen.Dispose` releases its subscriptions.
+
 ### Screen-file reconnect overlay
 
 Declare one top-level `controller_reconnect` node to configure the native [reconnect panel](#controller-reconnect-panel). The node supports `id`, `type`, and the three optional fields shown here.

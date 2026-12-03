@@ -1039,6 +1039,8 @@ nodes:
         sizeMode: fit_text
         height: 16
         textKey: hud.coins
+        bind:
+          visible: hud.showScore
   - id: touch
     type: container
     deviceClasses:
@@ -1056,6 +1058,8 @@ nodes:
         textKey: hud.jump
         touchHitSize: 64
 ```
+
+`bind` 将节点支持的属性映射到已注册的点号分隔游戏值路径。所有节点都支持 `visible`；`label`、`button` 和 `touch_button` 支持 `text`；`button`、`touch_button`、`slider`、`toggle` 和 `text_field` 支持 `enabled`；`sprite_row` 支持 `count`；`image_progress`、`progress_bar` 和 `slider` 支持 `value`；`toggle` 支持 `state`。同一节点不能同时设置 `textKey` 和 `bind.text`。`BuildScreen` 使用 `ScreenBuildOptions.Bindings` 校验路径，应用初始值并订阅后续的 `Bindings.Set`。`BuiltScreen.Dispose` 会移除这些订阅。
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json

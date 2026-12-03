@@ -454,6 +454,8 @@ type ScreenNodeDoc struct {
 	Selected int `yaml:"selected,omitempty" schema:"minimum=0"`
 	// TextKey names a localized string in the project's l10n tables (such as "hud.hint.lever") for label, button, touch_button, progress_bar, slider, and toggle nodes. Screen files store localization keys rather than literal text.
 	TextKey string `yaml:"textKey,omitempty"`
+	// Bind maps supported widget properties to registered game value paths.
+	Bind map[string]string `yaml:"bind,omitempty"`
 	// AccessibleName is the spoken name for this node. When empty, hosts may use the localized TextKey value.
 	AccessibleName string `yaml:"a11yName,omitempty"`
 	// AccessibleDescription is supplementary spoken help for this node.
@@ -1628,6 +1630,24 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 			return fail(loaderr.Errorf(fieldPath("textKey"), "set textKey to a localization key without surrounding spaces or control characters", "gameui: node %q has invalid textKey %q", n.ID, n.TextKey))
 		}
 	}
+	for _, property := range slices.Sorted(maps.Keys(n.Bind)) {
+		source := n.Bind[property]
+		if strings.TrimSpace(property) != property || property == "" || strings.IndexFunc(property, unicode.IsControl) >= 0 {
+			return fail(loaderr.Errorf(fieldPath("bind", property), "use a non-empty binding property", "gameui: node %q has invalid binding property %q", n.ID, property))
+		}
+		if strings.TrimSpace(source) != source || source == "" || strings.IndexFunc(source, unicode.IsControl) >= 0 {
+			return fail(loaderr.Errorf(fieldPath("bind", property), "set the binding source to a dotted game value path", "gameui: node %q has invalid binding source %q", n.ID, source))
+		}
+		if !validBindingPath(source) {
+			return fail(loaderr.Errorf(fieldPath("bind", property), "use a dotted game value path with non-empty segments", "gameui: node %q has invalid binding source %q", n.ID, source))
+		}
+		if !bindingPropertySupported(effType, property) {
+			return fail(loaderr.Errorf(fieldPath("bind", property), "remove the binding or use a property supported by this node type", "gameui: node %q of type %q does not support binding %q", n.ID, effType, property))
+		}
+		if property == "text" && n.TextKey != "" {
+			return fail(loaderr.Errorf(fieldPath("bind", property), "remove textKey or bind.text; a node takes its text from one source", "gameui: node %q sets both textKey and bind.text", n.ID))
+		}
+	}
 	if n.AccessibleName != "" {
 		if strings.TrimSpace(n.AccessibleName) != n.AccessibleName || strings.IndexFunc(n.AccessibleName, unicode.IsControl) >= 0 {
 			return fail(loaderr.Errorf(fieldPath("a11yName"), "set a11yName without surrounding spaces or control characters", "gameui: node %q has invalid a11yName %q", n.ID, n.AccessibleName))
@@ -2361,6 +2381,9 @@ func cloneScreenNode(n ScreenNodeDoc) ScreenNodeDoc {
 	}
 	if len(n.DeviceClasses) > 0 {
 		out.DeviceClasses = slices.Clone(n.DeviceClasses)
+	}
+	if len(n.Bind) > 0 {
+		out.Bind = maps.Clone(n.Bind)
 	}
 	if len(n.Overrides) > 0 {
 		out.Overrides = cloneScreenOverrides(n.Overrides)

@@ -288,6 +288,13 @@
           "description": "TextKey names a localized string in the project's l10n tables (such as \"hud.hint.lever\") for label, button, touch_button, progress_bar, slider, and toggle nodes. Screen files store localization keys rather than literal text.",
           "type": "string"
         },
+        "bind": {
+          "description": "Bind maps supported widget properties to registered game value paths.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
         "a11yName": {
           "description": "AccessibleName is the spoken name for this node. When empty, hosts may use the localized TextKey value.",
           "type": "string"

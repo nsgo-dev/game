@@ -1039,6 +1039,8 @@ nodes:
         sizeMode: fit_text
         height: 16
         textKey: hud.coins
+        bind:
+          visible: hud.showScore
   - id: touch
     type: container
     deviceClasses:
@@ -1056,6 +1058,8 @@ nodes:
         textKey: hud.jump
         touchHitSize: 64
 ```
+
+`bind` maps supported node properties to registered dotted game-value paths. Every node supports `visible`; `label`, `button`, and `touch_button` support `text`; `button`, `touch_button`, `slider`, `toggle`, and `text_field` support `enabled`; `sprite_row` supports `count`; `image_progress`, `progress_bar`, and `slider` support `value`; and `toggle` supports `state`. A node cannot set both `textKey` and `bind.text`. `BuildScreen` validates paths against `ScreenBuildOptions.Bindings`, applies initial values, and subscribes to subsequent `Bindings.Set` calls. `BuiltScreen.Dispose` removes those subscriptions.
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json

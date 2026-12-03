@@ -359,6 +359,21 @@ go tool game generate screen screens/hud.screen.yaml
 
 字段名按确定性规则从节点与回调 ID 推导；若两个 ID 映射到同一个 Go 字段名（或与内嵌字段 `BuiltScreen` 冲突），命令会拒绝生成。对未修改的屏幕文件重复生成会得到逐字节一致的输出，`game check` 也会报告与源 `*.screen.yaml` 不再同步的过期生成文件。
 
+### 屏幕文件中的声明式数据绑定
+
+屏幕节点可以直接跟随已注册的游戏值，不需要每帧轮询。在 `bind` 中为节点支持的属性填写点号路径：
+
+```yaml
+- id: score
+  type: label
+  bind: {text: player.score}
+- id: hearts
+  type: sprite_row
+  bind: {count: player.hearts}
+```
+
+构建屏幕前使用 `gameui.NewBindings` 注册值，再将注册表传给 `ScreenBuildOptions.Bindings`。`BuildScreen` 会在构建屏幕时应用每个绑定值，并在该路径每次调用 `Set` 或 `Func` 后再次应用，函数源会先求值。`text` 接受任意值并用 `fmt.Sprint` 格式化；`visible`、`enabled` 和 `state` 接受 `bool`，`count` 接受整数，`value` 接受数字，类型不符的值不会改变控件。`visible` 绑定与 `BuiltScreen.SetHidden` 一样保留 `deviceClasses` 的过滤效果。`ValidateBindings` 会以节点 ID 和属性报告未注册路径，`BuiltScreen.Dispose` 会释放屏幕持有的订阅。
+
 ### 屏幕文件中的重连浮层
 
 声明一个顶层 `controller_reconnect` 节点来配置原生[重连面板](#手柄重连面板)。该节点支持 `id`、`type` 以及下例中的三个可选字段。
