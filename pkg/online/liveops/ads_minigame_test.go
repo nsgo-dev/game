@@ -233,6 +233,27 @@ func TestMiniGameBannerShownThenHidden(t *testing.T) {
 	}
 }
 
+func TestMiniGameBannerRejectedShowEndsWithoutLoad(t *testing.T) {
+	d := &fakeMiniGameAdDriver{}
+	var paused []bool
+	ads := newMiniGameAds(t, d, &paused)
+	var got []AdResult
+	if err := ads.ShowBanner("menu", func(r AdResult) { got = append(got, r) }); err != nil {
+		t.Fatal(err)
+	}
+	banner := d.ads[miniGameAdKey{Banner, "adunit-banner"}]
+	banner.lastShow(&MiniGameAdError{Code: MiniGameAdNoFillCode, Message: "no ad"})
+	if len(banner.loads) != 0 || len(banner.shows) != 1 {
+		t.Fatalf("loads = %d, shows = %d, want no load and no second show for a banner", len(banner.loads), len(banner.shows))
+	}
+	if len(got) != 1 || got[0] != AdNoFill {
+		t.Fatalf("results = %v, want [no_fill]", got)
+	}
+	if want := []bool{true, false}; !equalBools(paused, want) {
+		t.Fatalf("pause = %v, want %v", paused, want)
+	}
+}
+
 func TestHideBannerUnsupportedHost(t *testing.T) {
 	ads := &Ads{Host: &fakeAdHost{}}
 	if err := ads.HideBanner("menu"); !errors.Is(err, ErrAdUnsupported) {

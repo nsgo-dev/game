@@ -30,7 +30,7 @@ func (e *MiniGameAdError) Is(target error) bool {
 
 // MiniGameAd is one ad object a mini-game runtime created, such as WeChat's wx.createRewardedVideoAd, wx.createInterstitialAd and wx.createCustomAd (wx.createBannerAd before base library 3.5.5), or Douyin's tt equivalents.
 type MiniGameAd interface {
-	// Load fetches an ad (ad.load()) and calls done with the promise's rejection, or nil once it resolves.
+	// Load fetches an ad (ad.load()) and calls done with the promise's rejection, or nil once it resolves. MiniGameAdHost never calls it on a banner, as banner and custom ad objects have no load() and load themselves when created.
 	Load(done func(err error))
 	// Show displays the ad (ad.show()) and calls done with the promise's rejection, or nil once it resolves.
 	Show(done func(err error))
@@ -48,7 +48,7 @@ type MiniGameAdDriver interface {
 	CreateAd(kind AdKind, unitID string) (MiniGameAd, error)
 }
 
-// MiniGameAdHost is the AdHost for mini games. It creates each ad object once and registers its close and error handlers once, so a reused ad never reports one close to several shows; it retries a failed show once after loading, as WeChat recommends; and it reports a banner shown once it is on screen, leaving it there until HideBanner.
+// MiniGameAdHost is the AdHost for mini games. It creates each ad object once and registers its close and error handlers once, so a reused ad never reports one close to several shows; it retries a failed rewarded or interstitial show once after loading, as WeChat recommends; and it reports a banner shown once it is on screen, leaving it there until HideBanner.
 type MiniGameAdHost struct {
 	driver MiniGameAdDriver
 	mu     sync.Mutex
@@ -111,6 +111,10 @@ func (h *MiniGameAdHost) Show(kind AdKind, unitID string, done func(ended bool, 
 	s.ad.Show(func(err error) {
 		if err == nil {
 			h.shown(s, show)
+			return
+		}
+		if s.kind == Banner {
+			h.finishShow(s, show, err)
 			return
 		}
 		if !h.running(s, show) {

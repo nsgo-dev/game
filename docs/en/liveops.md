@@ -820,7 +820,7 @@ ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAd
 ```
 
 - It creates each ad object once per kind and unit ID and registers its close and error handlers once, so a reused rewarded video never reports one close to two shows. `Prepare` creates every placement's object up front, which starts the platform loading them.
-- A show the platform rejects, such as one whose ad has not loaded, is retried once after `Load`, as WeChat recommends; a rejected load ends the show. A promise that settles after its show ended, for example after an error event, neither retries nor ends a later show.
+- A rewarded or interstitial show the platform rejects, such as one whose ad has not loaded, is retried once after `Load`, as WeChat recommends; a rejected load ends the show. A rejected banner show ends at once, since banner and custom ad objects have no `load()`. A promise that settles after its show ended, for example after an error event, neither retries nor ends a later show.
 - `MiniGameAdError` carries a runtime's `errCode` and `errMsg` and matches `ErrAdNoFill` for code 1004 (`MiniGameAdNoFillCode`), WeChat's no-fill code; a driver for a platform with another code wraps `ErrAdNoFill` itself.
 - A driver passes the close event's `isEnded` as `ended`, and `true` when the event carries no result, as WeChat documents for base libraries before 2.1.0.
 
