@@ -43,6 +43,7 @@ var schemaDocs = map[string][]string{
 	"resource":                    {"https://nsgo.games/schemas/resource.v1.json"},
 	"animclip":                    {"https://nsgo.games/schemas/states.v1.json"},
 	"particles":                   {"https://nsgo.games/schemas/particles.v1.json"},
+	"particles#3d":                {"https://nsgo.games/schemas/particles3d.v1.json"},
 	"skeletal":                    {"https://nsgo.games/schemas/skeletal.v1.json"},
 	"cutscene":                    {"https://nsgo.games/schemas/cutscene.v1.json", "https://nsgo.games/schemas/cutscene.v2.json"},
 	"datatable":                   {"https://nsgo.games/schemas/datatable.v1.json"},
