@@ -44,6 +44,27 @@ Inside your `Canvas.Draw`, call `uiRoot.Draw(d, bounds)` (which runs `Layout` an
 
 Customize visuals with `Theme` fields, `NineSlice` frames (`NineSlice.FrameDrawer()`, `NineSliceStateFrame`, with optional `TileCenter: true` to tile the center region at its natural size instead of stretching it), or custom `TextDrawer` and `TextMeasurer` hooks for bitmap fonts.
 
+### Theme styles
+
+`Theme.Styles` gives buttons, labels and panels a look per state, keyed by widget type (`StyleTypeButton`, `StyleTypeLabel`, `StyleTypePanel`) and by variation name. A `WidgetStyle` holds a `StateStyle` for `Normal`, `Hover`, `Pressed`, `Disabled` and `Focus` (a `Box`, a `TextColor` and a text `Offset`) and a `Font` merged over `Theme.Font`. A widget's `Variation` field picks a named style whose `Base` names the type or another variation it extends.
+
+A property resolves state by state: pressed looks in `Pressed`, then `Hover`, then `Normal`; hovered in `Hover`, then `Normal`; disabled in `Disabled`, then `Normal`. Within a state the variation comes before its base, so a `danger_button` that sets only `Normal` still takes the button type's hover and pressed boxes. A `Focus` box is drawn over the focused widget in place of the focus ring.
+
+A `StyleBox` draws a frame of one of three kinds: `StyleBoxFlat` (fill, a border width per side, a radius per corner, a drop shadow), `StyleBoxImage` (a `NineSlice`) and `StyleBoxLine` (a horizontal or vertical line). `Expand` grows any of them past the widget's bounds without changing layout. A widget's own `DrawBackground`, `FrameDrawer`, `NineSlice` or `Background` still wins over the style's box, and the style's box wins over `Theme.ButtonFrame`, `Theme.PanelFrame` and `Theme.FrameDrawer`. A theme without `Styles` draws as before.
+
+```go
+theme := gameui.DefaultTheme()
+normal := &gameui.StyleBox{Fill: core.RGB(0x2b3a2e), BorderColor: core.RGB(0x5d7a52), BorderWidth: core.All(2), Radius: gameui.UniformCorners(6)}
+hover := &gameui.StyleBox{Fill: core.RGB(0x36493a), BorderColor: core.RGB(0x86a874), BorderWidth: core.All(2), Radius: gameui.UniformCorners(6)}
+theme.Styles = map[string]gameui.WidgetStyle{
+	gameui.StyleTypeButton: {Normal: gameui.StateStyle{Box: normal}, Hover: gameui.StateStyle{Box: hover}, Pressed: gameui.StateStyle{Box: hover, Offset: core.Point{Y: 1}}},
+	"danger_button":        {Base: gameui.StyleTypeButton, Normal: gameui.StateStyle{Box: &gameui.StyleBox{Fill: core.RGB(0x7a2b2b), Radius: gameui.UniformCorners(6)}}},
+}
+quit := &gameui.Button{Text: "Quit", Variation: "danger_button"}
+```
+
+`Panel.Theme` styles a panel and its whole subtree with another theme, for layout and drawing alike; its zero fields take `DefaultTheme`'s values, and the text scale stays the inherited one. Theme resource files hold the same styles (see [resources](resources.md#theme)). Screen files cannot name a theme or a variation yet, and toggles, sliders, lists and the other widgets still draw from the flat theme fields.
+
 `Slider.ValueText` optionally formats a right-aligned value readout. The layout reserves space for the wider of the formatted minimum and maximum values, so the track stays fixed while a value such as `0%` changes to `100%`. The track endpoint is inset by the knob radius and border width, keeping the knob inside the slider at its maximum.
 
 ```go

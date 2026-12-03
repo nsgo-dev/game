@@ -44,6 +44,27 @@ uiRoot.Theme = &theme
 
 可通过 `Theme`、`NineSlice` 九宫格边框（`NineSlice.FrameDrawer()`、`NineSliceStateFrame`，支持通过 `TileCenter: true` 将中心区域按原始尺寸平铺而非拉伸）以及自定义的 `TextDrawer` / `TextMeasurer` 钩子接入位图字体与自定义皮肤。
 
+### 主题样式
+
+`Theme.Styles` 为按钮、标签和面板提供逐状态的外观，键是控件类型（`StyleTypeButton`、`StyleTypeLabel`、`StyleTypePanel`）或变体名。`WidgetStyle` 为 `Normal`、`Hover`、`Pressed`、`Disabled` 与 `Focus` 各保存一个 `StateStyle`（`Box`、`TextColor` 和文本偏移 `Offset`），以及合并到 `Theme.Font` 之上的 `Font`。控件的 `Variation` 字段选用一个具名样式，该样式的 `Base` 指向它所扩展的类型或另一个变体。
+
+每个属性逐状态解析：按下时依次查 `Pressed`、`Hover`、`Normal`；悬停时查 `Hover`、`Normal`；禁用时查 `Disabled`、`Normal`。同一状态内先查变体再查其基础样式，因此只设置了 `Normal` 的 `danger_button` 仍会使用按钮类型的悬停与按下边框。`Focus` 的 `Box` 会画在获得焦点的控件之上，代替焦点框。
+
+`StyleBox` 绘制三类边框：`StyleBoxFlat`（填充色、逐边边框宽度、逐角圆角、投影）、`StyleBoxImage`（一个 `NineSlice`）与 `StyleBoxLine`（水平或垂直线）。`Expand` 让任一类边框超出控件范围绘制，但不改变布局。控件自身的 `DrawBackground`、`FrameDrawer`、`NineSlice` 或 `Background` 仍优先于样式的 `Box`，样式的 `Box` 又优先于 `Theme.ButtonFrame`、`Theme.PanelFrame` 与 `Theme.FrameDrawer`。没有 `Styles` 的主题绘制效果与之前相同。
+
+```go
+theme := gameui.DefaultTheme()
+normal := &gameui.StyleBox{Fill: core.RGB(0x2b3a2e), BorderColor: core.RGB(0x5d7a52), BorderWidth: core.All(2), Radius: gameui.UniformCorners(6)}
+hover := &gameui.StyleBox{Fill: core.RGB(0x36493a), BorderColor: core.RGB(0x86a874), BorderWidth: core.All(2), Radius: gameui.UniformCorners(6)}
+theme.Styles = map[string]gameui.WidgetStyle{
+	gameui.StyleTypeButton: {Normal: gameui.StateStyle{Box: normal}, Hover: gameui.StateStyle{Box: hover}, Pressed: gameui.StateStyle{Box: hover, Offset: core.Point{Y: 1}}},
+	"danger_button":        {Base: gameui.StyleTypeButton, Normal: gameui.StateStyle{Box: &gameui.StyleBox{Fill: core.RGB(0x7a2b2b), Radius: gameui.UniformCorners(6)}}},
+}
+quit := &gameui.Button{Text: "Quit", Variation: "danger_button"}
+```
+
+`Panel.Theme` 用另一个主题为面板及其整个子树进行布局和绘制；它的零值字段取 `DefaultTheme` 的值，文本缩放沿用继承下来的值。主题资源文件可以保存同样的样式（见[资源](resources.md#theme)）。屏幕文件目前还不能指定主题或变体，开关、滑块、列表等其他控件仍按主题的平铺字段绘制。
+
 `Slider.ValueText` 可选地格式化右对齐的数值读数。布局会为格式化后的最小值和最大值中较宽的文本预留空间，因此数值从 `0%` 变成 `100%` 时滑轨不会移动。滑轨末端还会按旋钮半径和边框宽度内缩，最大值时旋钮仍保持在滑块边界内。
 
 ```go

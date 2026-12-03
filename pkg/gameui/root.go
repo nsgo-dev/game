@@ -293,6 +293,9 @@ func (r *Root) drawWidget(d *core.Drawing, w Widget, theme *Theme, parentAlpha f
 		}
 	}
 	state := r.StateOf(w)
+	if p, ok := w.(*Panel); ok {
+		theme = scopeTheme(p.Theme, theme)
+	}
 	w.draw(d, theme, state)
 	children := w.childWidgets()
 	clipped := false

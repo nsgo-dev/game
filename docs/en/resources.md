@@ -155,6 +155,30 @@ font:
 
 `colors` has one key per `gameui.Theme` color (`panelBackground`, `panelBorder`, `background`, `hover`, `active`, `focusedBorder`, `disabled`, `border`, `text`, `disabledText`, `mutedText`, `accent`, `accentHover`, `accentActive`, `track`). The sizes are `padding`, `cornerRadius`, `borderWidth` and `focusWidth`, and `font.weight` is `light`, `normal`, `medium`, `semibold` or `bold`. Optional default text effects are `outline`, `outlineColor`, `shadow` (`x`, `y`), `shadowColor`, `shadowBlur`, `underline` and `strike`, which `Theme.Apply` writes onto `gameui.Theme.TextEffects`.
 
+`styleBoxes` names frames, `types` gives the `button`, `label` and `panel` types a look per state (`normal`, `hover`, `pressed`, `disabled`, and `focus`, which takes only `box`), and `variations` names styles that extend a type or another variation through `base`. They become `gameui.Theme.Styles`, resolved as [gameui](gameui.md#theme-styles) describes.
+
+```yaml
+styleBoxes:
+  button_normal: {kind: flat, fill: '#2b3a2e', border: {width: 2, color: '#5d7a52', bottom: 4}, radius: 6, shadow: {color: '#00000080', size: 2, offset: {y: 3}}}
+  button_hover: {kind: flat, fill: '#36493a', border: {width: 2, color: '#86a874'}, radius: 6}
+  button_danger: {kind: flat, fill: '#7a2b2b', radius: 6, corners: {bottomLeft: 0}}
+  dialog: {kind: image, image: ui/dialog.png, expand: {top: 4, bottom: 4}}
+  rule: {kind: line, color: '#5d7a52', thickness: 2}
+types:
+  button:
+    normal: {box: button_normal, textColor: '#e8f0e0'}
+    hover: {box: button_hover}
+    pressed: {box: button_hover, offset: {y: 1}}
+    disabled: {textColor: '#7a857a'}
+    font: {family: Forest Sans, size: 18}
+  panel: {normal: {box: dialog}}
+variations:
+  danger_button: {base: button, normal: {box: button_danger}}
+  title: {base: label, font: {size: 32, weight: bold}}
+```
+
+A `flat` box takes `fill`, `border` (`width` and `color`, with `top`, `right`, `bottom` or `left` overriding the width of one side), `radius`, `corners` (`topLeft`, `topRight`, `bottomRight`, `bottomLeft` overriding the radius of one corner) and `shadow` (`color`, `size`, `offset`); an `image` box takes `image`, a project-relative path whose import sidecar gives the nine-slice insets; a `line` box takes `color`, `thickness` and `vertical`. Every kind takes `expand` (`top`, `right`, `bottom`, `left`). Loading refuses a field another kind takes, a `box` that names no style box, a type other than `button`, `label` or `panel`, a variation named after a type, and a variation whose bases do not end at a type. `Theme.ApplyWithImages(base, images)` loads image boxes through `images`, which returns the image's `gameui.NineSlice`; `Theme.Apply` leaves them out. Each type and variation replaces the `base` theme's `Styles` entry of the same name.
+
 ### labelStyle
 
 A reusable text appearance shared across many labels: font family, size, weight, italic, color, and text effects (`outline`, `outlineColor`, `shadow`, `shadowColor`, `shadowBlur`, `underline`, `strike`).

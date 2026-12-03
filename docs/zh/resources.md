@@ -155,6 +155,30 @@ font:
 
 `colors` 中每个键对应 `gameui.Theme` 的一种颜色（`panelBackground`、`panelBorder`、`background`、`hover`、`active`、`focusedBorder`、`disabled`、`border`、`text`、`disabledText`、`mutedText`、`accent`、`accentHover`、`accentActive`、`track`）。尺寸字段是 `padding`、`cornerRadius`、`borderWidth` 和 `focusWidth`，`font.weight` 取 `light`、`normal`、`medium`、`semibold` 或 `bold`。可选的默认文本效果字段包括 `outline`、`outlineColor`、`shadow`（`x`、`y`）、`shadowColor`、`shadowBlur`、`underline` 与 `strike`，`Theme.Apply` 会将它们写入 `gameui.Theme.TextEffects`。
 
+`styleBoxes` 定义具名边框，`types` 为 `button`、`label` 与 `panel` 类型提供逐状态外观（`normal`、`hover`、`pressed`、`disabled`，以及只接受 `box` 的 `focus`），`variations` 通过 `base` 定义扩展某个类型或另一个变体的具名样式。它们会转换为 `gameui.Theme.Styles`，按 [gameui](gameui.md#主题样式) 所述规则解析。
+
+```yaml
+styleBoxes:
+  button_normal: {kind: flat, fill: '#2b3a2e', border: {width: 2, color: '#5d7a52', bottom: 4}, radius: 6, shadow: {color: '#00000080', size: 2, offset: {y: 3}}}
+  button_hover: {kind: flat, fill: '#36493a', border: {width: 2, color: '#86a874'}, radius: 6}
+  button_danger: {kind: flat, fill: '#7a2b2b', radius: 6, corners: {bottomLeft: 0}}
+  dialog: {kind: image, image: ui/dialog.png, expand: {top: 4, bottom: 4}}
+  rule: {kind: line, color: '#5d7a52', thickness: 2}
+types:
+  button:
+    normal: {box: button_normal, textColor: '#e8f0e0'}
+    hover: {box: button_hover}
+    pressed: {box: button_hover, offset: {y: 1}}
+    disabled: {textColor: '#7a857a'}
+    font: {family: Forest Sans, size: 18}
+  panel: {normal: {box: dialog}}
+variations:
+  danger_button: {base: button, normal: {box: button_danger}}
+  title: {base: label, font: {size: 32, weight: bold}}
+```
+
+`flat` 边框接受 `fill`、`border`（`width` 与 `color`，`top`、`right`、`bottom`、`left` 可单独覆盖某一边的宽度）、`radius`、`corners`（`topLeft`、`topRight`、`bottomRight`、`bottomLeft` 可单独覆盖某个角的半径）与 `shadow`（`color`、`size`、`offset`）；`image` 边框接受 `image`，即项目相对路径，九宫格边距来自该图像的导入 sidecar；`line` 边框接受 `color`、`thickness` 与 `vertical`。所有类型都接受 `expand`（`top`、`right`、`bottom`、`left`）。加载时会拒绝属于其他类型的字段、指向不存在边框的 `box`、`button`、`label`、`panel` 以外的类型、与类型同名的变体，以及基础链最终不落到某个类型上的变体。`Theme.ApplyWithImages(base, images)` 通过 `images` 加载图像边框，`images` 返回该图像的 `gameui.NineSlice`；`Theme.Apply` 会略过图像边框。每个类型和变体会替换 `base` 主题 `Styles` 中的同名项。
+
 ### labelStyle
 
 供多个标签共享的可复用文本外观资源：字体族、字号、字重、斜体、颜色以及文本效果（`outline`、`outlineColor`、`shadow`、`shadowColor`、`shadowBlur`、`underline`、`strike`）。

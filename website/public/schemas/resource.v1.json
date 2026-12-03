@@ -822,14 +822,14 @@
           }
         },
         "types": {
-          "description": "Types holds the style of each widget type, such as button or label, keyed by the type's name.",
+          "description": "Types holds the style of each widget type, keyed by button, label or panel.",
           "type": "object",
           "additionalProperties": {
             "$ref": "#/definitions/WidgetStyle"
           }
         },
         "variations": {
-          "description": "Variations are named styles derived from a widget type's style, which a widget picks by name.",
+          "description": "Variations are named styles that extend a widget type's style or another variation, which a widget picks by name.",
           "type": "object",
           "additionalProperties": {
             "$ref": "#/definitions/ThemeVariation"
@@ -843,36 +843,65 @@
       "additionalProperties": false,
       "definitions": {
         "StyleBorder": {
-          "description": "StyleBorder is a StyleBox's border stroke.",
+          "description": "StyleBorder is a flat StyleBox's border, drawn inside the box.",
           "type": "object",
           "properties": {
             "width": {
-              "description": "Width is the stroke width in points.",
+              "description": "Width is the width of every side in points.",
               "type": "number",
-              "minimum": -3.4028234663852886e+38,
+              "minimum": 0,
               "maximum": 3.4028234663852886e+38
             },
             "color": {
-              "description": "Color is the stroke's CSS color.",
+              "description": "Color is the border's CSS color.",
               "type": "string"
+            },
+            "top": {
+              "description": "Top, Right, Bottom and Left override Width for one side.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3.4028234663852886e+38
+            },
+            "right": {
+              "description": "Top, Right, Bottom and Left override Width for one side.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3.4028234663852886e+38
+            },
+            "bottom": {
+              "description": "Top, Right, Bottom and Left override Width for one side.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3.4028234663852886e+38
+            },
+            "left": {
+              "description": "Top, Right, Bottom and Left override Width for one side.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3.4028234663852886e+38
             }
           },
           "additionalProperties": false
         },
         "StyleBox": {
-          "description": "StyleBox describes a named flat, image or line widget frame.",
+          "description": "StyleBox is a named widget frame: a flat rectangle (kind flat), a nine-slice image (kind image) or a line (kind line). Each kind takes only its own fields.",
           "type": "object",
           "properties": {
             "kind": {
               "description": "Kind is flat, image or line.",
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "flat",
+                "image",
+                "line"
+              ]
             },
             "fill": {
-              "description": "Fill is the frame's CSS fill color.",
+              "description": "Fill is a flat box's CSS fill color.",
               "type": "string"
             },
             "border": {
-              "description": "Border is the frame's border stroke.",
+              "description": "Border is a flat box's border.",
               "allOf": [
                 {
                   "$ref": "#/definitions/StyleBorder"
@@ -880,14 +909,134 @@
               ]
             },
             "radius": {
-              "description": "Radius is the corner radius in points.",
+              "description": "Radius is a flat box's corner radius in points.",
               "type": "number",
-              "minimum": -3.4028234663852886e+38,
+              "minimum": 0,
               "maximum": 3.4028234663852886e+38
             },
+            "corners": {
+              "description": "Corners overrides Radius for single corners of a flat box.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/StyleCorners"
+                }
+              ]
+            },
+            "shadow": {
+              "description": "Shadow is a flat box's drop shadow.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/StyleShadow"
+                }
+              ]
+            },
+            "expand": {
+              "description": "Expand grows the drawn area past the widget's bounds on each side, in points, without changing layout.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/StyleSides"
+                }
+              ]
+            },
             "image": {
-              "description": "Image is the project-relative path of the image an image frame draws; only an image frame sets it, and it must.",
+              "description": "Image is an image box's project-relative image path; the image's import sidecar gives its nine-slice insets.",
               "type": "string"
+            },
+            "color": {
+              "description": "Color is a line box's CSS color.",
+              "type": "string"
+            },
+            "thickness": {
+              "description": "Thickness is a line box's width in points; 0 draws 1 point.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3.4028234663852886e+38
+            },
+            "vertical": {
+              "description": "Vertical runs a line box from top to bottom instead of left to right.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        "StyleCorners": {
+          "description": "StyleCorners overrides a flat StyleBox's radius for single corners, in points.",
+          "type": "object",
+          "properties": {
+            "topLeft": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3.4028234663852886e+38
+            },
+            "topRight": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3.4028234663852886e+38
+            },
+            "bottomRight": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3.4028234663852886e+38
+            },
+            "bottomLeft": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
+        "StyleShadow": {
+          "description": "StyleShadow is a flat StyleBox's drop shadow: the box's shape grown by Size, moved by Offset and filled with Color under the box.",
+          "type": "object",
+          "properties": {
+            "color": {
+              "description": "Color is the shadow's CSS color.",
+              "type": "string"
+            },
+            "size": {
+              "description": "Size grows the shadow past the box on every side, in points.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3.4028234663852886e+38
+            },
+            "offset": {
+              "description": "Offset moves the shadow, in points.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/TextOffset"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "StyleSides": {
+          "description": "StyleSides holds a length in points for each side of a box.",
+          "type": "object",
+          "properties": {
+            "top": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3.4028234663852886e+38
+            },
+            "right": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3.4028234663852886e+38
+            },
+            "bottom": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3.4028234663852886e+38
+            },
+            "left": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3.4028234663852886e+38
             }
           },
           "additionalProperties": false
@@ -986,21 +1135,59 @@
           },
           "additionalProperties": false
         },
+        "ThemeStateStyle": {
+          "description": "ThemeStateStyle is a widget style's look in one state.",
+          "type": "object",
+          "properties": {
+            "box": {
+              "description": "Box names one of the theme's styleBoxes.",
+              "type": "string"
+            },
+            "textColor": {
+              "description": "TextColor is the text's CSS color.",
+              "type": "string"
+            },
+            "offset": {
+              "description": "Offset moves the text, in points.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/TextOffset"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
         "ThemeVariation": {
-          "description": "ThemeVariation is a named style derived from the widget style Base, overriding its normal properties and its font.",
+          "description": "ThemeVariation is a named style that extends Base, a widget type or another variation: every state and font field it sets overrides Base's.",
           "type": "object",
           "properties": {
             "base": {
-              "description": "Base names the widget type whose style the variation starts from.",
+              "description": "Base names the widget type (button, label or panel) or the variation this one extends.",
               "type": "string"
             },
             "normal": {
-              "description": "Normal overrides properties of the base style's normal state.",
-              "type": "object",
-              "additionalProperties": {}
+              "$ref": "#/definitions/ThemeStateStyle"
+            },
+            "hover": {
+              "$ref": "#/definitions/ThemeStateStyle"
+            },
+            "pressed": {
+              "$ref": "#/definitions/ThemeStateStyle"
+            },
+            "disabled": {
+              "$ref": "#/definitions/ThemeStateStyle"
+            },
+            "focus": {
+              "description": "Focus takes only box, drawn over the focused widget in place of the focus ring.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/ThemeStateStyle"
+                }
+              ]
             },
             "font": {
-              "description": "Font overrides the base style's font.",
+              "description": "Font overrides the theme's font field by field.",
               "allOf": [
                 {
                   "$ref": "#/definitions/ThemeFont"
@@ -1008,30 +1195,42 @@
               ]
             }
           },
+          "required": [
+            "base"
+          ],
           "additionalProperties": false
         },
         "WidgetStyle": {
-          "description": "WidgetStyle overrides a widget's style properties in its normal, hovered, pressed and disabled states, and its font.",
+          "description": "WidgetStyle is the look of a widget type in its normal, hover, pressed, disabled and focus states, and its font. A field a state leaves out resolves as gameui.WidgetStyle describes.",
           "type": "object",
           "properties": {
             "normal": {
-              "type": "object",
-              "additionalProperties": {}
+              "$ref": "#/definitions/ThemeStateStyle"
             },
             "hover": {
-              "type": "object",
-              "additionalProperties": {}
+              "$ref": "#/definitions/ThemeStateStyle"
             },
             "pressed": {
-              "type": "object",
-              "additionalProperties": {}
+              "$ref": "#/definitions/ThemeStateStyle"
             },
             "disabled": {
-              "type": "object",
-              "additionalProperties": {}
+              "$ref": "#/definitions/ThemeStateStyle"
+            },
+            "focus": {
+              "description": "Focus takes only box, drawn over the focused widget in place of the focus ring.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/ThemeStateStyle"
+                }
+              ]
             },
             "font": {
-              "$ref": "#/definitions/ThemeFont"
+              "description": "Font overrides the theme's font field by field.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/ThemeFont"
+                }
+              ]
             }
           },
           "additionalProperties": false
@@ -4659,36 +4858,65 @@
       "additionalProperties": false
     },
     "StyleBorder": {
-      "description": "StyleBorder is a StyleBox's border stroke.",
+      "description": "StyleBorder is a flat StyleBox's border, drawn inside the box.",
       "type": "object",
       "properties": {
         "width": {
-          "description": "Width is the stroke width in points.",
+          "description": "Width is the width of every side in points.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "color": {
-          "description": "Color is the stroke's CSS color.",
+          "description": "Color is the border's CSS color.",
           "type": "string"
+        },
+        "top": {
+          "description": "Top, Right, Bottom and Left override Width for one side.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "right": {
+          "description": "Top, Right, Bottom and Left override Width for one side.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "bottom": {
+          "description": "Top, Right, Bottom and Left override Width for one side.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "left": {
+          "description": "Top, Right, Bottom and Left override Width for one side.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
         }
       },
       "additionalProperties": false
     },
     "StyleBox": {
-      "description": "StyleBox describes a named flat, image or line widget frame.",
+      "description": "StyleBox is a named widget frame: a flat rectangle (kind flat), a nine-slice image (kind image) or a line (kind line). Each kind takes only its own fields.",
       "type": "object",
       "properties": {
         "kind": {
           "description": "Kind is flat, image or line.",
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "flat",
+            "image",
+            "line"
+          ]
         },
         "fill": {
-          "description": "Fill is the frame's CSS fill color.",
+          "description": "Fill is a flat box's CSS fill color.",
           "type": "string"
         },
         "border": {
-          "description": "Border is the frame's border stroke.",
+          "description": "Border is a flat box's border.",
           "allOf": [
             {
               "$ref": "#/definitions/StyleBorder"
@@ -4696,14 +4924,134 @@
           ]
         },
         "radius": {
-          "description": "Radius is the corner radius in points.",
+          "description": "Radius is a flat box's corner radius in points.",
           "type": "number",
-          "minimum": -3.4028234663852886e+38,
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
+        "corners": {
+          "description": "Corners overrides Radius for single corners of a flat box.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StyleCorners"
+            }
+          ]
+        },
+        "shadow": {
+          "description": "Shadow is a flat box's drop shadow.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StyleShadow"
+            }
+          ]
+        },
+        "expand": {
+          "description": "Expand grows the drawn area past the widget's bounds on each side, in points, without changing layout.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StyleSides"
+            }
+          ]
+        },
         "image": {
-          "description": "Image is the project-relative path of the image an image frame draws; only an image frame sets it, and it must.",
+          "description": "Image is an image box's project-relative image path; the image's import sidecar gives its nine-slice insets.",
           "type": "string"
+        },
+        "color": {
+          "description": "Color is a line box's CSS color.",
+          "type": "string"
+        },
+        "thickness": {
+          "description": "Thickness is a line box's width in points; 0 draws 1 point.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "vertical": {
+          "description": "Vertical runs a line box from top to bottom instead of left to right.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "StyleCorners": {
+      "description": "StyleCorners overrides a flat StyleBox's radius for single corners, in points.",
+      "type": "object",
+      "properties": {
+        "topLeft": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "topRight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "bottomRight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "bottomLeft": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "StyleShadow": {
+      "description": "StyleShadow is a flat StyleBox's drop shadow: the box's shape grown by Size, moved by Offset and filled with Color under the box.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "Color is the shadow's CSS color.",
+          "type": "string"
+        },
+        "size": {
+          "description": "Size grows the shadow past the box on every side, in points.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "offset": {
+          "description": "Offset moves the shadow, in points.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/TextOffset"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "StyleSides": {
+      "description": "StyleSides holds a length in points for each side of a box.",
+      "type": "object",
+      "properties": {
+        "top": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "right": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "bottom": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "left": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
         }
       },
       "additionalProperties": false
@@ -4825,21 +5173,59 @@
       },
       "additionalProperties": false
     },
+    "ThemeStateStyle": {
+      "description": "ThemeStateStyle is a widget style's look in one state.",
+      "type": "object",
+      "properties": {
+        "box": {
+          "description": "Box names one of the theme's styleBoxes.",
+          "type": "string"
+        },
+        "textColor": {
+          "description": "TextColor is the text's CSS color.",
+          "type": "string"
+        },
+        "offset": {
+          "description": "Offset moves the text, in points.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/TextOffset"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "ThemeVariation": {
-      "description": "ThemeVariation is a named style derived from the widget style Base, overriding its normal properties and its font.",
+      "description": "ThemeVariation is a named style that extends Base, a widget type or another variation: every state and font field it sets overrides Base's.",
       "type": "object",
       "properties": {
         "base": {
-          "description": "Base names the widget type whose style the variation starts from.",
+          "description": "Base names the widget type (button, label or panel) or the variation this one extends.",
           "type": "string"
         },
         "normal": {
-          "description": "Normal overrides properties of the base style's normal state.",
-          "type": "object",
-          "additionalProperties": {}
+          "$ref": "#/definitions/ThemeStateStyle"
+        },
+        "hover": {
+          "$ref": "#/definitions/ThemeStateStyle"
+        },
+        "pressed": {
+          "$ref": "#/definitions/ThemeStateStyle"
+        },
+        "disabled": {
+          "$ref": "#/definitions/ThemeStateStyle"
+        },
+        "focus": {
+          "description": "Focus takes only box, drawn over the focused widget in place of the focus ring.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThemeStateStyle"
+            }
+          ]
         },
         "font": {
-          "description": "Font overrides the base style's font.",
+          "description": "Font overrides the theme's font field by field.",
           "allOf": [
             {
               "$ref": "#/definitions/ThemeFont"
@@ -4847,6 +5233,9 @@
           ]
         }
       },
+      "required": [
+        "base"
+      ],
       "additionalProperties": false
     },
     "ToonSettings": {
@@ -4934,27 +5323,36 @@
       "additionalProperties": false
     },
     "WidgetStyle": {
-      "description": "WidgetStyle overrides a widget's style properties in its normal, hovered, pressed and disabled states, and its font.",
+      "description": "WidgetStyle is the look of a widget type in its normal, hover, pressed, disabled and focus states, and its font. A field a state leaves out resolves as gameui.WidgetStyle describes.",
       "type": "object",
       "properties": {
         "normal": {
-          "type": "object",
-          "additionalProperties": {}
+          "$ref": "#/definitions/ThemeStateStyle"
         },
         "hover": {
-          "type": "object",
-          "additionalProperties": {}
+          "$ref": "#/definitions/ThemeStateStyle"
         },
         "pressed": {
-          "type": "object",
-          "additionalProperties": {}
+          "$ref": "#/definitions/ThemeStateStyle"
         },
         "disabled": {
-          "type": "object",
-          "additionalProperties": {}
+          "$ref": "#/definitions/ThemeStateStyle"
+        },
+        "focus": {
+          "description": "Focus takes only box, drawn over the focused widget in place of the focus ring.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThemeStateStyle"
+            }
+          ]
         },
         "font": {
-          "$ref": "#/definitions/ThemeFont"
+          "description": "Font overrides the theme's font field by field.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThemeFont"
+            }
+          ]
         }
       },
       "additionalProperties": false

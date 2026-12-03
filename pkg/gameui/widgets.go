@@ -37,18 +37,22 @@ func ParseToggleStyle(s string) (ToggleStyle, bool) {
 
 // Panel frames a single optional Child with padding, background fill, and border.
 type Panel struct {
-	Child          Widget
-	Padding        core.Edges
-	Align          Align
-	Width          float32
-	Height         float32
-	MinWidth       float32
-	MinHeight      float32
-	Flex           float32
-	Hidden         bool
-	Background     core.Color
-	Border         core.Color
-	CornerRadius   float32 // 0 uses Theme.CornerRadius; < 0 uses square corners.
+	Child        Widget
+	Padding      core.Edges
+	Align        Align
+	Width        float32
+	Height       float32
+	MinWidth     float32
+	MinHeight    float32
+	Flex         float32
+	Hidden       bool
+	Background   core.Color
+	Border       core.Color
+	CornerRadius float32 // 0 uses Theme.CornerRadius; < 0 uses square corners.
+	// Variation names a Theme.Styles entry that styles this panel in place of the theme's panel style.
+	Variation string
+	// Theme, when set, styles the panel and its subtree in place of the theme it inherits; zero fields take DefaultTheme's values, and the text scale stays the inherited one.
+	Theme          *Theme
 	DrawBackground func(*core.Drawing, core.Bounds)
 	FrameDrawer    FrameDrawer
 	NineSlice      *NineSlice
@@ -177,7 +181,9 @@ func (b *HBox) setBounds(r core.Bounds) { b.bounds = r }
 
 // Label displays non-interactive text. Focus navigation skips labels automatically.
 type Label struct {
-	Text         string
+	Text string
+	// Variation names a Theme.Styles entry that styles this label in place of the theme's label style.
+	Variation    string
 	Color        core.Color
 	Background   core.Color
 	CornerRadius float32
@@ -240,7 +246,9 @@ type Button struct {
 	// Overrun selects how text exceeding the button's inner width or MaxLines is clipped or ellipsized.
 	Overrun text.Overrun
 	// MaxLines caps the number of visible lines when > 0 (0 means unlimited when wrapping).
-	MaxLines       int
+	MaxLines int
+	// Variation names a Theme.Styles entry that styles this button in place of the theme's button style.
+	Variation      string
 	TextColor      core.Color
 	Background     core.Color
 	CornerRadius   float32

@@ -55,6 +55,8 @@ type Theme struct {
 	TextMeasurer TextMeasurer
 	// FocusRing optionally customizes the focus ring drawn around focused widgets.
 	FocusRing *FocusRingStyle
+	// Styles holds per-state looks keyed by widget type (StyleTypeButton, StyleTypeLabel, StyleTypePanel) and by variation name; a widget's Variation field picks a variation. A widget with no style keeps the flat fields above.
+	Styles map[string]WidgetStyle
 
 	// drawing is set on the internal resolved Theme copy during Root.Draw so layout measures real text via d.MeasureText.
 	drawing *core.Drawing

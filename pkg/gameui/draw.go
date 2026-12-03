@@ -142,7 +142,14 @@ func (p *Panel) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 	if w <= 0 || h <= 0 {
 		return
 	}
-	if drawCustomFrame(d, b, state, p.DrawBackground, p.FrameDrawer, p.NineSlice, theme.PanelFrame, theme.FrameDrawer) {
+	if drawCustomFrame(d, b, state, p.DrawBackground, p.FrameDrawer, p.NineSlice, nil, nil) {
+		return
+	}
+	var box *StyleBox
+	if p.Background == 0 && p.Border == 0 {
+		box = theme.widgetStyle(StyleTypePanel, p.Variation, state).box
+	}
+	if drawStyledFrame(d, b, state, box, theme.PanelFrame, theme.FrameDrawer) {
 		return
 	}
 	x, y := float32(b.Origin.X), float32(b.Origin.Y)
@@ -184,20 +191,28 @@ func (l *Label) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 	if w <= 0 || h <= 0 {
 		return
 	}
-	if !drawCustomFrame(d, b, state, l.DrawBackground, l.FrameDrawer, l.NineSlice, nil, nil) && l.Background != 0 && l.Background != core.Transparent {
-		x, y := float32(b.Origin.X), float32(b.Origin.Y)
-		r := max(0, l.CornerRadius)
-		d.SetFillColor(l.Background).FillPath(rectPath(x, y, w, h, r), core.NonZero)
+	style := theme.widgetStyle(StyleTypeLabel, l.Variation, state)
+	if !drawCustomFrame(d, b, state, l.DrawBackground, l.FrameDrawer, l.NineSlice, nil, nil) {
+		if l.Background != 0 && l.Background != core.Transparent {
+			x, y := float32(b.Origin.X), float32(b.Origin.Y)
+			r := max(0, l.CornerRadius)
+			d.SetFillColor(l.Background).FillPath(rectPath(x, y, w, h, r), core.NonZero)
+		} else if l.Background == 0 && style.box != nil {
+			style.box.Draw(d, b)
+		}
 	}
 	if l.Text == "" {
 		return
 	}
-	x := float32(b.Origin.X) + float32(l.Padding.Left)
-	y := float32(b.Origin.Y) + float32(l.Padding.Top)
+	x := float32(b.Origin.X) + float32(l.Padding.Left) + float32(style.offset.X)
+	y := float32(b.Origin.Y) + float32(l.Padding.Top) + float32(style.offset.Y)
 	innerW := max(0, w-float32(l.Padding.Left+l.Padding.Right))
 	innerH := max(0, h-float32(l.Padding.Top+l.Padding.Bottom))
-	font := resolveFont(l.Font, theme.Font, theme.TextScale)
+	font := resolveFont(l.Font, theme.styleFont(StyleTypeLabel, l.Variation), theme.TextScale)
 	col := l.Color
+	if col == 0 {
+		col = style.textColor
+	}
 	if col == 0 {
 		col = theme.Text
 	}
@@ -238,19 +253,25 @@ func (b *Button) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 	x, y := float32(rect.Origin.X), float32(rect.Origin.Y)
 	radius := resolveRadius(b.CornerRadius, theme.CornerRadius)
 
+	style := theme.widgetStyle(StyleTypeButton, b.Variation, state)
 	fill := theme.Background
 	if b.Background != 0 {
 		fill = b.Background
 	}
 	border := theme.Border
 	textColor := theme.Text
-	if b.TextColor != 0 {
+	if state.Disabled {
+		textColor = theme.DisabledText
+	}
+	if style.textColor != 0 {
+		textColor = style.textColor
+	}
+	if b.TextColor != 0 && !state.Disabled {
 		textColor = b.TextColor
 	}
 	switch {
 	case state.Disabled:
 		fill = theme.Disabled
-		textColor = theme.DisabledText
 	case state.Pressed:
 		fill = theme.Active
 		border = theme.Accent
@@ -258,20 +279,32 @@ func (b *Button) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 		fill = theme.Hover
 	}
 
-	if !drawCustomFrame(d, rect, state, b.DrawBackground, b.FrameDrawer, b.NineSlice, theme.ButtonFrame, theme.FrameDrawer) {
-		shape := rectPath(x, y, w, h, radius)
-		d.SetFillColor(fill).FillPath(shape, core.NonZero)
-		if border != 0 && border != core.Transparent && theme.BorderWidth > 0 {
-			d.SetStrokeColor(border).SetLineWidth(theme.BorderWidth).StrokePath(shape)
+	if !drawCustomFrame(d, rect, state, b.DrawBackground, b.FrameDrawer, b.NineSlice, nil, nil) {
+		var box *StyleBox
+		if b.Background == 0 {
+			box = style.box
+		}
+		if !drawStyledFrame(d, rect, state, box, theme.ButtonFrame, theme.FrameDrawer) {
+			shape := rectPath(x, y, w, h, radius)
+			d.SetFillColor(fill).FillPath(shape, core.NonZero)
+			if border != 0 && border != core.Transparent && theme.BorderWidth > 0 {
+				d.SetStrokeColor(border).SetLineWidth(theme.BorderWidth).StrokePath(shape)
+			}
 		}
 	}
 
 	if state.Focused && !state.Disabled {
-		drawFocusRing(d, rect, radius, theme)
+		if style.focusBox != nil {
+			style.focusBox.Draw(d, rect)
+		} else {
+			drawFocusRing(d, rect, radius, theme)
+		}
 	}
 
 	if b.Text != "" {
-		font := resolveFont(b.Font, theme.Font, theme.TextScale)
+		x += float32(style.offset.X)
+		y += float32(style.offset.Y)
+		font := resolveFont(b.Font, theme.styleFont(StyleTypeButton, b.Variation), theme.TextScale)
 		var padL, padR float32
 		if b.Padding != (core.Edges{}) {
 			padL = float32(b.Padding.Left)

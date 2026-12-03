@@ -1,9 +1,6 @@
 package resource
 
 import (
-	"maps"
-	"slices"
-
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/nsgo/core"
@@ -42,51 +39,10 @@ type Theme struct {
 	Strike *bool `yaml:"strike,omitempty"`
 	// StyleBoxes are named widget frames that widget styles refer to by name.
 	StyleBoxes map[string]StyleBox `yaml:"styleBoxes,omitempty"`
-	// Types holds the style of each widget type, such as button or label, keyed by the type's name.
+	// Types holds the style of each widget type, keyed by button, label or panel.
 	Types map[string]WidgetStyle `yaml:"types,omitempty"`
-	// Variations are named styles derived from a widget type's style, which a widget picks by name.
+	// Variations are named styles that extend a widget type's style or another variation, which a widget picks by name.
 	Variations map[string]ThemeVariation `yaml:"variations,omitempty"`
-}
-
-// StyleBox describes a named flat, image or line widget frame.
-type StyleBox struct {
-	// Kind is flat, image or line.
-	Kind string `yaml:"kind"`
-	// Fill is the frame's CSS fill color.
-	Fill string `yaml:"fill,omitempty"`
-	// Border is the frame's border stroke.
-	Border *StyleBorder `yaml:"border,omitempty"`
-	// Radius is the corner radius in points.
-	Radius float32 `yaml:"radius,omitempty"`
-	// Image is the project-relative path of the image an image frame draws; only an image frame sets it, and it must.
-	Image string `yaml:"image,omitempty"`
-}
-
-// StyleBorder is a StyleBox's border stroke.
-type StyleBorder struct {
-	// Width is the stroke width in points.
-	Width float32 `yaml:"width,omitempty"`
-	// Color is the stroke's CSS color.
-	Color string `yaml:"color,omitempty"`
-}
-
-// WidgetStyle overrides a widget's style properties in its normal, hovered, pressed and disabled states, and its font.
-type WidgetStyle struct {
-	Normal   map[string]any `yaml:"normal,omitempty"`
-	Hover    map[string]any `yaml:"hover,omitempty"`
-	Pressed  map[string]any `yaml:"pressed,omitempty"`
-	Disabled map[string]any `yaml:"disabled,omitempty"`
-	Font     *ThemeFont     `yaml:"font,omitempty"`
-}
-
-// ThemeVariation is a named style derived from the widget style Base, overriding its normal properties and its font.
-type ThemeVariation struct {
-	// Base names the widget type whose style the variation starts from.
-	Base string `yaml:"base"`
-	// Normal overrides properties of the base style's normal state.
-	Normal map[string]any `yaml:"normal,omitempty"`
-	// Font overrides the base style's font.
-	Font *ThemeFont `yaml:"font,omitempty"`
 }
 
 // ThemeColors holds a Theme's colors, one per gameui.Theme color field; an empty one keeps the base theme's.
@@ -234,27 +190,7 @@ func (t *Theme) Validate() error {
 			return err
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(t.StyleBoxes)) {
-		if err := t.StyleBoxes[name].validate("styleBoxes." + name); err != nil {
-			return err
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(t.Types)) {
-		if err := validateThemeFont("types."+name+".font", t.Types[name].Font); err != nil {
-			return err
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(t.Variations)) {
-		v := t.Variations[name]
-		path := "variations." + name
-		if v.Base == "" {
-			return loaderr.Errorf(path+".base", "set base to the widget type the variation derives from, such as button", "resource: theme variation %q has no base", name)
-		}
-		if err := validateThemeFont(path+".font", v.Font); err != nil {
-			return err
-		}
-	}
-	return nil
+	return t.validateStyles()
 }
 
 // validateThemeFont checks the size and weight of f, the font at path, when f is set.
@@ -273,40 +209,13 @@ func validateThemeFont(path string, f *ThemeFont) error {
 	return nil
 }
 
-// validate checks the kind, colors, sizes and image path of the style box at path.
-func (b StyleBox) validate(path string) error {
-	switch b.Kind {
-	case "flat", "line":
-		if b.Image != "" {
-			return loaderr.Errorf(path+".image", "remove image, or set kind to image", "resource: theme style box %s of kind %s cannot have an image", path, b.Kind)
-		}
-	case "image":
-		if !validResourcePath(b.Image) {
-			return loaderr.Errorf(path+".image", "set image to the slash-separated project-relative path of an image", "resource: theme style box %s image %q is invalid", path, b.Image)
-		}
-	default:
-		return loaderr.Errorf(path+".kind", "set kind to flat, image or line", "resource: theme style box %s kind %q is invalid", path, b.Kind)
-	}
-	colors := []struct{ field, value string }{{"fill", b.Fill}}
-	if b.Border != nil {
-		colors = append(colors, struct{ field, value string }{"border.color", b.Border.Color})
-		if err := checkNonNegative(path+".border.width", "theme style box border width", b.Border.Width); err != nil {
-			return err
-		}
-	}
-	for _, c := range colors {
-		if c.value == "" {
-			continue
-		}
-		if _, err := core.ParseColor(c.value); err != nil {
-			return loaderr.Errorf(path+"."+c.field, "set the color to a valid CSS color such as #1a1d24 or rgba(26, 29, 36, 1)", "resource: theme style box %s %s %q: %w", path, c.field, c.value, err)
-		}
-	}
-	return checkNonNegative(path+".radius", "theme style box radius", b.Radius)
+// Apply returns base with every field the theme sets replaced, as ApplyWithImages does without an image loader, so image style boxes are left out.
+func (t *Theme) Apply(base gameui.Theme) gameui.Theme {
+	return t.ApplyWithImages(base, nil)
 }
 
-// Apply returns base with every field the theme sets replaced. Fields the file leaves out keep base's values, as do gameui.Theme fields a file cannot hold, such as frame drawers.
-func (t *Theme) Apply(base gameui.Theme) gameui.Theme {
+// ApplyWithImages returns base with every field the theme sets replaced. Fields the file leaves out keep base's values, as do gameui.Theme fields a file cannot hold, such as frame drawers. Each entry of types and variations replaces base's Styles entry of the same name. images loads an image style box's nine-slice frame from its project-relative path, with the insets of the image's import sidecar; a box it cannot load, or every image box when images is nil, is left out, so states that name it fall back as if it were unset.
+func (t *Theme) ApplyWithImages(base gameui.Theme, images func(path string) (gameui.NineSlice, bool)) gameui.Theme {
 	if t == nil {
 		return base
 	}
@@ -370,5 +279,6 @@ func (t *Theme) Apply(base gameui.Theme) gameui.Theme {
 	if t.Strike != nil {
 		out.TextEffects.Strike = *t.Strike
 	}
+	t.applyStyles(&out, images)
 	return out
 }

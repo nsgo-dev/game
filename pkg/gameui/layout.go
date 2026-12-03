@@ -109,6 +109,7 @@ func (p *Panel) measure(theme *Theme) core.Size {
 }
 
 func (p *Panel) measureForWidth(maxW float32, theme *Theme) core.Size {
+	theme = scopeTheme(p.Theme, theme)
 	padX := float32(p.Padding.Left + p.Padding.Right)
 	padY := float32(p.Padding.Top + p.Padding.Bottom)
 	availOuterW := p.Width
@@ -139,6 +140,7 @@ func (p *Panel) measureForWidth(maxW float32, theme *Theme) core.Size {
 }
 
 func (p *Panel) heightForWidth(width float32, theme *Theme) float32 {
+	theme = scopeTheme(p.Theme, theme)
 	padX := float32(p.Padding.Left + p.Padding.Right)
 	padY := float32(p.Padding.Top + p.Padding.Bottom)
 	var ch float32
@@ -149,6 +151,7 @@ func (p *Panel) heightForWidth(width float32, theme *Theme) float32 {
 }
 
 func (p *Panel) widthForHeight(height float32, theme *Theme) float32 {
+	theme = scopeTheme(p.Theme, theme)
 	padX := float32(p.Padding.Left + p.Padding.Right)
 	padY := float32(p.Padding.Top + p.Padding.Bottom)
 	var cw float32
@@ -298,7 +301,7 @@ func (l *Label) measure(theme *Theme) core.Size {
 }
 
 func (l *Label) measureForWidth(maxW float32, theme *Theme) core.Size {
-	font := resolveFont(l.Font, theme.Font, theme.TextScale)
+	font := resolveFont(l.Font, theme.styleFont(StyleTypeLabel, l.Variation), theme.TextScale)
 	padX := float32(l.Padding.Left + l.Padding.Right)
 	padY := float32(l.Padding.Top + l.Padding.Bottom)
 	availOuterW := l.Width
@@ -315,7 +318,7 @@ func (b *Button) measure(theme *Theme) core.Size {
 }
 
 func (b *Button) measureForWidth(maxW float32, theme *Theme) core.Size {
-	font := resolveFont(b.Font, theme.Font, theme.TextScale)
+	font := resolveFont(b.Font, theme.styleFont(StyleTypeButton, b.Variation), theme.TextScale)
 	var padX, padY float32
 	hasCustomPad := b.Padding != (core.Edges{})
 	if hasCustomPad {
@@ -426,6 +429,7 @@ func (l *List) measure(theme *Theme) core.Size {
 // --- Layout implementations ---
 
 func (p *Panel) layout(bounds core.Bounds, theme *Theme) {
+	theme = scopeTheme(p.Theme, theme)
 	p.bounds = bounds
 	if p.Child == nil {
 		return

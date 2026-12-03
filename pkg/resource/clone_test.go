@@ -281,19 +281,20 @@ func TestCloneEveryBuiltinKindAndPluginKind(t *testing.T) {
 			Underline:    bp(true),
 			Strike:       bp(false),
 			StyleBoxes: map[string]resource.StyleBox{
-				"panel": {Kind: "flat", Fill: "#111111", Border: &resource.StyleBorder{Width: 1, Color: "#333333"}, Radius: 4},
+				"panel": {Kind: "flat", Fill: "#111111", Border: &resource.StyleBorder{Width: 1, Color: "#333333", Top: f32(2)}, Radius: 4, Corners: &resource.StyleCorners{TopLeft: f32(8)}, Shadow: &resource.StyleShadow{Color: "#00000080", Size: 2, Offset: &resource.TextOffset{Y: 2}}, Expand: &resource.StyleSides{Top: 1}},
 			},
 			Types: map[string]resource.WidgetStyle{
 				"button": {
-					Normal:   map[string]any{"fill": "#222222"},
-					Hover:    map[string]any{"fill": "#333333"},
-					Pressed:  map[string]any{"fill": "#444444"},
-					Disabled: map[string]any{"fill": "#111111"},
+					Normal:   &resource.ThemeStateStyle{Box: "panel", TextColor: "#222222"},
+					Hover:    &resource.ThemeStateStyle{TextColor: "#333333"},
+					Pressed:  &resource.ThemeStateStyle{Offset: &resource.TextOffset{Y: 1}},
+					Disabled: &resource.ThemeStateStyle{TextColor: "#111111"},
+					Focus:    &resource.ThemeStateStyle{Box: "panel"},
 					Font:     &resource.ThemeFont{Family: "Inter", Size: 14, Italic: bp(false)},
 				},
 			},
 			Variations: map[string]resource.ThemeVariation{
-				"danger": {Base: "button", Normal: map[string]any{"fill": "#aa0000"}, Font: &resource.ThemeFont{Size: 15, Italic: bp(true)}},
+				"danger": {Base: "button", WidgetStyle: resource.WidgetStyle{Normal: &resource.ThemeStateStyle{TextColor: "#aa0000"}, Font: &resource.ThemeFont{Size: 15, Italic: bp(true)}}},
 			},
 		}
 		assertCloneEncodeAndIsolation(t, orig, func(c *resource.Theme) {
@@ -308,12 +309,17 @@ func TestCloneEveryBuiltinKindAndPluginKind(t *testing.T) {
 			*c.Underline = false
 			*c.Strike = true
 			c.StyleBoxes["panel"].Border.Width = 50
-			c.Types["button"].Normal["fill"] = "#ff00ff"
-			c.Types["button"].Hover["fill"] = "#ff00ff"
-			c.Types["button"].Pressed["fill"] = "#ff00ff"
-			c.Types["button"].Disabled["fill"] = "#ff00ff"
+			*c.StyleBoxes["panel"].Border.Top = 50
+			*c.StyleBoxes["panel"].Corners.TopLeft = 50
+			c.StyleBoxes["panel"].Shadow.Offset.Y = 50
+			c.StyleBoxes["panel"].Expand.Top = 50
+			c.Types["button"].Normal.TextColor = "#ff00ff"
+			c.Types["button"].Hover.TextColor = "#ff00ff"
+			c.Types["button"].Pressed.Offset.Y = 50
+			c.Types["button"].Disabled.TextColor = "#ff00ff"
+			c.Types["button"].Focus.Box = ""
 			*c.Types["button"].Font.Italic = true
-			c.Variations["danger"].Normal["fill"] = "#00ff00"
+			c.Variations["danger"].Normal.TextColor = "#00ff00"
 			*c.Variations["danger"].Font.Italic = false
 		})
 	})

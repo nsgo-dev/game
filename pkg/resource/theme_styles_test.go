@@ -1,48 +1,218 @@
 package resource_test
 
 import (
+	"reflect"
 	"testing"
 
+	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/resource"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
-func TestThemeStylesRoundTrip(t *testing.T) {
-	th, err := resource.ParseAs[*resource.Theme]([]byte("type: theme\nversion: 1\nstyleBoxes:\n  button: {kind: flat, fill: '#223344', border: {width: 2, color: '#5d7a52'}, radius: 6}\n  dialog: {kind: image, image: ui/dialog.png}\ntypes:\n  button:\n    normal: {box: button, textColor: '#fff'}\n    pressed: {box: button, offset: {y: 1}}\n    font: {family: Forest Sans, size: 18}\nvariations:\n  danger: {base: button, normal: {box: danger}}\n  title: {base: label, font: {size: 32, weight: bold}}\n"))
+const forestTheme = `# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
+type: theme
+version: 1
+name: forest
+styleBoxes:
+  button_danger:
+    kind: flat
+    fill: '#7a2b2b'
+    radius: 6
+  button_hover:
+    kind: flat
+    fill: '#36493a'
+    border:
+      width: 2
+      color: '#86a874'
+    radius: 6
+  button_normal:
+    kind: flat
+    fill: '#2b3a2e'
+    border:
+      width: 2
+      color: '#5d7a52'
+      bottom: 4
+    radius: 6
+    corners:
+      bottomLeft: 0
+    shadow:
+      color: '#00000080'
+      size: 2
+      offset:
+        "y": 3
+    expand:
+      right: 1
+      left: 1
+  dialog:
+    kind: image
+    image: ui/dialog.png
+  focus:
+    kind: flat
+    border:
+      width: 2
+      color: '#fbbf24'
+  rule:
+    kind: line
+    color: '#5d7a52'
+    thickness: 2
+types:
+  button:
+    normal:
+      box: button_normal
+      textColor: '#e8f0e0'
+    hover:
+      box: button_hover
+    pressed:
+      box: button_hover
+      offset:
+        "y": 1
+    disabled:
+      textColor: '#7a857a'
+    focus:
+      box: focus
+    font:
+      family: Forest Sans
+      size: 18
+  label:
+    normal:
+      textColor: '#e8f0e0'
+  panel:
+    normal:
+      box: dialog
+variations:
+  danger_button:
+    base: button
+    normal:
+      box: button_danger
+  title:
+    base: label
+    font:
+      size: 32
+      weight: bold
+  warning_title:
+    base: title
+    normal:
+      textColor: '#fbbf24'
+`
+
+func TestThemeStylesRoundTripUnchanged(t *testing.T) {
+	th, err := resource.ParseAs[*resource.Theme]([]byte(forestTheme))
 	if err != nil {
 		t.Fatal(err)
-	}
-	if th.StyleBoxes["button"].Kind != "flat" || th.StyleBoxes["button"].Border.Width != 2 || th.Variations["danger"].Base != "button" || th.Variations["title"].Font.Size != 32 {
-		t.Fatal("styles not decoded")
 	}
 	out, err := resource.Encode(th)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := resource.Parse(out)
-	if err != nil {
-		t.Fatalf("Parse(Encode) = %v\n%s", err, out)
+	if string(out) != forestTheme {
+		t.Fatalf("Encode(Parse(file)) changed the file:\n%s", out)
 	}
-	out2, err := resource.Encode(again)
+}
+
+func TestThemeStylesApply(t *testing.T) {
+	th, err := resource.ParseAs[*resource.Theme]([]byte(forestTheme))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(out) != string(out2) {
-		t.Fatalf("encoding is not stable:\n%s\n---\n%s", out, out2)
+	keep := gameui.WidgetStyle{Normal: gameui.StateStyle{TextColor: core.RGB(0x123456)}}
+	base := gameui.DefaultTheme()
+	base.Styles = map[string]gameui.WidgetStyle{"kept": keep}
+	dialog := gameui.NineSlice{Src: core.Bounds{Size: core.Size{Width: 48, Height: 48}}, Left: 12, Top: 12, Right: 12, Bottom: 12}
+	var loaded []string
+	got := th.ApplyWithImages(base, func(path string) (gameui.NineSlice, bool) {
+		loaded = append(loaded, path)
+		return dialog, path == "ui/dialog.png"
+	})
+	if len(base.Styles) != 1 {
+		t.Fatalf("ApplyWithImages changed base's Styles: %v", base.Styles)
+	}
+	if !reflect.DeepEqual(got.Styles["kept"], keep) {
+		t.Fatalf("base style not kept: %+v", got.Styles["kept"])
+	}
+	if len(loaded) != 1 || loaded[0] != "ui/dialog.png" {
+		t.Fatalf("images loaded %v, want [ui/dialog.png]", loaded)
+	}
+	btn := got.Styles["button"]
+	nb := btn.Normal.Box
+	if nb == nil || nb.Kind != gameui.StyleBoxFlat || nb.Fill != core.RGB(0x2b3a2e) || nb.BorderColor != core.RGB(0x5d7a52) {
+		t.Fatalf("button normal box = %+v", nb)
+	}
+	if nb.BorderWidth != (core.Edges{Top: 2, Right: 2, Bottom: 4, Left: 2}) {
+		t.Fatalf("border widths = %+v", nb.BorderWidth)
+	}
+	if nb.Radius != (gameui.CornerRadii{TopLeft: 6, TopRight: 6, BottomRight: 6, BottomLeft: 0}) {
+		t.Fatalf("radii = %+v", nb.Radius)
+	}
+	if nb.Shadow.Size != 2 || nb.Shadow.Offset != (core.Point{Y: 3}) || nb.Shadow.Color == 0 {
+		t.Fatalf("shadow = %+v", nb.Shadow)
+	}
+	if nb.Expand != (core.Edges{Left: 1, Right: 1}) {
+		t.Fatalf("expand = %+v", nb.Expand)
+	}
+	if btn.Pressed.Offset != (core.Point{Y: 1}) || btn.Hover.Box != btn.Pressed.Box || btn.Focus.Box == nil {
+		t.Fatalf("button states = %+v", btn)
+	}
+	if btn.Font.Family != "Forest Sans" || btn.Font.Size != 18 {
+		t.Fatalf("button font = %+v", btn.Font)
+	}
+	if p := got.Styles["panel"].Normal.Box; p == nil || p.Kind != gameui.StyleBoxImage || !reflect.DeepEqual(p.Image, dialog) {
+		t.Fatalf("panel box = %+v", p)
+	}
+	if v := got.Styles["danger_button"]; v.Base != "button" || v.Normal.Box == nil || v.Normal.Box.Fill != core.RGB(0x7a2b2b) {
+		t.Fatalf("danger_button = %+v", v)
+	}
+	if v := got.Styles["title"]; v.Base != "label" || v.Font.Size != 32 || v.Font.Weight != core.FontWeightBold {
+		t.Fatalf("title = %+v", v)
+	}
+	if v := got.Styles["warning_title"]; v.Base != "title" {
+		t.Fatalf("warning_title = %+v", v)
+	}
+
+	// Without an image loader the image box is left out and the panel keeps the theme's flat look.
+	if p := th.Apply(gameui.DefaultTheme()).Styles["panel"].Normal.Box; p != nil {
+		t.Fatalf("Apply kept an image box it cannot load: %+v", p)
+	}
+}
+
+func TestThemeWithoutStylesLeavesStylesAlone(t *testing.T) {
+	th, err := resource.ParseAs[*resource.Theme]([]byte("type: theme\nversion: 1\ncolors:\n  accent: '#f97316'\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := gameui.DefaultTheme()
+	if got := th.Apply(base); got.Styles != nil {
+		t.Fatalf("Styles = %v, want nil", got.Styles)
 	}
 }
 
 func TestThemeStylesRefuseInvalidStyles(t *testing.T) {
 	const head = "type: theme\nversion: 1\n"
+	const box = "styleBoxes:\n  b: {kind: flat}\n"
 	for _, tc := range []struct{ name, body, field string }{
 		{"UnknownKind", "styleBoxes:\n  b: {kind: gradient}\n", "styleBoxes.b.kind"},
 		{"BadFill", "styleBoxes:\n  b: {kind: flat, fill: notacolor}\n", "styleBoxes.b.fill"},
-		{"BadBorderColor", "styleBoxes:\n  b: {kind: line, border: {width: 1, color: notacolor}}\n", "styleBoxes.b.border.color"},
+		{"BadBorderColor", "styleBoxes:\n  b: {kind: flat, border: {width: 1, color: notacolor}}\n", "styleBoxes.b.border.color"},
+		{"NegativeBorderSide", "styleBoxes:\n  b: {kind: flat, border: {left: -1}}\n", "styleBoxes.b.border.left"},
 		{"NegativeRadius", "styleBoxes:\n  b: {kind: flat, radius: -1}\n", "styleBoxes.b.radius"},
+		{"NegativeCorner", "styleBoxes:\n  b: {kind: flat, corners: {topRight: -2}}\n", "styleBoxes.b.corners.topRight"},
+		{"ShadowWithoutColor", "styleBoxes:\n  b: {kind: flat, shadow: {size: 2}}\n", "styleBoxes.b.shadow.color"},
+		{"NegativeExpand", "styleBoxes:\n  b: {kind: image, image: ui/a.png, expand: {top: -1}}\n", "styleBoxes.b.expand.top"},
 		{"ImageWithoutPath", "styleBoxes:\n  b: {kind: image}\n", "styleBoxes.b.image"},
 		{"FlatWithImage", "styleBoxes:\n  b: {kind: flat, image: ui/a.png}\n", "styleBoxes.b.image"},
+		{"ImageWithFill", "styleBoxes:\n  b: {kind: image, image: ui/a.png, fill: '#fff'}\n", "styleBoxes.b.fill"},
+		{"LineWithoutColor", "styleBoxes:\n  b: {kind: line}\n", "styleBoxes.b.color"},
+		{"FlatWithThickness", "styleBoxes:\n  b: {kind: flat, thickness: 2}\n", "styleBoxes.b.thickness"},
+		{"UnknownType", "types:\n  slider: {normal: {textColor: '#fff'}}\n", "types.slider"},
+		{"UnknownBox", "types:\n  button: {hover: {box: missing}}\n", "types.button.hover.box"},
+		{"BadTextColor", "types:\n  label: {normal: {textColor: nope}}\n", "types.label.normal.textColor"},
+		{"FocusTextColor", box + "types:\n  button: {focus: {box: b, textColor: '#fff'}}\n", "types.button.focus"},
 		{"TypeFontWeight", "types:\n  button: {font: {weight: heavy}}\n", "types.button.font.weight"},
-		{"VariationWithoutBase", "variations:\n  danger: {normal: {box: danger}}\n", "variations.danger.base"},
+		{"VariationWithoutBase", "variations:\n  danger: {normal: {textColor: '#f00'}}\n", "variations.danger.base"},
+		{"VariationUnknownBase", "variations:\n  danger: {base: knob}\n", "variations.danger.base"},
+		{"VariationCycle", "variations:\n  a: {base: b}\n  b: {base: a}\n", "variations.a.base"},
+		{"VariationNamedAsType", "variations:\n  label: {base: button}\n", "variations.label"},
+		{"VariationUnknownBox", "variations:\n  danger: {base: button, pressed: {box: missing}}\n", "variations.danger.pressed.box"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := resource.Parse([]byte(head + tc.body))
@@ -51,5 +221,18 @@ func TestThemeStylesRefuseInvalidStyles(t *testing.T) {
 				t.Fatalf("Parse err = %v, want a *loaderr.Error at %s", err, tc.field)
 			}
 		})
+	}
+}
+
+func TestThemeStylesRefuseUnknownFields(t *testing.T) {
+	for _, body := range []string{
+		"styleBoxes:\n  b: {kind: flat, gradient: '#fff'}\n",
+		"types:\n  button: {normal: {fill: '#fff'}}\n",
+		"types:\n  button: {active: {textColor: '#fff'}}\n",
+		"styleBoxes:\n  b: {kind: flat, shadow: {color: '#000', blur: 3}}\n",
+	} {
+		if _, err := resource.Parse([]byte("type: theme\nversion: 1\n" + body)); err == nil {
+			t.Errorf("Parse accepted an unknown field:\n%s", body)
+		}
 	}
 }

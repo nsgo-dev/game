@@ -161,33 +161,57 @@ func cloneTheme(t *Theme) *Theme {
 	if t.StyleBoxes != nil {
 		out.StyleBoxes = make(map[string]StyleBox, len(t.StyleBoxes))
 		for k, sb := range t.StyleBoxes {
-			sb.Border = clonePtr(sb.Border)
+			if sb.Border != nil {
+				br := *sb.Border
+				br.Top, br.Right, br.Bottom, br.Left = clonePtr(br.Top), clonePtr(br.Right), clonePtr(br.Bottom), clonePtr(br.Left)
+				sb.Border = &br
+			}
+			if sb.Corners != nil {
+				c := *sb.Corners
+				c.TopLeft, c.TopRight, c.BottomRight, c.BottomLeft = clonePtr(c.TopLeft), clonePtr(c.TopRight), clonePtr(c.BottomRight), clonePtr(c.BottomLeft)
+				sb.Corners = &c
+			}
+			if sb.Shadow != nil {
+				sh := *sb.Shadow
+				sh.Offset = clonePtr(sh.Offset)
+				sb.Shadow = &sh
+			}
+			sb.Expand = clonePtr(sb.Expand)
 			out.StyleBoxes[k] = sb
 		}
 	}
 	if t.Types != nil {
 		out.Types = make(map[string]WidgetStyle, len(t.Types))
 		for k, ws := range t.Types {
-			out.Types[k] = WidgetStyle{
-				Normal:   cloneAnyMap(ws.Normal),
-				Hover:    cloneAnyMap(ws.Hover),
-				Pressed:  cloneAnyMap(ws.Pressed),
-				Disabled: cloneAnyMap(ws.Disabled),
-				Font:     cloneThemeFont(ws.Font),
-			}
+			out.Types[k] = cloneWidgetStyle(ws)
 		}
 	}
 	if t.Variations != nil {
 		out.Variations = make(map[string]ThemeVariation, len(t.Variations))
 		for k, v := range t.Variations {
-			out.Variations[k] = ThemeVariation{
-				Base:   v.Base,
-				Normal: cloneAnyMap(v.Normal),
-				Font:   cloneThemeFont(v.Font),
-			}
+			out.Variations[k] = ThemeVariation{Base: v.Base, WidgetStyle: cloneWidgetStyle(v.WidgetStyle)}
 		}
 	}
 	return &out
+}
+
+func cloneWidgetStyle(ws WidgetStyle) WidgetStyle {
+	state := func(s *ThemeStateStyle) *ThemeStateStyle {
+		if s == nil {
+			return nil
+		}
+		out := *s
+		out.Offset = clonePtr(s.Offset)
+		return &out
+	}
+	return WidgetStyle{
+		Normal:   state(ws.Normal),
+		Hover:    state(ws.Hover),
+		Pressed:  state(ws.Pressed),
+		Disabled: state(ws.Disabled),
+		Focus:    state(ws.Focus),
+		Font:     cloneThemeFont(ws.Font),
+	}
 }
 
 func cloneBusEffect(e BusEffect) BusEffect {
