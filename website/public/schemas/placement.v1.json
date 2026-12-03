@@ -1,0 +1,103 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/placement.v1.json",
+  "title": "NSGo game placement footprints (version 1)",
+  "description": "Document is the root of a versioned YAML footprint document: the shapes of the objects a game places on one kind of grid.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal Version (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "lattice": {
+      "description": "Lattice is the shape of the grid's cells, square or hex, which decides how masks turn and which cells are next to each other.",
+      "type": "string"
+    },
+    "footprints": {
+      "description": "Footprints are the shapes, with unique names.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Footprint"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "Cell": {
+      "description": "Cell is a cell of a grid. On the square lattice it is a column and a row, with rows growing downward as a tilemap's do; on the hex lattice it is axial coordinates, q in X and r in Y.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "X is the column, or q on the hex lattice.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "y": {
+          "description": "Y is the row, or r on the hex lattice.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        }
+      },
+      "additionalProperties": false
+    },
+    "Footprint": {
+      "description": "Footprint is the shape of one kind of object and the rules for where it may go.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name identifies the footprint within its document, such as \"farmhouse\".",
+          "type": "string"
+        },
+        "mask": {
+          "description": "Mask is the cells the object covers, as rows of the same length: 'x' covers a cell and '.' leaves it empty (not '#', which starts a comment in YAML). Row i is the cells with Y = i and column j those with X = j, before the pivot is subtracted; on the hex lattice X is q and Y is r.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pivot": {
+          "description": "Pivot is the mask cell, by column and row, that lands on the cell the object is placed at and that the object turns about. It need not be covered. Zero is the top-left cell.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Cell"
+            }
+          ]
+        },
+        "rotations": {
+          "description": "Rotations are the rotations the object may take, in strictly increasing order: quarter turns 0 to 3 on the square lattice and sixth turns 0 to 5 on the hex lattice, clockwise. Empty allows only 0.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": -9223372036854776000,
+            "maximum": 9223372036854776000
+          }
+        },
+        "requires": {
+          "description": "Requires are tags every covered cell must have, such as soil.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "forbids": {
+          "description": "Forbids are tags no covered cell may have, such as water.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "adjacent": {
+          "description": "Adjacent are tags each of which at least one cell next to the object, outside it, must have, such as road.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

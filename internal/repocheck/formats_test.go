@@ -262,6 +262,8 @@ var formatVersions = map[string]string{
 	"loot.CurrentVersion":                           "loot",
 	"loot.PoolVersion":                              "loot#pool",
 	"match3.FormatVersion":                          "match3",
+	"placement.Version":                             "placement",
+	"placement.LayoutVersion":                       "placement#layout",
 	"match3.SnapshotVersion":                        "",
 	"rpgdata.CurrentVersion":                        "rpgdata",
 	"modding.ManifestVersion":                       "modding",

@@ -1,0 +1,9 @@
+version: 1
+objects:
+  - id: barn-1
+    footprint: barn
+    at: {x: 1, "y": 1}
+  - id: corner-1
+    footprint: corner
+    at: {x: 4, "y": 2}
+    rotation: 1

@@ -1,0 +1,9 @@
+version: 1
+lattice: hex
+footprints:
+  - name: tower
+    mask:
+      - xx
+      - x.
+    rotations: [0, 1, 2, 3, 4, 5]
+    adjacent: [path]

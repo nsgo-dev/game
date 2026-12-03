@@ -45,6 +45,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/social"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/pathfind3d/navbake3d"
+	"github.com/nsgo-dev/game/pkg/placement"
 	"github.com/nsgo-dev/game/pkg/progression"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/quest"
@@ -574,6 +575,13 @@ var formats = []format{
 		pkg:     "loot",
 		version: loot.CurrentVersion,
 		types:   lootSchemaTypes,
+	},
+	{
+		url:     placement.SchemaURL,
+		title:   "NSGo game placement footprints (version 1)",
+		typ:     reflect.TypeFor[placement.Document](),
+		pkg:     "placement",
+		version: placement.Version,
 	},
 	{
 		url:     rhythm.SchemaURL,

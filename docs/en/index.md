@@ -159,7 +159,7 @@ For a single-page summary of the core APIs, see [Packages](packages.md). [Workin
 
 | `mergegame` | `github.com/nsgo-dev/game/pkg/mergegame` | [formats](formats.md) | Versioned merge-game chain format |
 
-| `placement` | `github.com/nsgo-dev/game/pkg/placement` | [placement](placement.md) | Rotated footprint placement grid |
+| `placement` | `github.com/nsgo-dev/game/pkg/placement` | [placement](placement.md) | Grid building: footprints with rotations, occupancy on square and hex cells, tag rules, undo and saved layouts |
 
 | `progression` | `github.com/nsgo-dev/game/pkg/progression` | [progression](progression.md) | Deterministic progression packs and unlocks |
 

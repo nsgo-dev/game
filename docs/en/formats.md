@@ -2705,6 +2705,52 @@ stops:
     intensity: 1.35
     ambientIntensity: 0.45
 ```
+
+<!-- format: placement -->
+### Placement footprints
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Any `.yaml` file the game loads, such as `buildings.yaml` | `version: 1` | `placement.Parse`, `placement.Encode` | [placement](placement.md#footprints); schema `https://nsgo.games/schemas/placement.v1.json` |
+
+```yaml
+version: 1
+lattice: square
+footprints:
+  - name: farmhouse
+    mask:
+      - xx
+      - x.
+    rotations: [0, 1, 2, 3]
+    requires: [soil]
+    forbids: [water]
+    adjacent: [road]
+  - name: fence
+    mask:
+      - xxx
+    pivot: {x: 1, "y": 0}
+    rotations: [0, 1]
+```
+
+<!-- format: placement#layout -->
+### Placement layouts
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| A save's or a level's placed objects, such as `town.layout.yaml` | `version: 1` | `placement.ParseLayout`, `placement.EncodeLayout` | [placement](placement.md#saving) |
+
+```yaml
+version: 1
+objects:
+  - id: fence-1
+    footprint: fence
+    at: {x: 6, "y": 1}
+  - id: house-1
+    footprint: farmhouse
+    at: {x: 3, "y": 2}
+    rotation: 1
+```
+
 <!-- format: rpgdata -->
 ### RPG database
 
