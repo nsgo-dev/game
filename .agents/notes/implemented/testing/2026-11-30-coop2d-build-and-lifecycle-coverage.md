@@ -17,4 +17,4 @@ The template keeps its current transport-free boundary while its upstream room-h
 
 ## Consequences
 
-The current room lifecycle remains deterministic and transport-neutral, with explicit concurrent-state coverage. CI now verifies the generated co-op project on a desktop target and WebAssembly. Network join, lobby, per-player views and resume tokens remain a separate follow-up after their upstream APIs land.
+The current room lifecycle remains deterministic and transport-neutral, with explicit concurrent-state coverage. CI now verifies the generated co-op project on a desktop target and WebAssembly. Network join, lobby, per-player views and resume tokens followed in [Networked sessions in the coop2d template](../feature/2026-12-03-coop2d-networked-session.md), whose tests run against a real WebSocket listener.

@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
 version: 1
 basis: assumption
-pitch: 'The authoritative rules of a 2D co-op room: room codes and invite links, a fixed tick, rejoining within a grace period, teammate revival and solo respawn, with no network transport yet'
+pitch: 'A networked 2D co-op room: room codes and invite links, an authoritative fixed tick over WebSocket, rejoining after a reload within a grace period, teammate revival and solo respawn, and a dedicated server mode'
 genre: [2D co-op]
 platforms: [desktop, web, mobile]
 artDirection: Placeholder art that is easy to replace with the game's own.

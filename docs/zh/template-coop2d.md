@@ -1,6 +1,6 @@
 # coop2d 模板
 
-`coop2d` 包含一个 1 到 4 人的 2D 协作房间的权威规则：房间码和邀请链接、固定 tick、在宽限期内离开和重新加入、队友救起倒地的玩家，以及没有队友站着时的单人重生。用下面的命令从它创建项目：
+`coop2d` 是一个 1 到 4 人的联网 2D 协作房间：房间码和邀请链接、服务器上的权威固定 tick、按玩家区分的视图、在宽限期内从断线或页面刷新中重新加入、队友救起倒地的玩家，以及没有队友站着时的单人重生。用下面的命令从它创建项目：
 
 ```sh
 go run github.com/nsgo-dev/game/cmd/game@latest new -template coop2d mygame
@@ -8,19 +8,31 @@ go run github.com/nsgo-dev/game/cmd/game@latest new -template coop2d mygame
 
 也可以用 NSGo 自带的命令：`nsgo init -template github.com/nsgo-dev/game/template/coop2d -module example.com/mygame mygame`。其他模板见[模板](templates.md)。
 
+## 运行
+
+游戏的可执行文件同时也是它的专用服务器。先启动服务器，再启动两个客户端：
+
+```sh
+go tool nsgo dev -- -serve :8443
+go tool nsgo dev
+go tool nsgo dev -- -room <code>
+```
+
+客户端默认连接 `ws://127.0.0.1:8443/coop`，`-server` 可以指定别的服务器。在 Web 上，页面地址就是邀请链接：它的 `room` 参数指定启动时加入的房间，有 `server` 参数时还指定服务器。浏览器里会拒绝 `-serve`，因为网页无法监听连接。
+
 ## 包含的内容
 
-- **按房间码进房。** `Server.CreateRoom` 用一个房间码开房，`RoomCode` 生成六个大写字符的房间码；`Server.Join` 把玩家加入房间，拒绝未知的房间码、已满的房间和已在房间里的玩家。`InviteLink` 把房间码写进链接的 `room` 查询参数，并保留链接原有的其他参数，`RoomFromInvite` 再把它读出来。
-- **离开与重新加入。** `Server.Leave` 断开一名玩家，在 `rejoinGrace` 期间保留其位置和状态，倒地的玩家仍然倒地。`Server.Rejoin` 在宽限期内让其重新连接。宽限期结束后，`Server.Tick` 移除该玩家并返回其 ID，房间里没人时关闭房间。
-- **救援与重生。** 游戏规则用 `Server.Down` 标记为倒地的玩家，在有队友在线且站着时，连续 `reviveTicks` 个 tick 后被救起；没有人站着时，`respawnTicks` 个 tick 后自己站起来。谁站着在每个 tick 开始时确定，所以结果与玩家的遍历顺序无关。
+- **规则。** `coop.go` 里的 `Server` 按房间码管理房间，每次推进一个固定 tick。`Join` 拒绝未知的房间码、已满的房间和已在房间里的玩家。`Leave` 在 `rejoinGrace` 期间为断线的玩家保留座位和状态，倒地的玩家仍然倒地，`Rejoin` 在宽限期内把它们还回去；`Remove` 立即空出座位。宽限期结束后，`Tick` 移除该玩家并返回其 ID，房间里没人时关闭房间。游戏规则用 `Down` 标记为倒地的玩家，在有队友在线且站着时，连续 `reviveTicks` 个 tick 后被救起；没有人站着时，`respawnTicks` 个 tick 后自己站起来；谁站着在每个 tick 开始时确定，所以结果与玩家的遍历顺序无关。
+- **服务器。** `session.go` 里的 `SessionServer` 在任意服务器传输上通过 [gameserver](gameserver.md) 的 `Host` 运行这些规则；专用服务器使用 `netplay.ListenWebSocket`，并把 `Auth.GracePeriod` 设为 `rejoinGrace`，这样传输层保留断线对端 ID 的时间正好等于房间保留座位的时间。客户端的请求会开一个私有房间（六个字符的房间码由 `gameserver.Rooms` 生成），或按房间码入座；房间的对局随第一个玩家开始，以 `tickRate` 运行，推进规则，并给每个在线玩家发送一个 `View`，其中带有该玩家自己的 ID 和所有玩家的状态。玩家以对端 ID 标识，`PlayerID` 把它转换成规则里的 ID，游戏规则通过 `SessionServer.Rules()` 作用于玩家。
+- **成员变化。** 服务器通过传给 `NewSessionServer` 的函数报告房间玩家的每次变化：`joined`（加入）、`rejoined`（宽限期内重新加入）、`dropped`（连接断开）、`left`（玩家主动离开）和 `expired`（断线玩家的宽限期结束）。专用服务器会把它们写进日志。
+- **客户端。** `client.go` 里的 `SessionClient` 在任意 `netplay.Transport` 上申请座位并保存最新的视图。`OpenSession` 通过 WebSocket 连接服务器；`Session` 在每次收到欢迎消息后把服务器、房间和传输层的恢复令牌存进 `core.Storage`，页面刷新或重启后用 `netplay.DialWebSocketResume` 恢复它们，保留玩家 ID，从而保留座位和状态。连接断开时，它在游戏 goroutine 之外用 `netplay.ReconnectSupervisor` 重试，连回后客户端重新申请座位。离开按钮会关闭会话，立即空出座位并忘掉已保存的会话，加入被拒绝时也一样；关闭游戏或刷新页面只会分离会话，服务器在宽限期内保留座位。
+- **界面。** `game.go` 有一个大厅，可以开房或按房间码加入；还有一个房间界面，显示房间码、Web 上的邀请链接、按玩家自己的视图显示的每个座位，以及一个离开按钮。
 - **YAML 调优。** `coop.yaml` 包含版本、tick 频率、房间人数、宽限期和两个计时。`ParseCoopConfig` 拒绝未知字段、第二个文档和超出范围的值，`EncodeCoopConfig` 写回的文件与原文件逐字节相同。
-
-`Server.Room` 返回房间状态的副本，玩家按 ID 排序；`Server` 可以并发使用。
 
 ## 校验
 
-模板的无头测试覆盖开房和加入、邀请链接、宽限期内离开和重新加入、过期移除、队友救援、单人重生、YAML 校验，以及权威 tick 运行期间的并发状态快照。CI 会运行这些测试，并为 Linux 桌面和 WebAssembly 构建生成的项目。
+模板的无头测试在进程内覆盖规则：开房和加入、邀请链接、宽限期内离开和重新加入、过期移除、队友救援、单人重生、YAML 校验，以及权威 tick 运行期间的并发状态快照。它们还在真实的 WebSocket 监听上运行一个 `SessionServer`，接入两个或更多客户端：按房间码加入同一个房间且每个玩家有自己的视图；拒绝已满的房间和未知的房间码；页面刷新后的客户端用保存的令牌恢复座位和状态，随后被队友救起；通过客户端视图看到单人重生；连接被切断后客户端自己重连；以及过期和离开的玩家空出座位。另有两个测试用 `nsgotest` 驱动界面：开房后离开，以及启动时加入邀请链接指定的房间。CI 会运行这些测试，并为 Linux 桌面和 WebAssembly 构建生成的项目。
 
 ## 尚未包含的内容
 
-模板没有网络传输、大厅界面和游戏界面：客户端只有一个显示 `coop.yaml` 规则的界面，测试在进程内驱动 `Server`。游戏要通过 [netplay](netplay.md) 或自己的传输把 `Server` 接到客户端上，并在自己的服务器上运行它；玩家由游戏分配的 ID 标识，而不是恢复令牌。
+玩家还没有位置，所以倒地的玩家会被任何站着的队友救起，而不是只被站在附近的队友救起；房间也没有共同目标。游戏要把这两者加进自己的规则和 `View`。模板还没有 playtest 基线，没有检查客户端是否加入启动链接指定的房间，也没有 UDP 或 WebTransport 服务器；`netplay` 提供了它们，游戏可以在 WebSocket 服务器旁边加上。

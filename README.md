@@ -115,7 +115,7 @@ Scaffold a working, tested game in any of 17 genres with `go run github.com/nsgo
 | `rts2d` | Real-time strategy skirmish with fog of war, flow fields & control groups | `puzzle2d` | Grid sliding puzzle with YAML levels, undo/redo & star ratings |
 | `shmup2d` | Vertical shooter with YAML bullet patterns, waves & 3-phase boss | `rhythm` | 4-lane rhythm game with beat maps, audio clock & latency calibration |
 | `idle` | Generators, upgrades, big numbers, offline progress & prestige | `visualnovel` | Branching Yarn Spinner visual novel with backlog, saves & EN/中文 |
-| `coop2d` | Authoritative co-op room rules: room codes, invite links, rejoin, revive & respawn (no transport yet) | | |
+| `coop2d` | Networked co-op rooms: room codes, invite links, an authoritative tick over WebSocket, rejoin after a reload, revive & respawn, and a dedicated server mode | | |
 
 ## Playable Examples
 

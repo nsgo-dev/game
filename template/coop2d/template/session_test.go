@@ -1,0 +1,333 @@
+//go:build !js
+
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+// netConfig is a two-player room ticking at 50 Hz, with a two-second grace period, a five-tick revive and a ten-tick respawn.
+var netConfig = CoopConfig{Version: 1, TickRate: 50, MaxPlayers: 2, RejoinGrace: 2 * time.Second, ReviveTicks: 5, RespawnTicks: 10}
+
+// testServer is a SessionServer on a real WebSocket listener, with the membership changes it reported.
+type testServer struct {
+	*SessionServer
+	url string
+
+	mu     sync.Mutex
+	events []Membership
+}
+
+func startServer(t *testing.T, cfg CoopConfig) *testServer {
+	t.Helper()
+	ws, err := netplay.ListenWebSocket("127.0.0.1:0", 1, netplay.Auth{GracePeriod: cfg.RejoinGrace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := &testServer{url: "ws://" + ws.Addr().String() + "/coop"}
+	ts.SessionServer, err = NewSessionServer(ws, cfg, func(m Membership) {
+		ts.mu.Lock()
+		ts.events = append(ts.events, m)
+		ts.mu.Unlock()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- ts.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		_ = ws.Close()
+	})
+	return ts
+}
+
+// saw reports whether the server reported m.
+func (ts *testServer) saw(m Membership) bool {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return slices.Contains(ts.events, m)
+}
+
+// sawKind reports whether the server reported a change of kind.
+func (ts *testServer) sawKind(kind MembershipKind) bool {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return slices.ContainsFunc(ts.events, func(m Membership) bool { return m.Kind == kind })
+}
+
+// proxy forwards TCP connections to a server, so a test can cut them the way a lost network does: without a WebSocket close frame.
+type proxy struct {
+	ln     net.Listener
+	mu     sync.Mutex
+	conns  []net.Conn
+	target string
+}
+
+func startProxy(t *testing.T, serverURL string) (*proxy, string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := strings.TrimPrefix(serverURL, "ws://")
+	host, path, _ := strings.Cut(host, "/")
+	p := &proxy{ln: ln, target: host}
+	go p.serve()
+	t.Cleanup(func() { _ = ln.Close(); p.cut() })
+	return p, "ws://" + ln.Addr().String() + "/" + path
+}
+
+func (p *proxy) serve() {
+	for {
+		in, err := p.ln.Accept()
+		if err != nil {
+			return
+		}
+		out, err := net.Dial("tcp", p.target)
+		if err != nil {
+			_ = in.Close()
+			continue
+		}
+		p.mu.Lock()
+		p.conns = append(p.conns, in, out)
+		p.mu.Unlock()
+		go func() { _, _ = io.Copy(out, in); _ = out.Close() }()
+		go func() { _, _ = io.Copy(in, out); _ = in.Close() }()
+	}
+}
+
+// cut closes every connection through the proxy; new ones still go through.
+func (p *proxy) cut() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range p.conns {
+		_ = c.Close()
+	}
+	p.conns = nil
+}
+
+// memStore is a ResumeStore in memory, as core.Storage is in a test.
+type memStore map[string]string
+
+func (m memStore) GetItem(k string) (string, bool) { v, ok := m[k]; return v, ok }
+func (m memStore) SetItem(k, v string) error       { m[k] = v; return nil }
+func (m memStore) RemoveItem(k string)             { delete(m, k) }
+
+func open(t *testing.T, url, code string, store ResumeStore) *Session {
+	t.Helper()
+	s, err := OpenSession(url, code, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.tr.Close() })
+	return s
+}
+
+// until steps every session until cond holds, failing the test after five seconds.
+func until(t *testing.T, what string, cond func() bool, sessions ...*Session) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting until %s", what)
+		}
+		for _, s := range sessions {
+			if err := s.Step(); err != nil {
+				t.Fatalf("step: %v", err)
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func seated(s *Session) func() bool {
+	return func() bool { _, ok := s.Client().Seated(); return ok }
+}
+
+// viewOf returns how peer looks in s's latest view.
+func viewOf(s *Session, peer netplay.PeerID) (ViewPlayer, bool) {
+	v, ok := s.Client().View()
+	if !ok {
+		return ViewPlayer{}, false
+	}
+	for _, p := range v.Players {
+		if p.ID == peer {
+			return p, true
+		}
+	}
+	return ViewPlayer{}, false
+}
+
+func you(s *Session) netplay.PeerID { id, _ := s.Client().Seated(); return id }
+
+func TestTwoClientsJoinOneRoomByCode(t *testing.T) {
+	srv := startServer(t, netConfig)
+	a := open(t, srv.url, "", memStore{})
+	until(t, "the host is seated", seated(a), a)
+	code := a.Client().Code()
+	if len(code) != 6 {
+		t.Fatalf("room code %q, want six characters", code)
+	}
+	b := open(t, srv.url, code, memStore{})
+	until(t, "the guest is seated", seated(b), a, b)
+	until(t, "both views list both players", func() bool {
+		va, oka := a.Client().View()
+		vb, okb := b.Client().View()
+		return oka && okb && len(va.Players) == 2 && len(vb.Players) == 2
+	}, a, b)
+	va, _ := a.Client().View()
+	vb, _ := b.Client().View()
+	if va.You != you(a) || vb.You != you(b) || va.You == vb.You {
+		t.Fatalf("views are not per player: a sees You=%d (is %d), b sees You=%d (is %d)", va.You, you(a), vb.You, you(b))
+	}
+	for _, m := range []Membership{{MemberJoined, code, you(a)}, {MemberJoined, code, you(b)}} {
+		if !srv.saw(m) {
+			t.Errorf("server did not report %+v", m)
+		}
+	}
+
+	full := open(t, srv.url, code, memStore{})
+	until(t, "a third player is refused", func() bool { return full.Client().Refused() != nil }, full)
+	if err := full.Client().Refused(); !errors.Is(err, RefusedRoomFull) {
+		t.Errorf("third player: %v, want %v", err, RefusedRoomFull)
+	}
+	lost := open(t, srv.url, "NOROOM", memStore{})
+	until(t, "an unknown code is refused", func() bool { return lost.Client().Refused() != nil }, lost)
+	if err := lost.Client().Refused(); !errors.Is(err, RefusedUnknownRoom) {
+		t.Errorf("unknown code: %v, want %v", err, RefusedUnknownRoom)
+	}
+}
+
+func TestReloadedClientResumesItsSeatAndStateAndIsRevived(t *testing.T) {
+	srv := startServer(t, netConfig)
+	px, viaProxy := startProxy(t, srv.url)
+	store := memStore{}
+	a := open(t, viaProxy, "", store)
+	until(t, "a is seated", seated(a), a)
+	code, idA := a.Client().Code(), you(a)
+	saved, ok := LoadResume(store)
+	if !ok || saved.Room != code || saved.Server != viaProxy || saved.Token == "" {
+		t.Fatalf("saved session %+v, %v", saved, ok)
+	}
+
+	// a goes down alone: with no one standing, it waits to respawn.
+	if err := srv.Rules().Down(code, PlayerID(idA)); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "a's view shows its respawn timer", func() bool { p, _ := viewOf(a, idA); return p.Downed && p.RespawnProgress > 0 }, a)
+
+	// The network drops and the page reloads: a new session from the same store resumes a's seat, still downed.
+	px.cut()
+	until(t, "the server notices the drop", func() bool { return srv.saw(Membership{MemberDropped, code, idA}) })
+	a2 := open(t, viaProxy, "", store)
+	until(t, "the reloaded client is seated", seated(a2), a2)
+	if !a2.Resumed() || you(a2) != idA || a2.Client().Code() != code {
+		t.Fatalf("reload: resumed=%v id=%d code=%s, want true %d %s", a2.Resumed(), you(a2), a2.Client().Code(), idA, code)
+	}
+	if !srv.saw(Membership{MemberRejoined, code, idA}) {
+		t.Errorf("server did not report a's rejoin")
+	}
+	until(t, "a is still downed after rejoining", func() bool { p, ok := viewOf(a2, idA); return ok && p.Connected && p.Downed }, a2)
+
+	// A teammate joins and stands by a: a is revived, not respawned.
+	b := open(t, srv.url, code, memStore{})
+	until(t, "b is seated", seated(b), a2, b)
+	until(t, "b revives a", func() bool { p, ok := viewOf(b, idA); return ok && !p.Downed }, a2, b)
+	if st, _ := srv.Rules().Room(code); st.Tick == 0 {
+		t.Fatal("the room did not tick")
+	}
+}
+
+func TestDownedPlayerRespawnsAloneOverTheNetwork(t *testing.T) {
+	srv := startServer(t, netConfig)
+	a := open(t, srv.url, "", memStore{})
+	until(t, "a is seated", seated(a), a)
+	code, id := a.Client().Code(), you(a)
+	if err := srv.Rules().Down(code, PlayerID(id)); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "a is downed", func() bool { p, _ := viewOf(a, id); return p.Downed }, a)
+	until(t, "a respawns alone", func() bool { p, ok := viewOf(a, id); return ok && !p.Downed && p.ReviveProgress == 0 }, a)
+}
+
+func TestClientReconnectsOnItsOwnAndRejoins(t *testing.T) {
+	srv := startServer(t, netConfig)
+	px, viaProxy := startProxy(t, srv.url)
+	a := open(t, viaProxy, "", memStore{})
+	until(t, "a is seated", seated(a), a)
+	code, id := a.Client().Code(), you(a)
+	px.cut()
+	until(t, "the session reconnects and rejoins", func() bool { return srv.saw(Membership{MemberRejoined, code, id}) }, a)
+	until(t, "a sees itself connected again", func() bool { p, ok := viewOf(a, id); return ok && p.Connected }, a)
+	if you(a) != id {
+		t.Fatalf("reconnected as %d, want %d", you(a), id)
+	}
+}
+
+func TestExpiredAndDepartedPlayersFreeTheirSeats(t *testing.T) {
+	cfg := netConfig
+	cfg.RejoinGrace = 200 * time.Millisecond
+	srv := startServer(t, cfg)
+	px, viaProxy := startProxy(t, srv.url)
+	a := open(t, viaProxy, "", memStore{})
+	until(t, "a is seated", seated(a), a)
+	code, idA := a.Client().Code(), you(a)
+	b := open(t, srv.url, code, memStore{})
+	until(t, "b is seated", seated(b), a, b)
+
+	// a's connection is lost and its grace period runs out: its seat is free for someone new.
+	px.cut()
+	until(t, "a's session expires", func() bool { return srv.saw(Membership{MemberExpired, code, idA}) }, b)
+	c := open(t, srv.url, code, memStore{})
+	until(t, "c takes a's seat", seated(c), b, c)
+
+	// b leaves on purpose: its seat is free at once, with no grace period.
+	idB := you(b)
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "b leaves", func() bool { return srv.saw(Membership{MemberLeft, code, idB}) }, c)
+	until(t, "c's view no longer lists b", func() bool {
+		_, ok := viewOf(c, idB)
+		v, has := c.Client().View()
+		return has && !ok && len(v.Players) == 1
+	}, c)
+}
+
+func TestRoomScreenCreatesARoomAndLeavesIt(t *testing.T) {
+	srv := startServer(t, netConfig)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return roomScreen(cx, Launch{Server: srv.url}) })
+	app.Press("create")
+	app.WaitFor("room-code", 5*time.Second)
+	app.WaitFor("text:/\\(you\\): standing/", 5*time.Second)
+	app.Press("leave")
+	app.WaitFor("create", 5*time.Second)
+	until(t, "the server frees the seat", func() bool { return srv.sawKind(MemberLeft) })
+}
+
+func TestRoomScreenJoinsTheInviteLinksRoomOnStart(t *testing.T) {
+	srv := startServer(t, netConfig)
+	host := open(t, srv.url, "", memStore{})
+	until(t, "the host is seated", seated(host), host)
+	code := host.Client().Code()
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return roomScreen(cx, Launch{Server: defaultServer}.withLink("https://play.example.com/?room="+code+"&server="+srv.url))
+	})
+	app.WaitFor("text:Room "+code, 5*time.Second)
+	until(t, "the host sees the guest", func() bool { v, ok := host.Client().View(); return ok && len(v.Players) == 2 }, host)
+}

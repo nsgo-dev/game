@@ -238,6 +238,21 @@ func (s *Server) Leave(code, id string) error {
 	return nil
 }
 
+// Remove takes player id out of the room at once, without a grace period, as when the player leaves on purpose. A room with no players left is closed.
+func (s *Server) Remove(code, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.player(code, id); err != nil {
+		return err
+	}
+	r := s.rooms[code]
+	delete(r.players, id)
+	if len(r.players) == 0 {
+		delete(s.rooms, code)
+	}
+	return nil
+}
+
 // Rejoin reconnects player id, who left within the grace period, with the state they left with.
 func (s *Server) Rejoin(code, id string) error {
 	s.mu.Lock()

@@ -119,8 +119,8 @@
       "zh": "协作房间"
     },
     "summary": {
-      "en": "The authoritative rules of a 2D co-op room: room codes and invite links, a fixed tick, rejoining within a grace period, teammate revival and solo respawn, with no network transport yet",
-      "zh": "2D 协作房间的权威规则：房间码与邀请链接、固定 tick、宽限期内重连、队友救起与单人重生，尚无网络传输"
+      "en": "A networked 2D co-op room: room codes and invite links, an authoritative fixed tick over WebSocket, rejoining after a reload within a grace period, teammate revival and solo respawn, and a dedicated server mode",
+      "zh": "联网的 2D 协作房间：房间码与邀请链接、基于 WebSocket 的权威固定 tick、宽限期内刷新后重连、队友救起与单人重生，以及专用服务器模式"
     },
     "genre": "co-op",
     "dimension": "2d",

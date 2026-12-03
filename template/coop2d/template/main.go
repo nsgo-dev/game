@@ -1,9 +1,24 @@
-// Command mygame is a 2D co-op game built with NSGo and game.
+// Command mygame is a 2D co-op game built with NSGo and game. Run with -serve :8443, it is the game's dedicated server instead.
 package main
 
-import "github.com/nsgo-dev/nsgo"
+import (
+	"fmt"
+	"os"
+
+	"github.com/nsgo-dev/nsgo"
+)
+
+// launch is the command line the game was started with.
+var launch = parseLaunch(os.Args[1:])
 
 func main() {
+	if launch.Serve != "" {
+		if err := serve(launch.Serve, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	nsgo.Run(Root,
 		nsgo.WindowSize(Project.WindowSize()),
 		nsgo.WindowConstraints(Project.WindowConstraints()),

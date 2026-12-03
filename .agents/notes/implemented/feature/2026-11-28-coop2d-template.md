@@ -28,3 +28,4 @@ None of the templates uses the online packages, and there is no project to start
 - A co-op game gets tested room rules to keep, with the tuning in a reviewable text file, and the tests cover joining by code, a full room, rejoining within the grace period with state kept, expiry, revive and solo respawn.
 - The template does not yet satisfy #1959's networking acceptance: no client joins over a network, there is no server entry point, and players are identified by the ID the game gives them rather than by a resume token. The PR is part of #1959, not its whole.
 - Moving `Server` into a subpackage later, for a server entry point, changes the project layout of games made from this version.
+- The transport this note left out has landed: [Networked sessions in the coop2d template](2026-12-03-coop2d-networked-session.md) runs `Server` over `gameserver.Host` and netplay, with the server as a mode of the game's binary rather than a subpackage.

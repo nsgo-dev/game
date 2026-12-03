@@ -1,0 +1,32 @@
+# Agent Note: Networked sessions in the coop2d template
+
+Status: implemented
+
+## Problem
+
+The `coop2d` template shipped its room rules without a transport ([Co-op 2D template](2026-11-28-coop2d-template.md)), so a game made from it had no client that joins a room over a network, no server, and players identified by an ID the game had to invent. The pieces it waited for have since landed: `gameserver.Host` runs a match per room (#1318), WebSocket clients keep a resume token (#1692) and `netplay.ReconnectSupervisor` retries a dropped connection (#1577). Issue #1959 asks for a starter in which joining by code or link, reconnecting after a reload, authority with per-player views, and a dropped or downed teammate already work and are tested end to end.
+
+## Decision
+
+The template runs its rules over `pkg/online/gameserver` and `pkg/online/netplay`, all in the project's one `main` package.
+
+- `SessionServer` (`session.go`) wraps a `gameserver.Host` on any `gameserver.Transport`. A client's only messages are requests for a seat (`wire.go`): open a room, or join one by code. `Host.Route` handles them and returns nil, so nothing reaches a room's inbox. A new room is a private `gameserver.Rooms` room whose code is the code clients see and the rules' room key, and its match is started with its first player, since `Room.Start` refuses an empty room.
+- The rules decide every seat; `gameserver.Rooms` follows them. A join goes through `Server.Join` or `Server.Rejoin` first, which count seats held for dropped players, and only then through `Rooms.Join`; a failure there undoes the rules' change. A player's rules ID is their peer ID in decimal (`PlayerID`), so a resumed session, which keeps its peer ID, finds its own seat.
+- Transport events map onto the rules: `PeerDropped` is `Server.Leave` (seat held), `PeerLeft` is `Server.Remove` (seat freed at once). A `PeerLeft` for a peer the rules already hold as disconnected is reported as `expired`, because a dropped peer cannot say goodbye and the transport's grace timer can fire a tick before the rules' own. `Host` takes a dropped peer out of its room, so a resumed client asks for its seat again; the request finds the held seat and is a rejoin.
+- Each room's match runs at `tickRate`, calls `Server.Tick`, reports expiries, and sends every member a `View` on the unreliable channel with that member's ID in `You`. The match ends with the rules' room: when `Tick` reports the room closed, the session server forgets the code and ends the gameserver room. `Rooms.EmptyTimeout` and `Host.IdleTimeout` are `rejoinGrace` plus two seconds, so the rules expire the last dropped player and close the room before the host would stop its match.
+- The dedicated server sets `Auth.GracePeriod` to `rejoinGrace`, so the transport keeps a dropped peer's ID as long as the room keeps its seat.
+- `Session` (`client.go`) saves `{server, room, token}` as JSON under one `core.Storage` key after every welcome, resumes it with `DialWebSocketResume` on the next start when the server and room match, retries a dropped connection off the game goroutine with `ReconnectSupervisor`, and forgets the entry on a refusal or `Close`. Only the Leave button closes the session, which sends the transport's goodbye and frees the seat; when the screens are disposed, `Detach` only stops reconnecting, so closing the game, a reload and a lost connection all keep the seat for the grace period. Closing on dispose was rejected because a page whose root is disposed on unload would then give up the seat the reload is meant to resume.
+- The game's binary is also its dedicated server: `main` runs `serve` instead of `nsgo.Run` when started with `-serve`. On `js`, `serve` returns an error. `-server`, `-room` and an invite link's `room` and `server` parameters (`Scope.AppURL`) choose what a client joins on start; a command line the flag set cannot read, such as a test binary's, gives the defaults.
+
+## Alternatives considered
+
+- **A `cmd/server` package beside the client**: the issue's example layout, and the usual Go one. A template's Go files cannot import the generated project's own package path: `renderProject` renders only `.tmpl` files and `main.go`, and the CI template jobs only rewrite `go.mod`. Moving the rules into a subpackage would need import rewriting in three places that other templates do not use, so the server is a mode of the one binary until template rendering rewrites imports.
+- **Routing requests into the room and handling them in the match**: keeps all state on the match goroutine. Rejected because seating has to happen before a room's match exists (a room cannot start empty), and the rules are already safe for concurrent use.
+- **Letting `gameserver.Rooms` hold seats for dropped players with `Reserve`**: uses the host's own bookkeeping. Rejected because reservations are per account with their own TTL, while the rules already count held seats tick by tick and decide expiry; two clocks for one seat would disagree.
+- **The loopback transport for the network tests**: deterministic and fast. Rejected because it has no handshake, so it cannot exercise resume tokens or a dropped connection; the tests use a real WebSocket listener on 127.0.0.1 and a TCP proxy that cuts connections without a close frame.
+
+## Consequences
+
+- A game made from `coop2d` joins rooms by code or link, survives reloads and lost connections within the grace period, and has an authoritative server it can deploy, all covered by headless tests over real sockets.
+- Players have no position, so revival needs a standing teammate, not a nearby one, and there is no shared objective; playtest baselines (#1958) and a check that a client joins its launch link's room are not part of the template yet. #1959 stays open for them.
+- The rules and server live in the `main` package; if template rendering learns to rewrite imports, moving them to a package and adding `cmd/server` is a layout change for games made from this version.

@@ -1,12 +1,21 @@
 # Co-op 2D template
 
-The authoritative rules of a 2D co-op room, built with [NSGo](https://github.com/nsgo-dev/nsgo) and [`github.com/nsgo-dev/game`](https://github.com/nsgo-dev/game), for one to four players. `Server` in `coop.go` keeps any number of rooms and advances each one fixed tick at a time:
+A networked 2D co-op room for one to four players, built with [NSGo](https://github.com/nsgo-dev/nsgo) and [`github.com/nsgo-dev/game`](https://github.com/nsgo-dev/game). Only the theme and the rules are meant to be replaced.
 
-- Rooms are created with a short code (`RoomCode`) and joined by it; `InviteLink` and `RoomFromInvite` put the code in a link's `room` query parameter and read it back.
-- A player who leaves keeps their place and state for the grace period and gets it back with `Rejoin`; when the period runs out, `Tick` removes the player and returns their ID.
-- A downed player (`Down`) is revived after `reviveTicks` consecutive ticks while a teammate is connected and standing, and gets up alone after `respawnTicks` ticks when no one is.
+- **Rules** (`coop.go`): `Server` keeps rooms by code and advances each one fixed tick at a time. A player who drops keeps their seat and state for the grace period; a downed player (`Down`) is revived after `reviveTicks` ticks while a teammate is connected and standing, and gets up alone after `respawnTicks` ticks when no one is. The tuning lives in `coop.yaml`, a versioned file that refuses unknown fields and that `EncodeCoopConfig` writes back unchanged.
+- **Server** (`session.go`): `SessionServer` runs the rules over `pkg/online/gameserver`'s `Host`: it opens rooms with short codes, seats players by code, runs one match per room at `tickRate`, sends every player their own `View` each tick, and reports joins, rejoins, drops, departures and expired sessions. The game's own rules act on players through `SessionServer.Rules()`.
+- **Client** (`client.go`, `game.go`): the lobby creates a room or joins one by code, and the game joins the room an invite link's `room` parameter names on start. `Session` saves the server, room and resume token after every welcome, resumes them after a reload or restart, and reconnects on its own when the connection drops. Leave frees the seat at once; closing the game or reloading the page keeps it for the grace period, so the next start resumes it.
+- **Wire** (`wire.go`): the binary messages between them, which a game extends with its own inputs and state.
 
-The rules and their tuning live in `coop.yaml`, a versioned file that refuses unknown fields and that `EncodeCoopConfig` writes back unchanged. The client is a single screen showing those rules. The template has no network transport yet: a game connects `Server` to its clients over `pkg/online/netplay` or its own transport, and draws its own lobby and play screens.
+Run the dedicated server and two clients:
+
+```sh
+go tool nsgo dev -- -serve :8443
+go tool nsgo dev
+go tool nsgo dev -- -room <code>
+```
+
+`-server ws://host:8443/coop` points a client at another server; on the web, an invite link's `server` parameter does. The same binary is the server when started with `-serve`, so a release build ships both.
 
 The game's settings live in `game.yaml`, its project file. Edit the name and identifier there before shipping it, then write them into `nsgo.yaml` and check the project:
 
@@ -23,7 +32,7 @@ go tool nsgo dev -target native -debug
 
 Attach from VS Code with the `Attach to game` configuration in `.vscode/launch.json`, replacing `40000` with the port in Delve's `API server listening at` line, or from GoLand with a **Go Remote** configuration at the same host and port.
 
-Run the tests, which drive the room rules headlessly, with:
+Run the tests, which drive the room rules and two or more clients against an in-process server over WebSocket headlessly, with:
 
 ```sh
 go tool nsgo test ./...
