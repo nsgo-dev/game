@@ -975,21 +975,26 @@ func (s *PartyService) Invite(ctx context.Context, partyID, inviter, invitee str
 // handing leadership deterministically to the oldest remaining member when the
 // leader leaves, and disbanding the party when the last member leaves (returning nil).
 func (s *PartyService) Leave(ctx context.Context, partyID, member string) (*Party, error) {
+	p, _, err := s.leave(ctx, partyID, member)
+	return p, err
+}
+
+func (s *PartyService) leave(ctx context.Context, partyID, member string) (*Party, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if !validAccount(member) {
-		return nil, ErrInvalidAccount
+		return nil, false, ErrInvalidAccount
 	}
 	if partyID == "" {
-		return nil, ErrPartyNotFound
+		return nil, false, ErrPartyNotFound
 	}
 	if owner, ok := parsePartyOwner(partyID); ok && owner != s.nodeID {
 		rep, err := s.callRemote(ctx, owner, partyBusRequest{Op: "leave", PartyID: partyID, Actor: member})
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return rep.Party, nil
+		return rep.Party, rep.Left, nil
 	}
 	return s.removeMember(ctx, partyID, member, "left", member)
 }
@@ -1749,7 +1754,13 @@ func (s *PartyService) handleStatusEvent(ev realtime.StatusEvent) {
 }
 
 func (s *PartyService) onGraceExpired(partyID, account string, gen uint64) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
 	s.wg.Add(1)
+	s.mu.Unlock()
 	defer s.wg.Done()
 	if s.baseCtx.Err() != nil {
 		return
@@ -1785,11 +1796,11 @@ func (s *PartyService) expireGrace(ctx context.Context, partyID, account string,
 	delete(s.graceTimers, key)
 	s.mu.Unlock()
 
-	_, err := s.removeMember(ctx, partyID, account, "leader_timeout", "")
+	_, _, err := s.removeMember(ctx, partyID, account, "leader_timeout", "")
 	return err == nil
 }
 
-func (s *PartyService) removeMember(ctx context.Context, partyID, member, reason, actor string) (*Party, error) {
+func (s *PartyService) removeMember(ctx context.Context, partyID, member, reason, actor string) (*Party, bool, error) {
 	var cancelTicket uint64
 	var notifs []realtime.Notification
 	var out *Party
@@ -1798,12 +1809,12 @@ func (s *PartyService) removeMember(ctx context.Context, partyID, member, reason
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return nil, ErrPartyUnavailable
+		return nil, false, ErrPartyUnavailable
 	}
 	rec := s.parties[partyID]
 	if rec == nil {
 		s.mu.Unlock()
-		return nil, ErrPartyNotFound
+		return nil, false, ErrPartyNotFound
 	}
 	rec.party.Requests = removeString(rec.party.Requests, member)
 	delete(rec.invites, member)
@@ -1811,7 +1822,7 @@ func (s *PartyService) removeMember(ctx context.Context, partyID, member, reason
 	if idx < 0 {
 		cp := clone(rec.party)
 		s.mu.Unlock()
-		return &cp, nil
+		return &cp, false, nil
 	}
 
 	wasLeader := rec.party.Leader == member
@@ -1836,7 +1847,7 @@ func (s *PartyService) removeMember(ctx context.Context, partyID, member, reason
 			s.mm.Cancel(cancelTicket)
 		}
 		s.sendNotifications(ctx, notifs)
-		return nil, nil
+		return nil, true, nil
 	}
 
 	if wasLeader {
@@ -1860,7 +1871,7 @@ func (s *PartyService) removeMember(ctx context.Context, partyID, member, reason
 		s.mm.Cancel(cancelTicket)
 	}
 	s.sendNotifications(ctx, notifs)
-	return out, nil
+	return out, true, nil
 }
 
 func (s *PartyService) checkPartyBlocks(ctx context.Context, partyID, candidate string) error {
@@ -2013,11 +2024,11 @@ func parsePartyOwner(partyID string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	owner, seq, ok := strings.Cut(rest, "_")
-	if !ok || owner == "" || seq == "" {
+	idx := strings.LastIndexByte(rest, '_')
+	if idx <= 0 || idx == len(rest)-1 {
 		return "", false
 	}
-	return owner, true
+	return rest[:idx], true
 }
 
 // --- Cross-process Bus RPC ---
@@ -2044,6 +2055,7 @@ type partyBusReply struct {
 	RequestID  string          `json:"requestId"`
 	Party      *Party          `json:"party,omitempty"`
 	JoinResult PartyJoinResult `json:"joinResult,omitempty"`
+	Left       bool            `json:"left,omitempty"`
 	ErrorCode  string          `json:"errorCode,omitempty"`
 	ErrorMsg   string          `json:"errorMsg,omitempty"`
 }
@@ -2139,7 +2151,13 @@ func (s *PartyService) handleBusEvent(ev realtime.BusEvent) {
 			return
 		}
 		broadcast := ev.To == ""
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return
+		}
 		s.wg.Add(1)
+		s.mu.Unlock()
 		go func() {
 			defer s.wg.Done()
 			s.serveBusRPC(req, broadcast)
@@ -2167,7 +2185,7 @@ func (s *PartyService) serveBusRPC(req partyBusRequest, broadcast bool) {
 	case "invite":
 		err = s.Invite(ctx, req.PartyID, req.Actor, req.Target)
 	case "leave":
-		rep.Party, err = s.Leave(ctx, req.PartyID, req.Actor)
+		rep.Party, rep.Left, err = s.leave(ctx, req.PartyID, req.Actor)
 	case "kick":
 		rep.Party, err = s.Kick(ctx, req.PartyID, req.Actor, req.Target)
 	case "promote":
@@ -2273,6 +2291,9 @@ func (s *PartyService) handleSocketMessage(ctx context.Context, account string, 
 	case "join":
 		p, res, joinErr := s.Join(ctx, req.PartyID, account)
 		if joinErr == nil {
+			if res != PartyJoined && !hasMember(p, account) {
+				p = nil
+			}
 			reply = PartySocketJoinResult{Party: p, Result: res}
 		}
 		err = joinErr
@@ -2287,15 +2308,26 @@ func (s *PartyService) handleSocketMessage(ctx context.Context, account string, 
 		if target == "" {
 			target = account
 		}
-		reply, err = s.Decline(ctx, req.PartyID, account, target)
+		p, decErr := s.Decline(ctx, req.PartyID, account, target)
+		if decErr == nil {
+			if !hasMember(p, account) {
+				reply = map[string]bool{"declined": true}
+			} else {
+				reply = p
+			}
+		}
+		err = decErr
 	case "invite":
 		err = s.Invite(ctx, req.PartyID, account, req.Account)
 		if err == nil {
 			reply = map[string]bool{"invited": true}
 		}
 	case "leave":
-		p, leaveErr := s.Leave(ctx, req.PartyID, account)
+		p, left, leaveErr := s.leave(ctx, req.PartyID, account)
 		if leaveErr == nil {
+			if !left {
+				p = nil
+			}
 			reply = PartySocketLeaveResult{Party: p}
 		}
 		err = leaveErr

@@ -569,3 +569,43 @@ func TestPartyServiceConcurrentOperationsRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestPartyServiceCloseRaceWithGraceAndBus(t *testing.T) {
+	ctx := context.Background()
+	for i := 0; i < 20; i++ {
+		bus := realtime.NewMemoryBus()
+		owner, err := social.NewPartyService(social.PartyOptions{
+			Bus:               bus,
+			LeaderGracePeriod: time.Millisecond,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		caller, err := social.NewPartyService(social.PartyOptions{
+			Bus: bus,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := owner.Create(ctx, "alice", 4, true, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner.HandleDisconnect("alice")
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, _ = caller.Get(ctx, p.ID)
+		}()
+		go func() {
+			defer wg.Done()
+			time.Sleep(time.Millisecond)
+			_ = owner.Close()
+		}()
+		wg.Wait()
+		_ = caller.Close()
+		_ = bus.Close()
+	}
+}

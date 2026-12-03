@@ -249,8 +249,38 @@ func TestPartyCrossReplicaWebSocketFriendsMatchAndReservations(t *testing.T) {
 		t.Fatalf("carol request join: %v", err)
 	}
 	var reqResp social.PartySocketJoinResult
-	if err := json.Unmarshal(reqRaw, &reqResp); err != nil || reqResp.Result != social.PartyRequested {
-		t.Fatalf("carol join request response = %+v (%v)", reqResp, err)
+	if err := json.Unmarshal(reqRaw, &reqResp); err != nil || reqResp.Result != social.PartyRequested || reqResp.Party != nil {
+		t.Fatalf("carol join request response = %+v (%v), want requested with nil party", reqResp, err)
+	}
+	// Non-member Carol cannot read private party state via "get" or "leave".
+	if _, err := carolCli.Request(ctx, realtime.TypeParty, map[string]any{
+		"action":  "get",
+		"partyId": party.ID,
+	}); err == nil {
+		t.Fatal("expected non-member get to fail")
+	} else {
+		var se *rtclient.ServerError
+		if !errors.As(err, &se) || se.Code != "permission_denied" {
+			t.Fatalf("unexpected non-member get error: %v", err)
+		}
+	}
+	leaveRaw, err := carolCli.Request(ctx, realtime.TypeParty, map[string]any{
+		"action":  "leave",
+		"partyId": party.ID,
+	})
+	if err != nil {
+		t.Fatalf("non-member leave: %v", err)
+	}
+	var leaveResp social.PartySocketLeaveResult
+	if err := json.Unmarshal(leaveRaw, &leaveResp); err != nil || leaveResp.Party != nil {
+		t.Fatalf("non-member leave leaked party = %+v (%v)", leaveResp, err)
+	}
+	// Re-submit Carol's join request for Alice to accept below.
+	if _, err := carolCli.Request(ctx, realtime.TypeParty, map[string]any{
+		"action":  "join",
+		"partyId": party.ID,
+	}); err != nil {
+		t.Fatalf("carol re-request join: %v", err)
 	}
 	waitClientEvent(t, aliceCli, 2*time.Second, func(ev rtclient.Event) bool {
 		return ev.Kind == rtclient.EventNotification && ev.Notification != nil && ev.Notification.Code == realtime.CodePartyJoinRequest && ev.Notification.Sender == carolID
@@ -500,5 +530,22 @@ func TestPartyCrossReplicaDisconnectGracePeriodAndMultiDevice(t *testing.T) {
 	})
 	if mm.Len() != 0 {
 		t.Fatalf("pending ticket not cancelled after leader disconnect timeout: mm.Len=%d", mm.Len())
+	}
+
+	// Non-member invitee declining an invite over WebSocket does not leak private party details.
+	if err := ps2.Invite(ctx, p.ID, "bob", "dave"); err != nil {
+		t.Fatal(err)
+	}
+	daveCli := connect(srv1.URL, "tok:dave", "pc")
+	defer func() { _ = daveCli.Close() }()
+	decRaw, err := daveCli.Request(ctx, realtime.TypeParty, map[string]any{
+		"action":  "decline",
+		"partyId": p.ID,
+	})
+	if err != nil {
+		t.Fatalf("dave decline invite: %v", err)
+	}
+	if strings.Contains(string(decRaw), `"members"`) || !strings.Contains(string(decRaw), `"declined":true`) {
+		t.Fatalf("decline invite response = %s, want {declined:true} without party members", decRaw)
 	}
 }
