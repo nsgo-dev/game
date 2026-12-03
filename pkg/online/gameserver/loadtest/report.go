@@ -43,7 +43,7 @@ type Report struct {
 	ServerMetrics *ServerMetricsReport `yaml:"serverMetrics,omitempty"`
 }
 
-// ClientCounts summarizes bot session outcomes for a load-test run.
+// ClientCounts summarizes bot session outcomes for a load-test run. Unless the caller cancels the run, every configured bot ends up in exactly one of Connected, Rejected or DialErrors; a dial still pending when the scenario window ends counts as a dial error. Disconnects counts connected bots that dropped early.
 type ClientCounts struct {
 	Configured  int `yaml:"configured"`
 	Connected   int `yaml:"connected"`

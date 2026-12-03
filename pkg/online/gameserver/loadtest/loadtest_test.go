@@ -341,6 +341,70 @@ func TestRunWithCustomDialRejectsAndLoss(t *testing.T) {
 	}
 }
 
+// TestRunWithAccountsForEveryConfiguredClient checks that a run the caller did not cancel classifies every configured bot as connected, rejected or a dial error, even when the scenario window would end right as a bot leaves ramp-up or while its dial is pending.
+func TestRunWithAccountsForEveryConfiguredClient(t *testing.T) {
+	scripts := map[string]func(int) loadtest.Client{
+		"noop": func(int) loadtest.Client {
+			return loadtest.ClientFunc(func(context.Context, netplay.Transport, time.Time) error { return nil })
+		},
+	}
+	loopback := func(botIndex int) netplay.Transport {
+		hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+		_ = hub.AddPeer(1)
+		return hub.AddPeer(netplay.PeerID(botIndex + 2))
+	}
+
+	t.Run("last bot starts at the end of ramp-up", func(t *testing.T) {
+		// The last bot's start offset equals RampUp, and Duration is a single nanosecond, so a window fixed at RampUp+Duration from the run's start would expire at the same moment the bot's ramp-up timer fires.
+		cfg := loadtest.Config{
+			Version:      loadtest.ConfigVersion,
+			Target:       "ws://127.0.0.1:8443/game",
+			Clients:      3,
+			RampUp:       10 * time.Millisecond,
+			Duration:     time.Nanosecond,
+			StepInterval: time.Millisecond,
+			Script:       "noop",
+		}
+		rep, err := loadtest.RunWith(context.Background(), cfg, scripts, loadtest.Options{
+			Dial: func(_ context.Context, botIndex int, _ string, _ netplay.DialOptions) (netplay.Transport, error) {
+				return loopback(botIndex), nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunWith: %v", err)
+		}
+		if want := (loadtest.ClientCounts{Configured: 3, Connected: 3}); rep.Clients != want {
+			t.Fatalf("clients = %+v, want %+v", rep.Clients, want)
+		}
+	})
+
+	t.Run("dial still pending when the window ends", func(t *testing.T) {
+		cfg := loadtest.Config{
+			Version:      loadtest.ConfigVersion,
+			Target:       "ws://127.0.0.1:8443/game",
+			Clients:      2,
+			Duration:     20 * time.Millisecond,
+			StepInterval: 5 * time.Millisecond,
+			Script:       "noop",
+		}
+		rep, err := loadtest.RunWith(context.Background(), cfg, scripts, loadtest.Options{
+			Dial: func(ctx context.Context, botIndex int, _ string, _ netplay.DialOptions) (netplay.Transport, error) {
+				if botIndex == 1 {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				return loopback(botIndex), nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunWith: %v", err)
+		}
+		if want := (loadtest.ClientCounts{Configured: 2, Connected: 1, DialErrors: 1}); rep.Clients != want {
+			t.Fatalf("clients = %+v, want %+v", rep.Clients, want)
+		}
+	})
+}
+
 func TestParseMetricsEdgeCasesAndReportValidation(t *testing.T) {
 	// Malformed Prometheus inputs: negative gauges, NaN/-Inf bucket bounds, non-monotonic counts.
 	sample, err := loadtest.ParseMetrics(strings.NewReader(`

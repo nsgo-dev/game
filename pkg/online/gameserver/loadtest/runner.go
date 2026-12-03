@@ -354,15 +354,33 @@ func RunWith(ctx context.Context, cfg Config, scripts map[string]func(i int) Cli
 	stepInterval := cfg.effectiveStepInterval()
 	metricsInterval := cfg.effectiveMetricsInterval()
 	schedule := RampUpSchedule(cfg.Clients, cfg.RampUp)
-	totalWindow := cfg.RampUp + cfg.Duration
 
 	runStart := nowFn()
-	// stepCtx ends when the scenario window finishes so bots stop stepping, while
-	// closeGate stays open until the final peak-load metrics scrape finishes so
-	// /metrics still observes active peers and rooms.
-	stepCtx, cancelStep := context.WithTimeout(ctx, totalWindow)
+	// stepCtx ends Duration after the last bot has left its ramp-up delay, so bots stop stepping then, while closeGate stays open until the final peak-load metrics scrape finishes so /metrics still observes active peers and rooms. The window is anchored on the bots' actual starts rather than on a fixed RampUp+Duration deadline from runStart: on a loaded machine a ramp-up timer can fire late, and a fixed deadline would then end the run before that bot dials, leaving it counted nowhere in ClientCounts.
+	stepCtx, cancelStep := context.WithCancel(ctx)
 	defer cancelStep()
 	closeGate := make(chan struct{})
+	var started sync.WaitGroup
+	started.Add(cfg.Clients)
+	go func() {
+		allStarted := make(chan struct{})
+		go func() {
+			started.Wait()
+			close(allStarted)
+		}()
+		select {
+		case <-allStarted:
+		case <-stepCtx.Done():
+			return
+		}
+		timer := time.NewTimer(cfg.Duration)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			cancelStep()
+		case <-stepCtx.Done():
+		}
+	}()
 
 	var (
 		metricsMu     sync.Mutex
@@ -416,16 +434,17 @@ func RunWith(ctx context.Context, cfg Config, scripts map[string]func(i int) Cli
 		wg.Add(1)
 		go func(botIndex int, startDelay time.Duration) {
 			defer wg.Done()
+			// Only the caller's ctx cancels the ramp-up wait; the scenario window does not end until every bot has started.
 			if startDelay > 0 {
 				timer := time.NewTimer(startDelay)
 				select {
-				case <-stepCtx.Done():
+				case <-ctx.Done():
 					timer.Stop()
-					return
 				case <-timer.C:
 				}
 			}
-			if stepCtx.Err() != nil {
+			started.Done()
+			if ctx.Err() != nil {
 				return
 			}
 
@@ -455,7 +474,8 @@ func RunWith(ctx context.Context, cfg Config, scripts map[string]func(i int) Cli
 					col.addReject(formatRejectReason(rej))
 					return
 				}
-				if stepCtx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+				// A dial the caller canceled is not an outcome; one still pending when the scenario window ends failed to connect within the run and counts as a dial error.
+				if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 					return
 				}
 				col.addDialError()
