@@ -489,7 +489,7 @@ func TestDrawRichPlatformSpansAndIcons(t *testing.T) {
 				if curColor == core.RGB(0xffd700) && op.Font.Italic {
 					sawGoldItalic = true
 				}
-			case "plain":
+			case " plain": // the space before it shares its run, which the platform draws whole
 				// Must have restored back to the canvas's white fill color!
 				if curColor == core.RGB(0xffffff) && !op.Font.Italic && op.Font.Weight != core.FontWeightBold {
 					sawPlain = true

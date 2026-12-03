@@ -16,8 +16,7 @@ using `github.com/clipperhouse/uax29/v2/graphemes`. The typewriter uses those
 indices, so one reveal step keeps a user-perceived character intact. Each
 wrapped rich line is reordered after wrapping with `pkg/l10n`'s bidi ordering,
 using an explicit `RichOptions.Direction` or first-strong-character detection
-for `DirectionAuto`. Platform runs continue to be measured and drawn through
-`core.Drawing.FillText`, preserving the platform shaper's contextual forms.
+for `DirectionAuto`. This token reordering now applies to bitmap and SDF layouts only: platform layouts hand the platform whole runs at one bidi level instead, as [Rich platform text shaped by runs](2026-12-03-rich-platform-shaped-runs-1420.md) describes.
 
 Bitmap fonts use the same cluster indices and visual ordering. Bitmap glyph
 availability and contextual Arabic joining remain dependent on the baked font,
@@ -43,4 +42,4 @@ so contextual shaping and presentation-form font baking require later work.
 
 The first implementation reordered each line with `l10n.VisualOrder` and matched the result back to tokens by cluster text. That match is ambiguous when a line repeats a letter (the visually first copy took the logically first token's style and reveal index) and fails whenever `VisualOrder` changes the text, as it does by mirroring brackets or reversing the runes of a ZWJ sequence, in which case the line silently stayed in logical order. `pkg/l10n` now exports `VisualRuneOrder`, the logical rune index at each visual position from the same bidi pass as `VisualOrder`, and rich layout permutes tokens by it, takes each token's drawn rune from `VisualOrder` at its visual position (so mirrored brackets draw as `VisualOrder` does), keeps the tokens of one grapheme cluster together in logical order, and counts an inline icon as U+FFFC, a neutral.
 
-Exposing embedding levels per run, as #1420 proposes, was not chosen for this fix: the callers only need the order, and a permutation computed by `pkg/l10n` keeps the reversal rules in one place.
+Exposing embedding levels per run, as #1420 proposes, was not chosen for this fix (it was later added for platform shaping, see [Rich platform text shaped by runs](2026-12-03-rich-platform-shaped-runs-1420.md)): the callers only need the order, and a permutation computed by `pkg/l10n` keeps the reversal rules in one place.

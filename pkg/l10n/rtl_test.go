@@ -55,3 +55,50 @@ func TestVisualRuneOrderMatchesVisualOrder(t *testing.T) {
 		t.Fatalf("VisualRuneOrder(RTL word) = %v, want %v", got, want)
 	}
 }
+
+func TestBidiLevels(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		dir  Direction
+		want []uint8
+	}{
+		{"ab אב", DirLTR, []uint8{0, 0, 0, 1, 1}},
+		// European digits after a Latin letter become L (W7), so the space between them joins the left-to-right run.
+		{"אב ab 12", DirRTL, []uint8{1, 1, 1, 2, 2, 2, 2, 2}},
+		// Arabic letters (AL) turn following European digits into Arabic numbers (W2), which still sit one level up.
+		{"سلام 12", DirRTL, []uint8{1, 1, 1, 1, 1, 2, 2}},
+		// Trailing white space takes the base level (L1).
+		{"אב  ", DirLTR, []uint8{1, 1, 0, 0}},
+		{"", DirRTL, []uint8{}},
+	} {
+		if got := BidiLevels(tc.line, tc.dir); !slices.Equal(got, tc.want) {
+			t.Errorf("BidiLevels(%q, %v) = %v, want %v", tc.line, tc.dir, got, tc.want)
+		}
+	}
+}
+
+func TestReorderLevelsMatchesVisualRuneOrder(t *testing.T) {
+	// Without nonspacing marks, which VisualRuneOrder keeps after their base, rule L2 over the rune levels gives the same order.
+	for _, tc := range []struct {
+		line string
+		dir  Direction
+	}{
+		{"abc", DirLTR},
+		{"אבא abc", DirRTL},
+		{"שלום (abc) 123", DirRTL},
+		{"hello שלום world 42", DirLTR},
+		{"مرحبا 2026 abc", DirRTL},
+	} {
+		got := ReorderLevels(BidiLevels(tc.line, tc.dir))
+		if want := VisualRuneOrder(tc.line, tc.dir); !slices.Equal(got, want) {
+			t.Errorf("ReorderLevels(BidiLevels(%q)) = %v, VisualRuneOrder = %v", tc.line, got, want)
+		}
+	}
+	if got := ReorderLevels(nil); got != nil {
+		t.Fatalf("ReorderLevels(nil) = %v, want nil", got)
+	}
+	// Runs of uniform level reorder as items: an LTR number inside an RTL run inside an LTR line.
+	if got, want := ReorderLevels([]uint8{0, 1, 2, 1, 0}), []int{0, 3, 2, 1, 4}; !slices.Equal(got, want) {
+		t.Fatalf("ReorderLevels(runs) = %v, want %v", got, want)
+	}
+}

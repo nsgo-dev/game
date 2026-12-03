@@ -349,11 +349,61 @@ func reorderLine(line string, baseDir Direction) string {
 	return b.String()
 }
 
+// BidiLevels returns the resolved embedding level of each rune of one line of logical-order text under baseDir, by the same rules VisualOrder uses: even levels run left to right and odd levels right to left, and white space at the end of the line takes the base level (rule L1). A caller that shapes runs of text itself (rich text drawn through the platform, for example) splits the line where the level changes and puts the runs in visual order with ReorderLevels. The result has one entry per rune of line; line must not contain '\n'.
+func BidiLevels(line string, baseDir Direction) []uint8 {
+	levels, _ := resolveBidiLevels([]rune(line), baseDir)
+	return levels
+}
+
+// ReorderLevels returns the indices of items with the given embedding levels in visual order from left to right, by rule L2 of the bidirectional algorithm: from the highest level down to the lowest odd level, every maximal sequence at that level or higher is reversed. The items may be runes or runs of uniform level; levels usually comes from BidiLevels. It returns nil for no items.
+func ReorderLevels(levels []uint8) []int {
+	if len(levels) == 0 {
+		return nil
+	}
+	order := make([]int, len(levels))
+	for i := range order {
+		order[i] = i
+	}
+	var maxLevel uint8
+	var minOdd uint8 = 255
+	for _, l := range levels {
+		maxLevel = max(maxLevel, l)
+		if l%2 == 1 {
+			minOdd = min(minOdd, l)
+		}
+	}
+	if maxLevel == 0 || minOdd > maxLevel {
+		return order
+	}
+	for lvl := maxLevel; lvl >= minOdd; lvl-- {
+		for i := 0; i < len(order); {
+			if levels[order[i]] < lvl {
+				i++
+				continue
+			}
+			j := i + 1
+			for j < len(order) && levels[order[j]] >= lvl {
+				j++
+			}
+			slices.Reverse(order[i:j])
+			i = j
+		}
+	}
+	return order
+}
+
 // visualClusters resolves the embedding levels of one line of runes and returns its clusters (a base rune with its nonspacing marks) in visual order, with paired brackets mirrored at odd levels.
 func visualClusters(rs []rune, baseDir Direction) []bidiCluster {
 	n := len(rs)
+	levels, origNSM := resolveBidiLevels(rs, baseDir)
+	return orderBidiClusters(rs, levels, origNSM, n)
+}
+
+// resolveBidiLevels resolves the embedding level of every rune of one line (rules W1 to W7, N0 to N2, I1, I2 and L1) and reports which runes were nonspacing marks before W1.
+func resolveBidiLevels(rs []rune, baseDir Direction) (levels []uint8, origNSM []bool) {
+	n := len(rs)
 	types := make([]bidiClass, n)
-	origNSM := make([]bool, n)
+	origNSM = make([]bool, n)
 	origWS := make([]bool, n)
 
 	for i, r := range rs {
@@ -485,7 +535,7 @@ func visualClusters(rs []rune, baseDir Direction) []bidiCluster {
 	}
 
 	// I1 & I2: Assign implicit embedding levels.
-	levels := make([]uint8, n)
+	levels = make([]uint8, n)
 	for i := 0; i < n; i++ {
 		if baseLevel == 0 {
 			switch types[i] {
@@ -510,7 +560,11 @@ func visualClusters(rs []rune, baseDir Direction) []bidiCluster {
 	for i := n - 1; i >= 0 && origWS[i]; i-- {
 		levels[i] = baseLevel
 	}
+	return levels, origNSM
+}
 
+// orderBidiClusters groups the n runes of rs into clusters at their resolved levels and returns the clusters in visual order (rule L2), with paired brackets mirrored at odd levels (rule L4).
+func orderBidiClusters(rs []rune, levels []uint8, origNSM []bool, n int) []bidiCluster {
 	// Group each base rune with any following nonspacing marks into a cluster
 	// so reversing an RTL span keeps combining marks attached to their base.
 	clusters := make([]bidiCluster, 0, n)

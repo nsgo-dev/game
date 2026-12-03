@@ -282,8 +282,10 @@ type RichPlacement struct {
 	Index int
 	// Kind is TokenGlyph or TokenIcon.
 	Kind RichTokenKind
-	// Rune is the character when Kind == TokenGlyph.
+	// Rune is the first character of Text when Kind == TokenGlyph.
 	Rune rune
+	// Text is what the placement draws when Kind == TokenGlyph. A platform layout, which the platform shapes, places a whole grapheme cluster in logical order (a letter with its marks, an emoji sequence); a bitmap layout, which draws one glyph per rune, places a single rune, so a cluster of several runes has several placements sharing one Index, and at a right-to-left level a paired bracket is already mirrored.
+	Text string
 	// Glyph is the bitmap glyph metrics when laid out with a bitmap Font.
 	Glyph Glyph
 	// Font is the resolved bitmap font for this glyph (base or Bold/Italic variant).
@@ -344,6 +346,8 @@ type RichLayout struct {
 	platformColor   core.Color
 	platformAlpha   float32
 	platformEffects TextEffects
+	// platformRuns holds the runs the platform shapes, in visual order line by line.
+	platformRuns []*platformRun
 }
 
 // --- Markup Parser ---
@@ -1913,6 +1917,7 @@ func LayoutRich(font *Font, rt RichText, opts RichOptions) RichLayout {
 						Index:      it.index,
 						Kind:       TokenGlyph,
 						Rune:       tok.Rune,
+						Text:       string(tok.Rune),
 						Glyph:      g,
 						Font:       af,
 						Style:      tok.Style,
@@ -2128,11 +2133,19 @@ func LayoutRichPlatform(d *core.Drawing, rt RichText, style PlatformStyle, opts 
 		MaxLines:  maxLines,
 		Ellipsis:  "…",
 	}, measureSeq)
-	for i := range wrapped {
-		wrapped[i] = reorderRichLine(wrapped[i], dir)
-	}
 	if len(wrapped) == 0 {
 		return RichLayout{TotalUnits: totalUnits, isPlatform: true}
+	}
+	iconAdvance := func(tok RichToken) (float32, bool) {
+		if opts.Icons == nil {
+			return 0, false
+		}
+		icon, ok := opts.Icons(tok.IconName)
+		if !ok {
+			return 0, false
+		}
+		_, _, adv, _ := resolveIconMetrics(icon, tok, baseScale*tok.Style.effectiveScale())
+		return adv, true
 	}
 
 	// Compute vertical shift of line 0 relative to pos.Y based on style.Baseline.
@@ -2168,7 +2181,11 @@ func LayoutRichPlatform(d *core.Drawing, rt RichText, style PlatformStyle, opts 
 	var totalH float32
 
 	for lineIdx, line := range wrapped {
-		lineW := measureSeq(line)
+		items := shapePlatformLine(d, line, dir, baseFont, baseScale, iconAdvance)
+		var lineW float32
+		for _, item := range items {
+			lineW += item.width
+		}
 		if lineW > maxLineW {
 			maxLineW = lineW
 		}
@@ -2218,62 +2235,67 @@ func LayoutRichPlatform(d *core.Drawing, rt RichText, style PlatformStyle, opts 
 			Baseline: ascent,
 		})
 
-		var penX float32
-		for _, it := range line {
-			tok := it.token
-			itemScale := baseScale * tok.Style.effectiveScale()
-			switch tok.Kind {
-			case TokenGlyph:
-				pf := resolveRichPlatformFont(baseFont, tok.Style, baseScale)
-				glyphStr := string(tok.Rune)
-				adv := d.MeasureText(glyphStr, pf)
-				_, gAsc, gDesc := platformFontMetrics(d, pf, 0)
-				if tok.Rune != ' ' && tok.Rune != '\t' {
+		penX := startX
+		for _, item := range items {
+			if item.icon == nil {
+				run := item.run
+				run.x = penX
+				run.baselineY = baselineY
+				_, gAsc, gDesc := platformFontMetrics(d, run.font, 0)
+				// Placements go left to right: a right-to-left run's logical clusters in reverse.
+				for k := range run.clusters {
+					c := len(run.clusters) - 1 - k
+					if !run.rtl {
+						c = k
+					}
+					cl := &run.clusters[c]
+					if cl.text == " " || cl.text == "\t" {
+						continue
+					}
+					r, _ := utf8.DecodeRuneInString(cl.text)
+					cl.placement = len(layout.Placements)
 					layout.Placements = append(layout.Placements, RichPlacement{
-						Index:        it.index,
+						Index:        cl.index,
 						Kind:         TokenGlyph,
-						Rune:         tok.Rune,
-						Style:        tok.Style,
-						Scale:        itemScale,
-						X:            startX + penX,
+						Rune:         r,
+						Text:         cl.text,
+						Style:        cl.style,
+						Scale:        baseScale * cl.style.effectiveScale(),
+						X:            penX + run.clusterX(*cl),
 						Y:            baselineY - gAsc,
-						W:            adv,
+						W:            cl.end - cl.start,
 						H:            gAsc + gDesc,
 						BaselineY:    baselineY,
 						Line:         lineIdx,
-						PlatformFont: pf,
+						PlatformFont: run.font,
 						isPlatform:   true,
 					})
 				}
-				penX += adv
-
-			case TokenIcon:
-				if opts.Icons == nil {
-					continue
-				}
-				icon, ok := opts.Icons(tok.IconName)
-				if !ok {
-					continue
-				}
-				iw, ih, adv, bOff := resolveIconMetrics(icon, tok, itemScale)
-				if iw > 0 && ih > 0 {
-					layout.Placements = append(layout.Placements, RichPlacement{
-						Index:      it.index,
-						Kind:       TokenIcon,
-						Icon:       icon,
-						Style:      tok.Style,
-						Scale:      itemScale,
-						X:          startX + penX,
-						Y:          baselineY - ih + bOff,
-						W:          iw,
-						H:          ih,
-						BaselineY:  baselineY,
-						Line:       lineIdx,
-						isPlatform: true,
-					})
-				}
-				penX += adv
+				layout.platformRuns = append(layout.platformRuns, run)
+				penX += item.width
+				continue
 			}
+			tok := item.icon.token
+			itemScale := baseScale * tok.Style.effectiveScale()
+			icon, _ := opts.Icons(tok.IconName)
+			iw, ih, _, bOff := resolveIconMetrics(icon, tok, itemScale)
+			if iw > 0 && ih > 0 {
+				layout.Placements = append(layout.Placements, RichPlacement{
+					Index:      item.icon.index,
+					Kind:       TokenIcon,
+					Icon:       icon,
+					Style:      tok.Style,
+					Scale:      itemScale,
+					X:          penX,
+					Y:          baselineY - ih + bOff,
+					W:          iw,
+					H:          ih,
+					BaselineY:  baselineY,
+					Line:       lineIdx,
+					isPlatform: true,
+				})
+			}
+			penX += item.width
 		}
 
 		curY += lineH
@@ -2756,67 +2778,50 @@ func drawPlatformRichLayout(d *core.Drawing, layout RichLayout, pos core.Point, 
 		d.Restore()
 	}
 
-	// Group contiguous unaffected glyphs on the same line/font/color/effects into spans
-	// for clean, minimal FillText ops, while drawing effected glyphs individually.
-	i := 0
-	for i < len(layout.Placements) {
-		p := layout.Placements[i]
-		if visibleLimit >= 0 && p.Index >= visibleLimit {
-			i++
+	for _, p := range layout.Placements {
+		if p.Kind != TokenIcon || (visibleLimit >= 0 && p.Index >= visibleLimit) {
 			continue
 		}
+		dx, dy, _ := evalPlacementEffect(p, opts.Elapsed)
+		drawInlineIconDirect(d, p.Icon, ox+p.X+dx, oy+p.Y+dy, p.W, p.H)
+	}
 
-		if p.Kind == TokenIcon {
-			dx, dy, _ := evalPlacementEffect(p, opts.Elapsed)
-			drawInlineIconDirect(d, p.Icon, ox+p.X+dx, oy+p.Y+dy, p.W, p.H)
-			i++
-			continue
+	// Each run draws as few spans as its colors and effects allow, so the platform shapes them whole; a cluster with a per-glyph effect draws on its own at its animated offset.
+	for _, run := range layout.platformRuns {
+		visible := func(c platformCluster) bool { return visibleLimit < 0 || c.index < visibleLimit }
+		for a := 0; a < len(run.clusters); {
+			c := run.clusters[a]
+			if !visible(c) {
+				a++
+				continue
+			}
+			spanFX := mergeTextEffects(defEffects, c.style.Effects)
+			if c.style.Effect.Kind != EffectNone {
+				if c.placement >= 0 {
+					p := layout.Placements[c.placement]
+					dx, dy, colOverride := evalPlacementEffect(p, opts.Elapsed)
+					drawPlatformSpan(run.spanText(a, a+1), ox+p.X+dx, oy+p.BaselineY+dy, p.W, run.font, resolvePlacementColor(p, defColor, colOverride), spanFX)
+				}
+				a++
+				continue
+			}
+			spanColor := resolveStyleColor(c.style, defColor)
+			b := a + 1
+			for b < len(run.clusters) {
+				next := run.clusters[b]
+				if !visible(next) || next.style.Effect.Kind != EffectNone || resolveStyleColor(next.style, defColor) != spanColor || mergeTextEffects(defEffects, next.style.Effects) != spanFX {
+					break
+				}
+				b++
+			}
+			width := run.clusters[b-1].end - c.start
+			x := run.x + c.start
+			if run.rtl {
+				x = run.x + run.width - run.clusters[b-1].end
+			}
+			drawPlatformSpan(run.spanText(a, b), ox+x, oy+run.baselineY, width, run.font, spanColor, spanFX)
+			a = b
 		}
-
-		spanFX := mergeTextEffects(defEffects, p.Style.Effects)
-		if p.Style.Effect.Kind != EffectNone {
-			dx, dy, colOverride := evalPlacementEffect(p, opts.Elapsed)
-			effColor := resolvePlacementColor(p, defColor, colOverride)
-			drawPlatformSpan(string(p.Rune), ox+p.X+dx, oy+p.BaselineY+dy, p.W, p.PlatformFont, effColor, spanFX)
-			i++
-			continue
-		}
-
-		// Coalesce contiguous unaffected glyphs with the same line, font, color, and effects.
-		spanColor := resolvePlacementColor(p, defColor, nil)
-		var buf strings.Builder
-		buf.WriteRune(p.Rune)
-		startX := ox + p.X
-		baseY := oy + p.BaselineY
-		expectedX := p.X + p.W
-		j := i + 1
-		for j < len(layout.Placements) {
-			next := layout.Placements[j]
-			if visibleLimit >= 0 && next.Index >= visibleLimit {
-				break
-			}
-			if next.Kind != TokenGlyph || next.Style.Effect.Kind != EffectNone {
-				break
-			}
-			if next.Line != p.Line || !next.PlatformFont.Equal(p.PlatformFont) {
-				break
-			}
-			if resolvePlacementColor(next, defColor, nil) != spanColor {
-				break
-			}
-			if mergeTextEffects(defEffects, next.Style.Effects) != spanFX {
-				break
-			}
-			// Only merge if directly adjacent (no intervening skipped space).
-			if math.Abs(float64(next.X-expectedX)) > 1e-3 {
-				break
-			}
-			buf.WriteRune(next.Rune)
-			expectedX = next.X + next.W
-			j++
-		}
-		drawPlatformSpan(buf.String(), startX, baseY, expectedX-p.X, p.PlatformFont, spanColor, spanFX)
-		i = j
 	}
 
 	if colorSaved {
@@ -2861,8 +2866,12 @@ func resolvePlacementColor(p RichPlacement, defaultColor core.Color, override *c
 	if override != nil && *override != 0 {
 		return *override
 	}
-	if p.Style.Color != 0 {
-		return p.Style.Color
+	return resolveStyleColor(p.Style, defaultColor)
+}
+
+func resolveStyleColor(style RichStyle, defaultColor core.Color) core.Color {
+	if style.Color != 0 {
+		return style.Color
 	}
 	return defaultColor
 }

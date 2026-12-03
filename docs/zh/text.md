@@ -177,7 +177,9 @@ _ = boxSize
 
 富文本布局和打字机显示会把 Unicode 扩展字素簇视为一个可见单位。组合标记、emoji 修饰符、旗帜和 ZWJ emoji 会与基字符保持在一起。自定义逐字显示或动画代码可以使用 `GraphemeClusters` 获取相同的分段结果。
 
-`RichOptions.Direction` 可设为 `DirectionLTR`、`DirectionRTL` 或默认的 `DirectionAuto`。每个富文本换行会在换行后按照 Unicode 双向规则重排，同时保留稳定的字素簇索引，供打字机显示限制和逐簇效果使用。平台文本仍会以完整文本运行交给 `FillText`，让平台 shaping 处理阿拉伯语连接和其他复杂脚本字形。
+`RichOptions.Direction` 可设为 `DirectionLTR`、`DirectionRTL` 或默认的 `DirectionAuto`（按每行第一个强方向字符决定）。各行按逻辑顺序换行，并保持自上而下的行序；之后再按 Unicode 双向规则逐行重排，同时保留稳定的字素簇索引，供打字机显示限制和逐簇效果使用。
+
+`LayoutRichPlatform` 与 `DrawRichPlatform` 会把整段文本运行交给平台：每行中字体相同、双向层级相同的字素簇按逻辑顺序组成一段，由平台完成阿拉伯字母连写、天城文与泰文音节组合以及 emoji 序列绘制。只有颜色或效果变化时才会拆分文本运行；带 `[wave]`、`[shake]` 等逐字效果的字素簇单独绘制，并在与相邻字母相连的一侧加零宽连接符（ZWJ），让阿拉伯字母在移动时仍保持连写字形。平台布局中的每个 `RichPlacement` 对应一个字素簇，`Text` 字段保存该字素簇，位置由文本运行的逻辑前缀测量得出；位图与 SDF 布局逐字形绘制，仍是每个字符一个放置项。打字机按逻辑顺序显示字素簇，因此从右向左的行会从右侧开始出现。
 
 ## 文本效果
 

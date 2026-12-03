@@ -177,7 +177,9 @@ _ = boxSize
 
 Rich text layout and typewriter reveal treat Unicode extended grapheme clusters as one visible unit. Combining marks, emoji modifiers, flags, and ZWJ emoji therefore stay attached to their base text. `GraphemeClusters` exposes the same segmentation for custom reveal or animation code.
 
-Set `RichOptions.Direction` to `DirectionLTR`, `DirectionRTL`, or `DirectionAuto` (the default). Each wrapped rich-text line is reordered with the Unicode bidirectional rules after wrapping, while cluster indices remain stable for typewriter limits and per-cluster effects. Platform text still reaches `FillText` in whole runs so the platform shaper can select contextual Arabic and other complex-script forms.
+Set `RichOptions.Direction` to `DirectionLTR`, `DirectionRTL`, or `DirectionAuto` (the default, which takes each line's first strong character). Lines wrap in logical order and keep their order top to bottom; the Unicode bidirectional rules then order each line on its own, while cluster indices stay stable for typewriter limits and per-cluster effects.
+
+`LayoutRichPlatform` and `DrawRichPlatform` hand the platform whole runs: on each line, the clusters that share a font and a bidirectional level, in logical order, so the platform joins Arabic letters, forms Devanagari and Thai syllables and draws emoji sequences. A run is split only where its color or effects change, and a cluster with `[wave]`, `[shake]` or another per-glyph effect draws on its own with zero width joiners on the sides where it joins its neighbors, so an Arabic letter keeps its joined form while it moves. Each `RichPlacement` of a platform layout is one cluster, with the cluster in `Text` and its position measured from the run's logical prefixes; a bitmap or SDF layout, which draws glyph by glyph, still places one rune per placement. The typewriter reveals clusters in logical order, so a right-to-left line fills in from the right.
 
 ## Text effects
 
