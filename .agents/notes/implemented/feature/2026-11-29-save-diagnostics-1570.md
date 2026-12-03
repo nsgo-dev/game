@@ -17,4 +17,4 @@ Add `save.DiagnosticError` with stable codes, slot identity, message and recover
 
 ## Consequences
 
-The [cards2d template](2026-11-25-template-cards2d.md) uses this API for a persistent newer-save notice and failed-write recovery, with localized guidance and copyable details. Damaged-save notices, startup recovery screens, and the remaining templates still need wiring.
+The [cards2d template](2026-11-25-template-cards2d.md) uses this API for a persistent newer-save notice and failed-write recovery, with localized guidance and copyable details. The [rpg2d template](2026-12-03-rpg2d-save-notices-startup-screen.md) classifies every save and load failure into a localized notice, explains backup recoveries, and replaces its bare startup error with a screen that has the version, build, copyable details and Retry. The remaining templates still need wiring.

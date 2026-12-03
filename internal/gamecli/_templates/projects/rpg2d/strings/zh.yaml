@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
+version: 1
+locale: zh
+strings:
+  notice.copy: 复制详情
+  notice.details: 详情
+  notice.dismiss: 好
+  notice.retry: 重试
+  notice.version: 版本 {version} · 构建 {build}
+  save.autosave: 自动存档
+  save.backup: "{slot}已从备份恢复"
+  save.backupHelp: 最新的副本已损坏，最近的部分进度可能丢失。
+  save.damaged: "{slot}已损坏"
+  save.damagedHelp: 原存档保持不变。请使用其他存档槽继续游戏。
+  save.full: 存储空间已满
+  save.fullHelp: 请为游戏腾出存储空间，然后再次保存。
+  save.loadFailed: 无法读取{slot}
+  save.newer: "{slot}需要更新的游戏版本"
+  save.newerHelp: 请更新游戏以使用此存档。原存档保持不变，其他存档槽仍可使用。
+  save.saveFailed: 无法保存到{slot}
+  save.slot: 存档槽 {n}
+  save.tryAgain: 请重试，或使用其他存档槽。
+  startup.failed: 无法加载游戏数据
+  startup.help: 请重试，或复制详情以便反馈问题。

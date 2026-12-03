@@ -32,7 +32,11 @@ Keyboard and gamepad controls are bound in `game.yaml`'s input map: the arrows, 
 
 The tests play the game through the app: to the victory screen with the keyboard, and to the defeat screen with a gamepad and with the on-screen touch controls, saving and loading on the way.
 
-An unreadable slot or one written by a newer game build stays protected from replacement. The save menu reports that the existing data was kept, and the same guard protects the autosave used for background and quit checkpoints.
+## Saves and startup errors
+
+An unreadable slot or one written by a newer game build stays protected from replacement, and the same guard protects the autosave used for background and quit checkpoints. A save or load that fails shows a notice that names the slot and what to do: free up space when storage is full, use another slot when the slot is damaged, update the game when a newer version wrote it, or try again. Loading a slot whose latest copy is damaged restores its backup and says that some recent progress may be missing. **Details** shows the slot, the version and build from `core.App()` and the raw error, with **Copy details** for a support report; the headline never shows the raw error.
+
+When the data files do not load, the window shows a startup error screen instead of the game: one sentence on what failed, the version and build, **Details** with **Copy details**, and **Retry**. A development build opens the details at once, so a data file being edited under `go tool nsgo dev` shows what to fix. The notice and the screen speak Chinese on a Chinese device and English otherwise, from `strings/`.
 
 ## How it is organised
 
@@ -47,9 +51,8 @@ An unreadable slot or one written by a newer game build stays protected from rep
 | `data.go` | Loads the data files and checks that they agree: that every item, foe, person, dialogue node, effect and picture they name exists |
 | `game.go`, `menu.go`, `save.go` | The rules, the menus and the save slots, with no drawing or input devices, so tests drive them directly |
 | `input.go`, `draw.go`, `art.go`, `ui.go` | The input map read into one step's intent, the drawing of each screen, the pixel art painted at start-up, and the app with its HUD |
+| `notice.go`, `strings/` | The save notice and the startup error screen, with their English and Chinese text |
 | `playtest.yaml`, `playtest_test.go` | The [`topdown-explorer`](playtest.md) playtest configuration and `TestPlaytest` adapter driven by `go tool game playtest` |
-
-A data file that does not load shows its error in the window instead of the game, so it can be fixed under `go tool nsgo dev`.
 
 ## Where to change it
 

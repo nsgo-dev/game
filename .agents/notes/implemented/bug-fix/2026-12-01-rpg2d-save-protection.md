@@ -8,7 +8,7 @@ RPG2D wrote a manual slot or autosave without checking whether the current build
 
 ## Decision
 
-RPG2D checks a slot with the current `save.Store` before every write. Missing slots are writable. Slots that return a future-version, missing-migration, corrupt, tampered, or other read error are recorded as blocked for the session and remain byte-for-byte untouched. The save menu and checkpoint path report a player-facing reason while retaining the package error for diagnostics. A successful write clears the slot's blocked state.
+RPG2D checks a slot with the current `save.Store` before every write. Missing slots are writable. Slots that return a future-version, missing-migration, corrupt, tampered, or other read error are recorded as blocked for the session and remain byte-for-byte untouched. The save menu and checkpoint path report a player-facing reason in a save notice that keeps the package error under Details ([RPG2D save notices and startup error screen](../feature/2026-12-03-rpg2d-save-notices-startup-screen.md)). A successful write clears the slot's blocked state.
 
 ## Alternatives considered
 

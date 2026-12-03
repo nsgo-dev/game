@@ -93,7 +93,7 @@ func (g *Game) restore(s saveFile) error {
 // saveTo writes the playthrough to slot and returns to the map.
 func (g *Game) saveTo(slot string) {
 	if err := g.saveProgress(slot); err != nil {
-		g.say(saveFailure(slot, err))
+		g.notify(failureNotice(slot, true, err))
 		return
 	}
 	g.readSlots()
@@ -112,6 +112,10 @@ func (g *Game) saveProgress(slot string) error {
 	delete(g.blockedSaves, slot)
 	delete(g.blockedErrors, slot)
 	g.saved = &s
+	// A write that works again answers the failed one the notice reports.
+	if g.notice.kind == noticeFull || g.notice.kind == noticeSaveFailed {
+		g.notify(saveNotice{})
+	}
 	return nil
 }
 
@@ -137,18 +141,6 @@ func (g *Game) blockSave(slot string, err error) {
 	g.blockedErrors[slot] = err
 }
 
-func saveFailure(slot string, err error) string {
-	diagnostic := save.DiagnosticError(slot, err)
-	switch diagnostic.Code {
-	case "future_version", "missing_migration":
-		return fmt.Sprintf("Could not save %s. Update the game to keep saving; this slot was kept unchanged.", slotName(slot))
-	case "corrupt", "tampered":
-		return fmt.Sprintf("Could not save %s. The existing save was kept unchanged.", slotName(slot))
-	default:
-		return fmt.Sprintf("Could not save %s: %v", slotName(slot), err)
-	}
-}
-
 func (g *Game) unsavedProgress() bool {
 	if g.mode == modeTitle || g.mode == modeLost {
 		return false
@@ -172,19 +164,22 @@ func (g *Game) saveCheckpoint() error {
 // loadFrom replaces the playthrough with the one in slot and goes to the map.
 func (g *Game) loadFrom(slot string) {
 	var s saveFile
-	err := g.store.Load(slot, &s)
+	info, err := g.store.LoadInfo(slot, &s, nil)
 	if err == nil {
 		err = g.restore(s)
 	}
 	if err != nil {
 		g.blockSave(slot, err)
-		g.say(saveFailure(slot, err))
+		g.notify(failureNotice(slot, false, err))
 		return
 	}
 	g.mode = modeField
 	current := g.snapshot()
 	g.saved = &current
 	g.say("Loaded " + slotName(slot) + ".")
+	if info.FromBackup {
+		g.notify(saveNotice{kind: noticeBackup, slot: slot, detail: fmt.Sprint(info.PrimaryErr)})
+	}
 }
 
 // slotSummary describes what slot holds, and reports whether it holds a save.

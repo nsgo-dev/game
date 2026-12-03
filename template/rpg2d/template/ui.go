@@ -29,17 +29,25 @@ func Root(cx *core.Scope) core.Node {
 	desktop.SetTitle(cx, Project.Title())
 	// The 480x270 viewport is wide: a phone turns sideways while the game runs.
 	cx.RequestOrientation(core.OrientationLandscape)
-	a, err := start(cx)
-	if err != nil {
-		// A data file that does not load is shown rather than crashing, so a designer editing it under go tool nsgo dev sees what to fix.
-		return core.View{
-			Style: core.Style{FlexGrow: 1, Padding: core.All(24), Background: core.RGB(0x10131f)},
-			Children: []core.Node{
-				core.Text{TestID: "load-error", Content: err.Error(), Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 14}},
-			},
-		}
-	}
-	return a.node()
+	return startOrExplain(cx, start)
+}
+
+// startOrExplain starts the game with startGame and, when it fails, shows the startup error screen in its place, whose Retry calls startGame again.
+func startOrExplain(cx *core.Scope, startGame func(*core.Scope) (*app, error)) core.Node {
+	attempt := core.NewSignal(cx, 0)
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		_ = attempt.Get()
+		var node core.Node
+		cx.Untrack(func() {
+			a, err := startGame(cx)
+			if err != nil {
+				node = startupErrorNode(cx, err, func() { attempt.Update(func(n int) int { return n + 1 }) })
+				return
+			}
+			node = a.node()
+		})
+		return node
+	})
 }
 
 // start loads the data files and starts the game on its title screen, its saves in the app's storage.
@@ -101,6 +109,7 @@ type app struct {
 
 	frame          *core.Signal[uint64]
 	hud            *core.Signal[hudState]
+	notice         *core.Signal[saveNotice]
 	rev            *core.Signal[uint64]
 	sel            *core.Signal[int]
 	quality        *quality.Selector
@@ -135,6 +144,7 @@ func newApp(cx *core.Scope, g *Game) *app {
 		prevMode:       g.mode,
 		frame:          core.NewSignal(cx, uint64(0)),
 		rev:            core.NewSignal(cx, g.rev),
+		notice:         core.NewSignal(cx, g.notice),
 		sel:            core.NewSignal(cx, g.sel),
 		quality:        qual,
 		canvasScale:    core.NewSignal(cx, qual.CanvasScale()),
@@ -157,7 +167,11 @@ func newApp(cx *core.Scope, g *Game) *app {
 	a.actions.WatchLifecycle(cx)
 	a.shown = sceneOf(g.mode)
 	a.scenes.Switch(a.controller(a.shown), nil)
-	report := func(err error) { g.say(saveFailure(autosaveSlot, err)) }
+	report := func(err error) {
+		g.notify(failureNotice(autosaveSlot, true, err))
+		// The quit question pauses the loop, whose draw would show the notice.
+		a.notice.Set(g.notice)
+	}
 	loop := &game.Loop{
 		Rate: 60, Update: a.update, Draw: a.draw,
 		FrameTime: func(dt time.Duration) { a.quality.Observe(dt) },
@@ -229,6 +243,9 @@ func (a *app) draw(float64) {
 	a.frame.Update(func(n uint64) uint64 { return n + 1 })
 	if h := a.hudState(); h != a.hud.Get() {
 		a.hud.Set(h)
+	}
+	if a.notice.Get() != a.g.notice {
+		a.notice.Set(a.g.notice)
 	}
 	if a.rev.Get() != a.g.rev {
 		a.rev.Set(a.g.rev)
@@ -347,6 +364,10 @@ func (a *app) node() core.Node {
 						},
 					}
 				},
+			},
+			core.Show{
+				When: func() bool { return a.notice.Get().kind != noticeNone },
+				Then: a.noticeNode,
 			},
 			a.quit,
 		},

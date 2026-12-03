@@ -166,6 +166,8 @@ For a failed write, **Retry save** retries the current progress for each affecte
 
 [Tap2D](template-tap2d.md#saving-the-best-score) preserves a newer or unreadable best-score slot for the session. Its startup check treats a negative score as damaged, so the store can try the backup. Failed writes display a retry for the latest in-memory best score.
 
+The [rpg2d template](template-rpg2d.md#saves-and-startup-errors) names the slot and the next step for a full storage, a slot restored from its backup, a damaged slot, a slot from a newer version and any other failure, and keeps the slot, version, build and raw error under **Details** with a copy button. When its data files do not load, a startup screen says so in one sentence, with the version and build, **Copy details** and **Retry**.
+
 ## Player settings (`SettingsStore` & `AccessibilitySettings`)
 
 `NewDefaultSettingsStore` (`NewFileSettingsStore` / `NewStorageSettingsStore`) persists `Settings` (`Audio`, `Bindings`, `Display`, `Controls`, `Camera`, `Locale`, `Accessibility`, `Custom`) outside save slots with the same versioned envelope and backup recovery. Call `store.Subscribe(fn)` to react whenever `Save`, `Reset`, or `Delete` succeeds (used by `a11y.NewAssistFromSettings` to keep captions, menus, and effects synchronized with `gameui.SettingsMenu`).

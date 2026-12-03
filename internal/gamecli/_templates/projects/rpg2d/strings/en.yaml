@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
+version: 1
+locale: en
+strings:
+  notice.copy: Copy details
+  notice.details: Details
+  notice.dismiss: OK
+  notice.retry: Retry
+  notice.version: Version {version} · Build {build}
+  save.autosave: Autosave
+  save.backup: "{slot} was restored from a backup"
+  save.backupHelp: The latest copy was damaged, so some recent progress may be missing.
+  save.damaged: "{slot} is damaged"
+  save.damagedHelp: It was kept unchanged. Use another slot to keep playing.
+  save.full: Storage is full
+  save.fullHelp: Free up space for this game, then save again.
+  save.loadFailed: "{slot} could not be loaded"
+  save.newer: "{slot} needs a newer version"
+  save.newerHelp: Update the game to use this save. It was kept unchanged, and the other slots still work.
+  save.saveFailed: "{slot} could not be saved"
+  save.slot: Slot {n}
+  save.tryAgain: Try again, or use another slot.
+  startup.failed: The game's data could not be loaded
+  startup.help: Retry, or copy the details for support.

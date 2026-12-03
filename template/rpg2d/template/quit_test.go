@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -110,8 +109,10 @@ func TestManualSavePreservesUnreadableAndNewerSlots(t *testing.T) {
 	tests := map[string]struct {
 		prepare func(*testing.T, string, saveFile)
 		check   func(*testing.T, *save.Store)
+		notice  noticeKind
 	}{
 		"corrupt": {
+			notice: noticeDamaged,
 			prepare: func(t *testing.T, dir string, _ saveFile) {
 				t.Helper()
 				if err := os.WriteFile(filepath.Join(dir, "slot1.json"), []byte("{broken"), 0o600); err != nil {
@@ -127,6 +128,7 @@ func TestManualSavePreservesUnreadableAndNewerSlots(t *testing.T) {
 			},
 		},
 		"newer": {
+			notice: noticeNewer,
 			prepare: func(t *testing.T, dir string, want saveFile) {
 				t.Helper()
 				if err := save.NewFileStore(dir, save.WithVersion(saveVersion+1)).Save("slot1", want); err != nil {
@@ -150,8 +152,8 @@ func TestManualSavePreservesUnreadableAndNewerSlots(t *testing.T) {
 			tc.prepare(t, dir, want)
 			game.store = save.NewFileStore(dir, save.WithVersion(saveVersion))
 			game.saveTo("slot1")
-			if !strings.Contains(game.message, "kept unchanged") {
-				t.Fatalf("save message = %q, want protected-slot notice", game.message)
+			if game.notice.kind != tc.notice || game.notice.slot != "slot1" {
+				t.Fatalf("save notice = %+v, want %q for slot1", game.notice, tc.notice)
 			}
 			tc.check(t, save.NewFileStore(dir, save.WithVersion(saveVersion+1)))
 		})

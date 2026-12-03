@@ -166,6 +166,8 @@ err := store.LoadChecked("slot1", &snap, func() error {
 
 [Tap2D](template-tap2d.md#保存最高分)会在本次游玩中保留较新或无法读取的最高分槽位。启动时会把负分视为损坏，以便存储尝试读取备份。写入失败时，玩家可以重试保存内存中最新的最高分。
 
+[rpg2d 模板](template-rpg2d.md#存档与启动错误)会针对存储空间已满、从备份恢复、存档损坏、存档来自更新版本以及其他失败，说明是哪个存档槽以及下一步怎么做，并把存档槽、版本、构建号和原始错误放在**详情**中，可一键复制。数据文件加载失败时，启动画面用一句话说明，并显示版本和构建号，提供**复制详情**和**重试**。
+
 ## 玩家设置（`SettingsStore` 与 `AccessibilitySettings`）
 
 `NewDefaultSettingsStore`（`NewFileSettingsStore` / `NewStorageSettingsStore`）在存档槽之外独立保存 `Settings`（包含 `Audio`、`Bindings`、`Display`、`Controls`、`Camera`、`Locale`、`Accessibility`、`Custom`），同样具备版本信封与备份恢复。调用 `store.Subscribe(fn)` 可在每次 `Save`、`Reset` 或 `Delete` 成功时收到通知（`a11y.NewAssistFromSettings` 借此与 `gameui.SettingsMenu` 实时同步字幕、菜单与特效）。

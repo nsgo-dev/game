@@ -172,6 +172,8 @@ type Game struct {
 	// blockedSaves keeps a save from being replaced after this build could not read it.
 	blockedSaves  map[string]save.LoadDiagnostic
 	blockedErrors map[string]error
+	// notice is the save or load problem shown to the player until they dismiss it; its zero value shows nothing.
+	notice saveNotice
 
 	mode mode
 	// page and sel are the menu shown in the menu modes and its selected entry; back is the page cancel returns to.
