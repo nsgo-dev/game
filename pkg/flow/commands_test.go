@@ -119,7 +119,7 @@ func TestMapEventLoadErrorsAndRegisteredCommands(t *testing.T) {
 		{
 			name:  "unknown command key",
 			yaml:  "version: 1\npages:\n  - trigger: action\n    commands:\n      - teleport: {map: town}\n",
-			field: "pages[0].commands[0].teleport.map",
+			field: "pages[0].commands[0].teleport",
 		},
 		{
 			name:  "unknown trigger",
