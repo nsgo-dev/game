@@ -25,7 +25,7 @@ Groups still keep their own maps and load an asset listed in two groups twice; t
 ## Alternatives considered
 
 - Making `LoadAtlas`, `LoadSound` and `LoadCustom` thin wrappers over the cache, as the issue suggests. Their callers own the value they get (a sound they may `Close`, a custom value whose `closeFn` runs only on disposal), so sharing it behind them would let one caller close another's sound. They stay as owned loads; handles are the shared path.
-- One generic `Acquire[T](m, uri)` dispatching on `T`, as the issue sketches. An atlas needs its image source and a custom asset its parser, neither of which a URI carries, so per-kind methods keep each signature honest; only custom assets, whose value type is the caller's, use a generic function.
+- One generic `Acquire` function parameterized by the value type and dispatching on it, as the issue sketches. An atlas needs its image source and a custom asset its parser, neither of which a URI carries, so per-kind methods keep each signature honest; only custom assets, whose value type is the caller's, use a generic function.
 - Keying custom assets by URI alone. Two systems parsing one file into different types would get each other's value, so the key includes `T`; two parsers into the same type share the first one's result, which the documentation states.
 
 ## Consequences
