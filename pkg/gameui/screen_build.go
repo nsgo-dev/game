@@ -278,6 +278,8 @@ type ScreenBuildOptions struct {
 	Locale string
 	// Theme optionally overrides the built Root's theme; nil uses DefaultTheme tuned for DefaultScreenFontSize and screen text measurement.
 	Theme *Theme
+	// Themes optionally loads the theme a screen file names in ScreenDoc.Theme, called with its project-relative path; the theme it returns replaces Theme. When nil, a screen's theme field is not loaded and Theme applies. Pass resource.ScreenThemes to load *.theme.yaml files through a resource.Library.
+	Themes func(path string) (*Theme, error)
 	// OnClick optionally binds click callbacks by node ID for button and touch_button nodes.
 	// BuildScreen returns a *loaderr.Error if a key names no node or a node that does not accept clicks, unless IgnoreUnknownCallbacks is true.
 	OnClick map[string]func()
@@ -851,6 +853,18 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 		return nil, err
 	}
 
+	if doc.Theme != "" && opts.Themes != nil {
+		loaded, err := opts.Themes(doc.Theme)
+		if err != nil {
+			return nil, fmt.Errorf("gameui: screen theme %s: %w", doc.Theme, err)
+		}
+		if loaded == nil {
+			return nil, fmt.Errorf("gameui: screen theme %s: loader returned no theme", doc.Theme)
+		}
+		opts.Theme = loaded
+	}
+	// List items instanced into this screen draw with its theme, whatever theme their own files name.
+	opts.Themes = nil
 	var th Theme
 	if opts.Theme != nil {
 		th = resolveTheme(opts.Theme)
@@ -1202,6 +1216,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			}
 			w = &Label{
 				Text:         textFor(n.TextKey),
+				Variation:    n.Variation,
 				Color:        textColor,
 				Background:   bgColor,
 				CornerRadius: n.CornerRadius,
@@ -1234,6 +1249,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 		case NodeButton:
 			btn := &Button{
 				Text:         textFor(n.TextKey),
+				Variation:    n.Variation,
 				OnClick:      opts.OnClick[n.ID],
 				Font:         font,
 				Effects:      textFX,

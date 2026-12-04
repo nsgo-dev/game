@@ -43,6 +43,8 @@ const (
 	IssueOutsideSafeArea ScreenIssueCode = "outside_safe_area"
 	// IssueUnknownCustomKind flags a custom node whose kind is absent from ScreenCheckOptions.Custom.
 	IssueUnknownCustomKind ScreenIssueCode = "unknown_custom_kind"
+	// IssueUnknownVariation flags a node whose variation ScreenCheckOptions.Theme does not define, names a widget type, or extends another widget type than the node's.
+	IssueUnknownVariation ScreenIssueCode = "unknown_variation"
 )
 
 // ScreenIssueSeverity classifies whether a ScreenIssue is an error or a warning.
@@ -101,7 +103,7 @@ type ScreenCheckOptions struct {
 	Devices []DeviceProfile
 	// Orientation optionally overrides ScreenDoc.Orientation when Devices is empty: "any" checks both landscape and portrait reference profiles, "landscape" checks landscape profiles only, and "portrait" checks portrait profiles only. Empty uses doc.EffectiveOrientation() (default "any").
 	Orientation ScreenOrientation
-	// Theme optionally overrides the theme used for default text/button colors and text measurement.
+	// Theme optionally overrides the theme used for default text/button colors, theme styles and text measurement. When set, nodes' variations are checked against its Styles; when nil, they are not checked.
 	Theme *Theme
 	// FallbackBackdrop is the backdrop color used to composite translucent fills when no opaque ancestor fill exists (defaults to #101216).
 	FallbackBackdrop core.Color
@@ -228,6 +230,10 @@ func resolveCheckStateOverrides(doc *ScreenDoc, pass checkStatePass) map[string]
 						res.ov.Height = ov.Height
 						recordField("height")
 					}
+					if ov.Variation != nil {
+						res.ov.Variation = ov.Variation
+						recordField("variation")
+					}
 				}
 			}
 		}
@@ -305,6 +311,9 @@ func flattenScreenNodesForCheck(doc *ScreenDoc, backdrop core.Color, overrides m
 			}
 			if res.ov.Height != nil {
 				effDoc.Height = *res.ov.Height
+			}
+			if res.ov.Variation != nil {
+				effDoc.Variation = *res.ov.Variation
 			}
 		}
 
@@ -388,7 +397,8 @@ func formatCheckNodeContext(nodeID, stateLabel, locale string) string {
 //   - touch areas under 44 pt on phones and tablets;
 //   - localized text overflowing its box at any reference device size (landscape Phone 19.5:9 with notch, Tablet 4:3, Desktop 16:9, Ultrawide 21:9, and portrait Phone 9:19.5 with notch and mobile-browser toolbars, filtered by screen orientation);
 //   - localization keys, including prompt labels and state overrides, missing from any project locale;
-//   - text under 4.5:1 WCAG contrast against its own fill;
+//   - text under 4.5:1 WCAG contrast against its own fill, in a themed button's normal, hover and pressed looks;
+//   - variations that opts.Theme does not define, that name a widget type, or that extend another widget type than the node's;
 //   - visible nodes whose laid-out bounds extend outside a device viewport's safe area (reported per device);
 //   - HUD and menu nodes overlapping desktop hidden title-bar window controls (macOS- and Windows-style).
 func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
@@ -524,6 +534,25 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 						NodeID:   fn.doc.ID,
 						NodePath: appendPath(fn.path, "kind"),
 						Message:  fmt.Sprintf("node %q: unknown custom widget kind %q", fn.doc.ID, fn.doc.Kind),
+					})
+				}
+			}
+		}
+
+		// 0b. Variation check (when a Theme is supplied).
+		if opts.Theme != nil {
+			for _, fn := range nodes {
+				n := fn.doc
+				if n.Variation == "" {
+					continue
+				}
+				if problem := th.variationProblem(screenStyleType(n.Type), n.Variation); problem != "" && shouldEmit(IssueUnknownVariation, fn, "", "variation") {
+					issues = append(issues, ScreenIssue{
+						Code:     IssueUnknownVariation,
+						NodeID:   n.ID,
+						NodePath: screenNodeFieldPath(fn, "variation"),
+						State:    pass.label,
+						Message:  fmt.Sprintf("%s: %s", formatCheckNodeContext(n.ID, pass.label, ""), problem),
 					})
 				}
 			}
@@ -1097,31 +1126,6 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 			if _, key := n.localizationKey(); key == "" && n.Type != NodePrompt && n.Type != NodeActionBar {
 				continue
 			}
-			var bg core.Color
-			hasBG := false
-			if n.Background != "" {
-				if parsed, err := core.ParseColor(n.Background); err == nil && parsed != core.Transparent {
-					base := backdrop
-					if fn.hasAncBG {
-						base = fn.inheritedBG
-					}
-					if parsed&0xff < 0xff {
-						parsed = parsed.Over(base)
-					}
-					bg = parsed
-					hasBG = true
-				}
-			} else if n.Type == NodeButton {
-				bg = th.Background
-				hasBG = true
-			} else if n.Type == NodeTextField || n.Type == NodeProgressBar {
-				bg = th.Track
-				hasBG = true
-			} else if fn.hasAncBG {
-				bg = fn.inheritedBG
-				hasBG = true
-			}
-
 			// When an outline is set on the node or inherited from the theme, contrast
 			// is measured against the effective outline color surrounding the glyphs.
 			nodeFX := text.TextEffects{Outline: n.Outline}
@@ -1134,54 +1138,131 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 			outlineColor := effFX.OutlineColor
 			hasOutline := effFX.Outline > 0 && outlineColor&0xff != 0
 
-			var contrastBG core.Color
-			against := "fill"
-			if hasOutline {
-				against = "outline"
-				if outlineColor&0xff < 0xff {
-					base := backdrop
-					if hasBG {
-						base = bg
-					}
-					contrastBG = outlineColor.Over(base)
-				} else {
-					contrastBG = outlineColor
+			base := backdrop
+			if fn.hasAncBG {
+				base = fn.inheritedBG
+			}
+			styleType := screenStyleType(n.Type)
+			// A button drawn with theme styles is checked in each look it shows text in; disabled text is exempt, as WCAG exempts inactive controls.
+			states := []WidgetState{{}}
+			if n.Type == NodeButton && len(th.Styles) > 0 {
+				states = append(states, WidgetState{Hovered: true}, WidgetState{Pressed: true})
+			}
+			for _, state := range states {
+				var style resolvedStyle
+				if styleType != "" {
+					style = th.widgetStyle(styleType, n.Variation, state)
 				}
-			} else {
-				if !hasBG {
+				var bg core.Color
+				hasBG := false
+				fromStyle := false
+				// A button's hover and pressed looks fill with the theme's colors over its own background, as Button.draw does.
+				buttonStateFill := n.Type == NodeButton && (state.Hovered || state.Pressed)
+				if n.Background != "" && !buttonStateFill {
+					if parsed, err := core.ParseColor(n.Background); err == nil && parsed != core.Transparent {
+						if parsed&0xff < 0xff {
+							parsed = parsed.Over(base)
+						}
+						bg = parsed
+						hasBG = true
+					}
+				} else if n.Background == "" && style.box != nil {
+					// An image box's colors are unknown; a line box, or a flat one without a fill, shows the fill behind it.
+					switch {
+					case style.box.Kind == StyleBoxFlat && visibleColor(style.box.Fill):
+						bg = style.box.Fill
+						if bg&0xff < 0xff {
+							bg = bg.Over(base)
+						}
+						hasBG, fromStyle = true, true
+					case style.box.Kind != StyleBoxImage && fn.hasAncBG:
+						bg, hasBG = fn.inheritedBG, true
+					}
+				} else if n.Type == NodeButton {
+					switch {
+					case state.Pressed:
+						bg = th.Active
+					case state.Hovered:
+						bg = th.Hover
+					default:
+						bg = th.Background
+					}
+					hasBG = true
+				} else if n.Type == NodeTextField || n.Type == NodeProgressBar {
+					bg = th.Track
+					hasBG = true
+				} else if fn.hasAncBG {
+					bg = fn.inheritedBG
+					hasBG = true
+				}
+
+				var contrastBG core.Color
+				against := "fill"
+				if hasOutline {
+					against = "outline"
+					if outlineColor&0xff < 0xff {
+						over := backdrop
+						if hasBG {
+							over = bg
+						}
+						contrastBG = outlineColor.Over(over)
+					} else {
+						contrastBG = outlineColor
+					}
+				} else {
+					if !hasBG {
+						continue
+					}
+					contrastBG = bg
+				}
+				switch {
+				case state.Pressed:
+					against = "pressed " + against
+				case state.Hovered:
+					against = "hover " + against
+				}
+
+				fg := th.Text
+				if style.textColor != 0 {
+					fg = style.textColor
+					fromStyle = true
+				}
+				if n.TextColor != "" {
+					if parsed, err := core.ParseColor(n.TextColor); err == nil {
+						fg = parsed
+					}
+				}
+				ratio := a11y.ContrastRatio(fg, contrastBG)
+				if ratio >= MinTextContrastRatio {
 					continue
 				}
-				contrastBG = bg
-			}
-
-			fg := th.Text
-			if n.TextColor != "" {
-				if parsed, err := core.ParseColor(n.TextColor); err == nil {
-					fg = parsed
+				if shouldEmit(IssueLowContrast, fn, "", "textColor", "background", "variation") {
+					field := "id"
+					switch {
+					case fn.activeOvFields["textColor"]:
+						field = "textColor"
+					case fn.activeOvFields["background"]:
+						field = "background"
+					case fn.activeOvFields["variation"]:
+						field = "variation"
+					case n.TextColor != "":
+						field = "textColor"
+					case hasOutline && n.OutlineColor != "":
+						field = "outlineColor"
+					case n.Background != "":
+						field = "background"
+					case fromStyle && n.Variation != "":
+						field = "variation"
+					}
+					issues = append(issues, ScreenIssue{
+						Code:     IssueLowContrast,
+						NodeID:   n.ID,
+						NodePath: screenNodeFieldPath(fn, field),
+						State:    pass.label,
+						Message:  fmt.Sprintf("%s: text contrast %.2f:1 against %s is under the %.1f:1 minimum", formatCheckNodeContext(n.ID, pass.label, ""), ratio, against, MinTextContrastRatio),
+					})
 				}
-			}
-			ratio := a11y.ContrastRatio(fg, contrastBG)
-			if ratio < MinTextContrastRatio && shouldEmit(IssueLowContrast, fn, "", "textColor", "background") {
-				field := "id"
-				switch {
-				case fn.activeOvFields["textColor"]:
-					field = "textColor"
-				case fn.activeOvFields["background"]:
-					field = "background"
-				case n.TextColor != "":
-					field = "textColor"
-				case hasOutline && n.OutlineColor != "":
-					field = "outlineColor"
-				case n.Background != "":
-					field = "background"
-				}
-				issues = append(issues, ScreenIssue{
-					Code:     IssueLowContrast,
-					NodeID:   n.ID,
-					NodePath: screenNodeFieldPath(fn, field),
-					State:    pass.label,
-					Message:  fmt.Sprintf("%s: text contrast %.2f:1 against %s is under the %.1f:1 minimum", formatCheckNodeContext(n.ID, pass.label, ""), ratio, against, MinTextContrastRatio),
-				})
+				break
 			}
 		}
 

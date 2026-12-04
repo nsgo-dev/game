@@ -196,6 +196,8 @@ type ScreenDoc struct {
 	ScaleMode ScreenScaleMode `yaml:"scaleMode,omitempty" schema:"enum=fit|fill|stretch|integer"`
 	// Orientation declares which display orientations the screen supports: any (default when omitted), landscape, or portrait.
 	Orientation ScreenOrientation `yaml:"orientation,omitempty" schema:"enum=any|landscape|portrait"`
+	// Theme is an optional project-relative path to the *.theme.yaml the screen draws with (such as themes/forest.theme.yaml), followed by refs and game mv. BuildScreen loads it through ScreenBuildOptions.Themes; instanced fragments and list items draw with the theme of the screen that instances them.
+	Theme string `yaml:"theme,omitempty"`
 	// Animations maps named screen animation clips (such as "reward_in") to project-relative *.animation.yaml paths, followed by refs and game mv.
 	Animations map[string]string `yaml:"animations,omitempty"`
 	// Nodes are the top-level UI nodes of the screen. Canvas widgets render in slice order.
@@ -297,6 +299,8 @@ type ScreenNodeOverride struct {
 	FillColor *string `yaml:"fillColor,omitempty"`
 	// Style overrides the visual presentation of a toggle node: checkbox or switch.
 	Style *string `yaml:"style,omitempty" schema:"enum=checkbox|switch"`
+	// Variation overrides the theme variation a label or button node draws with (an empty string uses the widget type's own style).
+	Variation *string `yaml:"variation,omitempty"`
 	// Checked overrides the initial checked state of a toggle node.
 	Checked *bool `yaml:"checked,omitempty"`
 	// Group overrides the radio group name of a toggle node.
@@ -369,6 +373,7 @@ func (ov ScreenNodeOverride) IsEmpty() bool {
 		ov.Value == nil &&
 		ov.FillColor == nil &&
 		ov.Style == nil &&
+		ov.Variation == nil &&
 		ov.Checked == nil &&
 		ov.Group == nil &&
 		ov.FontSize == nil &&
@@ -539,6 +544,8 @@ type ScreenNodeDoc struct {
 	FillColor string `yaml:"fillColor,omitempty"`
 	// Style picks the visual presentation of a toggle node: checkbox (default) or switch.
 	Style string `yaml:"style,omitempty" schema:"enum=checkbox|switch"`
+	// Variation names a variation in the screen's theme (such as danger_button or title) that styles a label or button node in place of its widget type's style. game check refuses a name the theme does not define or a variation of another widget type.
+	Variation string `yaml:"variation,omitempty" schema:"minLength=1"`
 	// Checked sets the initial checked state of a toggle node.
 	Checked bool `yaml:"checked,omitempty"`
 	// Group optionally assigns a toggle node to a named radio group where turning one toggle on turns others in the same group off.
@@ -1092,6 +1099,9 @@ func validateScreen(doc *ScreenDoc, allowResolvedIDs bool) error {
 	if doc.Orientation != "" && !isValidOrientation(doc.Orientation) {
 		return loaderr.Errorf("orientation", "use one of any, landscape, or portrait", "gameui: unknown orientation %q", doc.Orientation)
 	}
+	if doc.Theme != "" && !validScreenAssetPath(doc.Theme) {
+		return loaderr.Errorf("theme", "set theme to a slash-separated project-relative path such as themes/forest.theme.yaml", "gameui: screen has invalid theme path %q", doc.Theme)
+	}
 	for _, name := range slices.Sorted(maps.Keys(doc.Animations)) {
 		if name == "" || strings.TrimSpace(name) != name || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 			return loaderr.Errorf("animations", "give each screen animation a non-empty name without surrounding spaces or control characters", "gameui: invalid screen animation name %q", name)
@@ -1355,6 +1365,9 @@ func validateScreenOverrides(nodeID string, overrides map[string]ScreenNodeOverr
 			if _, ok := ParseToggleStyle(*ov.Style); !ok {
 				return loaderr.Errorf(ovPath("style"), "use checkbox or switch", "gameui: node %q override %q has unknown style %q", nodeID, targetID, *ov.Style)
 			}
+		}
+		if ov.Variation != nil && *ov.Variation != "" && !validVariationName(*ov.Variation) {
+			return loaderr.Errorf(ovPath("variation"), "set variation to a theme variation name without surrounding spaces or control characters", "gameui: node %q override %q has invalid variation %q", nodeID, targetID, *ov.Variation)
 		}
 		if ov.Group != nil && *ov.Group != "" && (strings.TrimSpace(*ov.Group) != *ov.Group || strings.IndexFunc(*ov.Group, unicode.IsControl) >= 0) {
 			return loaderr.Errorf(ovPath("group"), "set group to a radio group name without surrounding spaces or control characters", "gameui: node %q override %q has invalid group %q", nodeID, targetID, *ov.Group)
@@ -1955,6 +1968,14 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 			return fail(loaderr.Errorf(fieldPath("style"), "use checkbox or switch", "gameui: node %q has unknown style %q", n.ID, n.Style))
 		}
 	}
+	if n.Variation != "" {
+		if !nodeSupportsVariation(effType) {
+			return fail(loaderr.Errorf(fieldPath("variation"), "remove variation; only label and button nodes support variation", "gameui: node %q of type %q does not support variation", n.ID, effType))
+		}
+		if !validVariationName(n.Variation) {
+			return fail(loaderr.Errorf(fieldPath("variation"), "set variation to a theme variation name without surrounding spaces or control characters", "gameui: node %q has invalid variation %q", n.ID, n.Variation))
+		}
+	}
 	if n.Checked && effType != NodeToggle {
 		return fail(loaderr.Errorf(fieldPath("checked"), "remove checked; only toggle nodes support checked", "gameui: node %q of type %q does not support checked", n.ID, effType))
 	}
@@ -2159,6 +2180,26 @@ func parseScreenWrap(s string) text.Wrap {
 func parseScreenOverrun(s string) text.Overrun {
 	o, _ := text.ParseOverrun(s)
 	return o
+}
+
+// nodeSupportsVariation reports whether a node of type t draws through a Theme.Styles widget type (StyleTypeLabel or StyleTypeButton) and so takes a variation.
+func nodeSupportsVariation(t ScreenNodeType) bool {
+	return t == NodeLabel || t == NodeButton
+}
+
+// screenStyleType returns the Theme.Styles widget type a node of type t draws with, or "" when it draws with none.
+func screenStyleType(t ScreenNodeType) string {
+	switch t {
+	case NodeLabel:
+		return StyleTypeLabel
+	case NodeButton:
+		return StyleTypeButton
+	}
+	return ""
+}
+
+func validVariationName(s string) bool {
+	return s != "" && strings.TrimSpace(s) == s && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
 func nodeSupportsTextColor(t ScreenNodeType) bool {
@@ -2449,6 +2490,7 @@ func cloneScreenOverride(ov ScreenNodeOverride) ScreenNodeOverride {
 		Value:          clonePtrVal(ov.Value),
 		FillColor:      clonePtrVal(ov.FillColor),
 		Style:          clonePtrVal(ov.Style),
+		Variation:      clonePtrVal(ov.Variation),
 		Checked:        clonePtrVal(ov.Checked),
 		Group:          clonePtrVal(ov.Group),
 		FontSize:       clonePtrVal(ov.FontSize),

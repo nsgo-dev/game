@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
+type: theme
+version: 1
+name: ember
+styleBoxes:
+  button_danger:
+    kind: flat
+    fill: '#f1c40f'
+    radius: 2
+  button_hover:
+    kind: flat
+    fill: '#3a2a22'
+    border:
+      width: 2
+      color: '#f59e0b'
+    radius: 2
+  button_normal:
+    kind: flat
+    border:
+      width: 2
+      color: '#b45309'
+    radius: 2
+types:
+  button:
+    normal:
+      box: button_normal
+      textColor: '#fde68a'
+    hover:
+      box: button_hover
+    pressed:
+      box: button_hover
+  label:
+    normal:
+      textColor: '#fef3c7'
+variations:
+  danger_button:
+    base: button
+    normal:
+      box: button_danger
+      textColor: '#1c1917'
+    hover:
+      textColor: '#fde68a'
+  title:
+    base: label
+    normal:
+      textColor: '#f59e0b'
+    font:
+      size: 18
+      weight: bold

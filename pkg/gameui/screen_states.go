@@ -33,6 +33,8 @@ type ScreenNodeOverrideDoc struct {
 	TextColor *string `yaml:"textColor,omitempty" schema:"minLength=1"`
 	// Background overrides the node's CSS background (or fallback sprite tint / touch_stick ring) color.
 	Background *string `yaml:"background,omitempty" schema:"minLength=1"`
+	// Variation overrides the theme variation a label or button node draws with (an empty string uses the widget type's own style).
+	Variation *string `yaml:"variation,omitempty"`
 	// Sprite overrides the node's project-relative sprite image or atlas path (sprite_row, image).
 	Sprite *string `yaml:"sprite,omitempty" schema:"minLength=1"`
 	// SpriteFrame overrides the node's atlas frame name (sprite_row, image).
@@ -113,6 +115,7 @@ const (
 	ovFieldOffset
 	ovFieldWidth
 	ovFieldHeight
+	ovFieldVariation
 )
 
 func (ov ScreenNodeOverrideDoc) mask() overrideFieldMask {
@@ -143,6 +146,9 @@ func (ov ScreenNodeOverrideDoc) mask() overrideFieldMask {
 	}
 	if ov.Height != nil {
 		m |= ovFieldHeight
+	}
+	if ov.Variation != nil {
+		m |= ovFieldVariation
 	}
 	return m
 }
@@ -184,6 +190,10 @@ func cloneScreenNodeOverride(ov ScreenNodeOverrideDoc) ScreenNodeOverrideDoc {
 	if ov.Height != nil {
 		v := *ov.Height
 		out.Height = &v
+	}
+	if ov.Variation != nil {
+		v := *ov.Variation
+		out.Variation = &v
 	}
 	return out
 }
@@ -442,6 +452,17 @@ func validateScreenNodeOverride(
 			return err
 		}
 	}
+	if ov.Variation != nil {
+		if !nodeSupportsVariation(target.Type) {
+			return loaderr.Errorf(ovPath("variation"), "remove variation; only label and button nodes support variation", "gameui: state %s.%s=%s: node %q of type %q does not support variation", ownerID, setName, valName, target.ID, target.Type)
+		}
+		if *ov.Variation != "" && !validVariationName(*ov.Variation) {
+			return loaderr.Errorf(ovPath("variation"), "set variation to a theme variation name without surrounding spaces or control characters", "gameui: state %s.%s=%s: node %q has invalid variation %q", ownerID, setName, valName, target.ID, *ov.Variation)
+		}
+		if err := claim("variation"); err != nil {
+			return err
+		}
+	}
 	if ov.Sprite != nil {
 		if !nodeSupportsSprite(target.Type) {
 			return loaderr.Errorf(ovPath("sprite"), "remove sprite; only sprite_row and image nodes support sprite", "gameui: state %s.%s=%s: node %q of type %q does not support sprite", ownerID, setName, valName, target.ID, target.Type)
@@ -660,6 +681,9 @@ func (s *BuiltScreen) combinedOverrideFor(targetID string) ScreenNodeOverrideDoc
 		if ov.Height != nil {
 			combined.Height = ov.Height
 		}
+		if ov.Variation != nil {
+			combined.Variation = ov.Variation
+		}
 	}
 	return combined
 }
@@ -734,6 +758,19 @@ func (s *BuiltScreen) applyNodeStateFields(targetID string, mask overrideFieldMa
 			}
 		}
 		applyWidgetBackground(rec, col)
+	}
+
+	if mask&ovFieldVariation != 0 {
+		variation := rec.doc.Variation
+		if ov.Variation != nil {
+			variation = *ov.Variation
+		}
+		switch w := rec.widget.(type) {
+		case *Label:
+			w.Variation = variation
+		case *Button:
+			w.Variation = variation
+		}
 	}
 
 	if mask&(ovFieldSprite|ovFieldSpriteFrame) != 0 {

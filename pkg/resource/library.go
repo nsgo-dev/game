@@ -290,6 +290,11 @@ func (l *Library) AnimGraph(path string) (*AnimGraph, error) {
 	return LoadAs[*AnimGraph](l, path)
 }
 
+// Theme loads the UI theme at path.
+func (l *Library) Theme(path string) (*Theme, error) {
+	return LoadAs[*Theme](l, path)
+}
+
 // Music loads the adaptive music piece at path.
 func (l *Library) Music(path string) (*Music, error) {
 	return LoadAs[*Music](l, path)

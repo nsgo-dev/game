@@ -1,7 +1,9 @@
 package gameui
 
 import (
+	"fmt"
 	"math"
+	"slices"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -394,4 +396,33 @@ func scopeTheme(own, parent *Theme) *Theme {
 	th.hasDrawingSig = parent.hasDrawingSig
 	th.measureCache = parent.measureCache
 	return &th
+}
+
+// variationProblem returns why variation cannot style a widget of typeName in t, or "" when it can. A variation whose bases end without naming a widget type, as one built in Go may, styles any type.
+func (t *Theme) variationProblem(typeName, variation string) string {
+	types := StyleTypes()
+	if slices.Contains(types, variation) {
+		return fmt.Sprintf("variation %q is a widget type; leave variation unset to draw with the %s style", variation, variation)
+	}
+	name := variation
+	for depth := 0; depth < maxStyleDepth; depth++ {
+		st, ok := t.Styles[name]
+		if !ok {
+			if depth == 0 {
+				return fmt.Sprintf("the theme defines no variation %q", variation)
+			}
+			return ""
+		}
+		if slices.Contains(types, st.Base) {
+			if st.Base != typeName {
+				return fmt.Sprintf("variation %q extends %s, not %s", variation, st.Base, typeName)
+			}
+			return ""
+		}
+		if st.Base == "" {
+			return ""
+		}
+		name = st.Base
+	}
+	return ""
 }

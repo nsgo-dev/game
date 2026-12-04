@@ -209,6 +209,25 @@ func validateThemeFont(path string, f *ThemeFont) error {
 	return nil
 }
 
+// ScreenThemes returns a loader for gameui.ScreenBuildOptions.Themes that loads the theme a screen file names from l and applies it over base with ApplyWithImages, loading image style boxes through images (nil leaves them out). A nil base is the theme screens draw with when they name none: gameui.DefaultTheme at gameui.DefaultScreenFontSize. Each call loads the theme's current revision, so a screen built after the file reloads draws with the new theme.
+func ScreenThemes(l *Library, base *gameui.Theme, images func(path string) (gameui.NineSlice, bool)) func(path string) (*gameui.Theme, error) {
+	return func(path string) (*gameui.Theme, error) {
+		t, err := l.Theme(path)
+		if err != nil {
+			return nil, err
+		}
+		var b gameui.Theme
+		if base != nil {
+			b = *base
+		} else {
+			b = gameui.DefaultTheme()
+			b.Font.Size = core.Points(gameui.DefaultScreenFontSize)
+		}
+		th := t.ApplyWithImages(b, images)
+		return &th, nil
+	}
+}
+
 // Apply returns base with every field the theme sets replaced, as ApplyWithImages does without an image loader, so image style boxes are left out.
 func (t *Theme) Apply(base gameui.Theme) gameui.Theme {
 	return t.ApplyWithImages(base, nil)

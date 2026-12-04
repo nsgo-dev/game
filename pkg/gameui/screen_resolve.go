@@ -351,6 +351,9 @@ func validateScreenOverrideForType(nodeID, targetID string, effType ScreenNodeTy
 	if ov.Step != nil && effType != NodeSlider {
 		return loaderr.Errorf(ovPath("step"), "remove step; only slider nodes support step", "gameui: node %q override %q of type %q does not support step", nodeID, targetID, effType)
 	}
+	if ov.Variation != nil && !nodeSupportsVariation(effType) {
+		return loaderr.Errorf(ovPath("variation"), "remove variation; only label and button nodes support variation", "gameui: node %q override %q of type %q does not support variation", nodeID, targetID, effType)
+	}
 	if ov.FillColor != nil && effType != NodeProgressBar {
 		return loaderr.Errorf(ovPath("fillColor"), "remove fillColor; only progress_bar nodes support fillColor", "gameui: node %q override %q of type %q does not support fillColor", nodeID, targetID, effType)
 	}
@@ -489,6 +492,9 @@ func (ov *ScreenNodeOverride) applyTo(n *ScreenNodeDoc) {
 	}
 	if ov.Style != nil {
 		n.Style = *ov.Style
+	}
+	if ov.Variation != nil {
+		n.Variation = *ov.Variation
 	}
 	if ov.Checked != nil {
 		n.Checked = *ov.Checked

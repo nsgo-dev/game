@@ -51,6 +51,10 @@
         "portrait"
       ]
     },
+    "theme": {
+      "description": "Theme is an optional project-relative path to the *.theme.yaml the screen draws with (such as themes/forest.theme.yaml), followed by refs and game mv. BuildScreen loads it through ScreenBuildOptions.Themes; instanced fragments and list items draw with the theme of the screen that instances them.",
+      "type": "string"
+    },
     "animations": {
       "description": "Animations maps named screen animation clips (such as \"reward_in\") to project-relative *.animation.yaml paths, followed by refs and game mv.",
       "type": "object",
@@ -538,6 +542,11 @@
             "switch"
           ]
         },
+        "variation": {
+          "description": "Variation names a variation in the screen's theme (such as danger_button or title) that styles a label or button node in place of its widget type's style. game check refuses a name the theme does not define or a variation of another widget type.",
+          "type": "string",
+          "minLength": 1
+        },
         "checked": {
           "description": "Checked sets the initial checked state of a toggle node.",
           "type": "boolean"
@@ -719,6 +728,10 @@
           "description": "Background overrides the node's CSS background (or fallback sprite tint / touch_stick ring) color.",
           "type": "string",
           "minLength": 1
+        },
+        "variation": {
+          "description": "Variation overrides the theme variation a label or button node draws with (an empty string uses the widget type's own style).",
+          "type": "string"
         },
         "sprite": {
           "description": "Sprite overrides the node's project-relative sprite image or atlas path (sprite_row, image).",

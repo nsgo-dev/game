@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
+type: theme
+version: 1
+name: forest
+styleBoxes:
+  button_danger:
+    kind: flat
+    fill: '#6e2a24'
+    border:
+      width: 1
+      color: '#c4643a'
+    radius: 6
+  button_hover:
+    kind: flat
+    fill: '#36493a'
+    border:
+      width: 1
+      color: '#86a874'
+    radius: 6
+  button_normal:
+    kind: flat
+    fill: '#2b3a2e'
+    border:
+      width: 1
+      color: '#5d7a52'
+      bottom: 3
+    radius: 6
+types:
+  button:
+    normal:
+      box: button_normal
+      textColor: '#e8f0e0'
+    hover:
+      box: button_hover
+    pressed:
+      box: button_hover
+      offset:
+        "y": 1
+    disabled:
+      textColor: '#7a857a'
+  label:
+    normal:
+      textColor: '#e8f0e0'
+variations:
+  danger_button:
+    base: button
+    normal:
+      box: button_danger
+      textColor: '#fde8e0'
+  title:
+    base: label
+    normal:
+      textColor: '#a8d08d'
+    font:
+      size: 16
+      weight: bold
