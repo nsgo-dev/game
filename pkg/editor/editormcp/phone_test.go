@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -407,13 +406,21 @@ func TestPhoneWebBuildPlayModeBridgeHeadlessBrowserIntegration(t *testing.T) {
 		if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
 			return browserCmd.Process.Signal(syscall.SIGTERM)
 		}
-		return killProcessTree(browserCmd.Process)
+		return browserCmd.Process.Kill()
 	}
 	browserCmd.WaitDelay = 5 * time.Second
 	if err := browserCmd.Start(); err != nil {
 		stopBrowser()
 		t.Fatalf("start headless browser %s: %v", browserPath, err)
 	}
+	browser, err := trackBrowserTree(browserCmd.Process)
+	if err != nil {
+		_ = browserCmd.Process.Kill()
+		_ = browserCmd.Wait()
+		stopBrowser()
+		t.Fatal(err)
+	}
+	t.Cleanup(browser.close)
 	browserDone := make(chan struct{})
 	var browserErr error
 	go func() {
@@ -421,11 +428,19 @@ func TestPhoneWebBuildPlayModeBridgeHeadlessBrowserIntegration(t *testing.T) {
 		close(browserDone)
 	}()
 	stopAndWait := func() {
+		if runtime.GOOS == "windows" {
+			// The browser's network, GPU and other processes keep files in the profile open, which Windows refuses to delete, until they have exited, not when chrome.exe has.
+			if err := browser.end(); err != nil {
+				t.Errorf("end headless browser: %v", err)
+			}
+		}
 		stopBrowser()
 		select {
 		case <-browserDone:
 		case <-time.After(6 * time.Second):
-			_ = killProcessTree(browserCmd.Process)
+			if err := browser.end(); err != nil {
+				t.Errorf("end headless browser: %v", err)
+			}
 			<-browserDone
 		}
 	}
@@ -524,18 +539,7 @@ func TestPhoneWebBuildPlayModeBridgeHeadlessBrowserIntegration(t *testing.T) {
 	}
 }
 
-// Chromium subprocesses can still have a profile journal open briefly after
-// the main process exits. Retry only Windows sharing and lock violations.
-// killProcessTree kills p and, on Windows, every process it started. Killing only chrome.exe there leaves its network and GPU processes running with files in the profile open, so the profile cannot be removed; taskkill's /T ends the whole tree while the parent still names it.
-func killProcessTree(p *os.Process) error {
-	if runtime.GOOS == "windows" {
-		if err := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(p.Pid)).Run(); err == nil {
-			return nil
-		}
-	}
-	return p.Kill()
-}
-
+// removeChromeProfile removes the headless browser's profile once its processes have exited. On Windows it retries sharing and lock violations for a while, as other programs, such as a virus scanner, can briefly open a file a process has just written.
 func removeChromeProfile(dir string) error {
 	const (
 		sharingViolation syscall.Errno = 32
