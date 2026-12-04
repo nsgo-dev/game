@@ -635,3 +635,83 @@ strings:
 		t.Fatalf("PlanRenameTextKey did not rewrite state override textKey: %+v", renamePlan.Writes)
 	}
 }
+
+func TestScanMoveScreenThemeAndThemeImage(t *testing.T) {
+	const pauseYAML = `# Pause menu
+version: 1
+theme: themes/forest.theme.yaml
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: quit
+    type: button
+    textKey: pause.quit
+    variation: danger_button
+`
+	const themeYAML = `type: theme
+version: 1
+styleBoxes:
+  dialog: {kind: image, image: art/ui/dialog.png}
+types:
+  button: {normal: {box: dialog}}
+variations:
+  danger_button: {base: button}
+`
+	fsys := fstest.MapFS{
+		"game.yaml":                 {Data: []byte("version: 2\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"screens/pause.screen.yaml": {Data: []byte(pauseYAML)},
+		"themes/forest.theme.yaml":  {Data: []byte(themeYAML)},
+		"art/ui/dialog.png":         {Data: []byte("png")},
+	}
+	proj, err := refs.Scan(fsys)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	want := map[string]bool{
+		"screens/pause.screen.yaml " + refs.FieldScreenTheme + " themes/forest.theme.yaml": false,
+		"themes/forest.theme.yaml " + refs.FieldThemeImage + " art/ui/dialog.png":          false,
+	}
+	for _, r := range proj.Refs {
+		key := r.File + " " + r.Field + " " + r.Target
+		if _, ok := want[key]; ok {
+			want[key] = true
+		}
+	}
+	for key, found := range want {
+		if !found {
+			t.Errorf("missing ref %s in %+v", key, proj.Refs)
+		}
+	}
+
+	plan, err := refs.PlanMove(fsys, "themes/forest.theme.yaml", "ui/themes/forest.theme.yaml")
+	if err != nil {
+		t.Fatalf("PlanMove theme: %v", err)
+	}
+	var rewritten bool
+	for _, w := range plan.Writes {
+		if w.Path == "screens/pause.screen.yaml" {
+			got := string(w.Data)
+			if !strings.HasPrefix(got, "# Pause menu\n") || !strings.Contains(got, "theme: ui/themes/forest.theme.yaml\n") {
+				t.Fatalf("unexpected rewritten screen:\n%s", got)
+			}
+			rewritten = true
+		}
+	}
+	if !rewritten {
+		t.Fatalf("PlanMove did not rewrite the screen's theme; writes=%+v", plan.Writes)
+	}
+
+	plan, err = refs.PlanMove(fsys, "art/ui/dialog.png", "art/frames/dialog.png")
+	if err != nil {
+		t.Fatalf("PlanMove image: %v", err)
+	}
+	rewritten = false
+	for _, w := range plan.Writes {
+		if w.Path == "themes/forest.theme.yaml" && strings.Contains(string(w.Data), "image: art/frames/dialog.png}") {
+			rewritten = true
+		}
+	}
+	if !rewritten {
+		t.Fatalf("PlanMove did not rewrite the theme's image box; writes=%+v", plan.Writes)
+	}
+}

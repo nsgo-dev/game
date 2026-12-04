@@ -612,6 +612,12 @@ func (c *checker) checkScreen(p string) {
 	checkOpts := gameui.ScreenCheckOptions{
 		Custom: c.customWidgets,
 	}
+	if doc.Theme != "" {
+		themeLine := min(yamlLine(&root, []string{"theme"}), lines)
+		if themePath, ok := c.fileRef(p, themeLine, proj, doc.Theme, "theme"); ok {
+			checkOpts.Theme = c.screenTheme(themePath, proj)
+		}
+	}
 	if pl := c.localeTables[proj]; pl != nil {
 		checkOpts.Locales = pl.strings
 		checkOpts.Plurals = pl.plurals

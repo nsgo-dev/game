@@ -1344,3 +1344,89 @@ nodes:
 		t.Fatalf("expected missing state override sprite at line 21, got: %v", report.Problems)
 	}
 }
+
+func TestCheckScreenTheme(t *testing.T) {
+	const pauseYAML = `version: 1
+theme: themes/forest.theme.yaml
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: panel
+    type: vbox
+    anchor: center
+    width: 200
+    background: "#171a21"
+    children:
+      - id: title
+        type: label
+        height: 24
+        textKey: pause.title
+        variation: title
+      - id: quit
+        type: button
+        height: 44
+        textKey: pause.quit
+        variation: danger_button
+      - id: settings
+        type: button
+        height: 44
+        textKey: pause.settings
+        variation: big_button
+`
+	const themeYAML = `type: theme
+version: 1
+styleBoxes:
+  frame: {kind: image, image: art/ui/missing_frame.png}
+  danger: {kind: flat, fill: "#7a1f1f"}
+  danger_hover: {kind: flat, fill: "#f0f0f0"}
+types:
+  button: {normal: {box: frame, textColor: "#f8fafc"}}
+variations:
+  danger_button: {base: button, normal: {box: danger}, hover: {box: danger_hover}}
+  title: {base: label}
+`
+	const brokenYAML = `version: 1
+theme: themes/gone.theme.yaml
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: quit
+    type: button
+    height: 44
+    textKey: pause.quit
+    variation: anything
+`
+	fsys := fstest.MapFS{
+		"locales/en.yaml":           {Data: []byte("version: 1\nlocale: en\nstrings:\n  pause.title: Paused\n  pause.quit: Quit\n  pause.settings: Settings\n")},
+		"ui/pause.screen.yaml":      {Data: []byte(pauseYAML)},
+		"ui/broken.screen.yaml":     {Data: []byte(brokenYAML)},
+		"themes/forest.theme.yaml":  {Data: []byte(themeYAML)},
+		"themes/another.screen.yml": {Data: []byte(strings.Replace(brokenYAML, "themes/gone.theme.yaml", "themes/forest.theme.yaml", 1))},
+	}
+	report, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct{ file, text string }{
+		{"themes/forest.theme.yaml", "art/ui/missing_frame.png"},
+		{"ui/pause.screen.yaml", `the theme defines no variation "big_button"`},
+		{"ui/pause.screen.yaml", `node "quit": text contrast`},
+		{"ui/broken.screen.yaml", "themes/gone.theme.yaml"},
+		{"themes/another.screen.yml", `the theme defines no variation "anything"`},
+	}
+	for _, w := range want {
+		if !slices.ContainsFunc(report.Problems, func(p assetcheck.Problem) bool {
+			return p.File == w.file && p.Line > 0 && strings.Contains(p.Message, w.text)
+		}) {
+			t.Errorf("no problem in %s mentioning %q: %v", w.file, w.text, report.Problems)
+		}
+	}
+	if n := len(report.Problems); n != len(want) {
+		t.Errorf("got %d problems, want %d (the theme's missing image once, however many screens name it): %v", n, len(want), report.Problems)
+	}
+	for _, p := range report.Problems {
+		if p.File == "ui/pause.screen.yaml" && strings.Contains(p.Message, "contrast") && !strings.Contains(p.Message, "hover fill") {
+			t.Errorf("contrast problem %q, want it in the hover look", p.Message)
+		}
+	}
+}

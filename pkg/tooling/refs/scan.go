@@ -137,6 +137,10 @@ const (
 	FieldScreenSprite = "sprite"
 	// FieldScreenAnimation is an animation clip path referenced in a *.screen.yaml animations map.
 	FieldScreenAnimation = "animation"
+	// FieldScreenTheme is the *.theme.yaml path a *.screen.yaml names in theme.
+	FieldScreenTheme = "theme"
+	// FieldThemeImage is an image path a theme resource's image style box names.
+	FieldThemeImage = "theme image"
 	// FieldTextKey is a localization text key referenced by a *.screen.yaml node.
 	FieldTextKey = "text key"
 	// FieldDataTableTextKey is a localization text key referenced by a registered data table `textkey` column cell.
@@ -690,6 +694,10 @@ func (p *Project) readYAML(name string, asScene bool) bool {
 					p.ref(f, stem, FieldMusicStem)
 				}
 			}
+		case resource.KindTheme:
+			for _, kv := range pairs(field(doc, "styleBoxes")) {
+				p.ref(f, field(kv[1], "image"), FieldThemeImage)
+			}
 		case resource.KindAnimation:
 			for _, sk := range items(field(doc, "sounds")) {
 				p.ref(f, field(sk, "sound"), FieldSound)
@@ -707,6 +715,7 @@ func (p *Project) readYAML(name string, asScene bool) bool {
 	case isScreenName(name):
 		f.Kind = KindScreen
 		p.add(f)
+		p.ref(f, field(doc, "theme"), FieldScreenTheme)
 		for _, kv := range pairs(field(doc, "animations")) {
 			p.ref(f, kv[1], FieldScreenAnimation)
 		}
@@ -810,6 +819,7 @@ func (p *Project) readScreenYAML(name string) {
 	doc := root.Content[0]
 	f := &File{Path: name, Kind: KindScreen, data: data, starts: lineStarts(data), doc: doc, Root: p.Root(name)}
 	p.add(f)
+	p.ref(f, field(doc, "theme"), FieldScreenTheme)
 	for _, kv := range pairs(field(doc, "animations")) {
 		p.ref(f, kv[1], FieldScreenAnimation)
 	}

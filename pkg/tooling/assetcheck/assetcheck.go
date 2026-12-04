@@ -161,6 +161,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		clips:           make(map[string]*clipCacheEntry),
 		statesDocs:      make(map[string]*animclip.StateMachineDoc),
 		soundDocs:       make(map[string]*resource.Sound),
+		screenThemes:    make(map[string]*gameui.Theme),
 		particles:       make(map[string]*particles.Config),
 		effects:         make(map[string]*particles.Effect),
 		hdrs:            make(map[string]bool),
@@ -381,6 +382,8 @@ type checker struct {
 	statesDocs map[string]*animclip.StateMachineDoc
 	// soundDocs caches parsed *.sound.yaml resource files (nil when invalid).
 	soundDocs map[string]*resource.Sound
+	// screenThemes caches each theme file a screen names, applied over the screen default theme (nil when invalid).
+	screenThemes map[string]*gameui.Theme
 	// particles caches each particle emitter file checked, nil for one that did not parse.
 	particles map[string]*particles.Config
 	// effects caches each particle effect file checked, nil for one that did not parse.
