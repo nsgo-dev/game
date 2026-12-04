@@ -12,7 +12,7 @@
 
 | 模板 | 内容 | `nsgo init -template` 模块 |
 | --- | --- | --- |
-| `starter` | 一个点击得分的 2D 游戏：固定步长循环上的动画精灵、原生 HUD 和无头测试，是最小的起步项目。默认模板。 | `github.com/nsgo-dev/game/template` |
+| `starter` | 一个点击得分的 2D 游戏：固定步长循环上的动画精灵、包含英文和简体中文字符串表的原生 HUD，以及无头测试，是最小的起步项目。默认模板。 | `github.com/nsgo-dev/game/template` |
 | `action3d` | 第三人称 3D 动作冒险：环绕相机、由状态机混合的奔跑、跳跃和攻击动画、近战敌人，以及打开通往目标的大门的钥匙（[说明](template-action3d.md)）。 | `github.com/nsgo-dev/game/template/action3d` |
 | `cards2d` | [Suit Ladders](template-cards2d.md)，一款支持拖放卡牌的单人纸牌游戏。牌组和牌桌写在 YAML 中，牌局有编号，遇到新版存档或写入失败时会显示本地化提示。 | `github.com/nsgo-dev/game/template/cards2d` |
 | `coop2d` | 1 到 4 人的联网 2D 协作房间：房间码和邀请链接、WebSocket 服务器上的权威固定 tick、按玩家区分的视图、宽限期内刷新后重新加入、队友救起倒地玩家和单人重生，调优写在 YAML 里，带专用服务器模式和基于真实连接的无头测试（[说明](template-coop2d.md)）。 | `github.com/nsgo-dev/game/template/coop2d` |

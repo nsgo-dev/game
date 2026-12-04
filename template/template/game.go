@@ -1,13 +1,14 @@
 package main
 
 import (
-	"fmt"
+	"embed"
 	"image"
 	"image/color"
 	"math"
 	"time"
 
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/mcp"
 	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/sprite"
@@ -15,6 +16,14 @@ import (
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+)
+
+// The starter keeps player-facing interface text in versioned YAML so a new
+// project can add translations without changing its game logic.
+var (
+	//go:embed strings/en.yaml strings/zh-Hans.yaml
+	starterStrings embed.FS
+	starterCatalog = loadStarterCatalog()
 )
 
 const (
@@ -37,6 +46,7 @@ func Root(cx *core.Scope) core.Node {
 	score := core.NewSignal(cx, 0)
 	frame := core.NewSignal(cx, uint64(0))
 	g := newStarterGame(score)
+	locale := starterLocale(cx.Env().Locale())
 
 	qcfg := quality.DefaultConfig()
 	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
@@ -96,7 +106,7 @@ func Root(cx *core.Scope) core.Node {
 					g.draw(d, size)
 				},
 			},
-			hudOverlay(score, g.reset),
+			hudOverlay(score, g.reset, locale),
 			debug.View(cx),
 		},
 	}
@@ -104,7 +114,8 @@ func Root(cx *core.Scope) core.Node {
 
 // hudOverlay renders native NSGo controls above the Canvas while letting taps
 // outside the controls pass through to the arena.
-func hudOverlay(score *core.Signal[int], onReset func()) core.Node {
+func hudOverlay(score *core.Signal[int], onReset func(), locale string) core.Node {
+	t := func(key string, args ...l10n.Arg) string { return starterCatalog.T(locale, key, args...) }
 	return core.View{
 		PointerEvents: core.PointerEventsBoxNone,
 		Style: core.Style{
@@ -130,7 +141,7 @@ func hudOverlay(score *core.Signal[int], onReset func()) core.Node {
 				Children: []core.Node{
 					core.Text{
 						TestID:      "score",
-						ContentFunc: func() string { return fmt.Sprintf("Score: %d", score.Get()) },
+						ContentFunc: func() string { return t("score", l10n.Param("score", score.Get())) },
 						Style: core.Style{
 							Color:      core.RGB(0xf8fafc),
 							FontSize:   18,
@@ -138,7 +149,7 @@ func hudOverlay(score *core.Signal[int], onReset func()) core.Node {
 						},
 					},
 					core.Text{
-						Content: "Tap anywhere to reverse",
+						Content: t("hint.reverse"),
 						Style: core.Style{
 							Color:    core.RGB(0x94a3b8),
 							FontSize: 12,
@@ -148,7 +159,7 @@ func hudOverlay(score *core.Signal[int], onReset func()) core.Node {
 			},
 			base.Button{
 				OnPress: func(core.PressEvent) { onReset() },
-				Label:   "Reset",
+				Label:   t("reset"),
 				Style: core.Style{
 					Background:   core.RGBA(0x0284c7, 0.9),
 					CornerRadius: 10,
@@ -157,7 +168,7 @@ func hudOverlay(score *core.Signal[int], onReset func()) core.Node {
 				},
 				Children: []core.Node{
 					core.Text{
-						Content: "Reset",
+						Content: t("reset"),
 						Style: core.Style{
 							Color:      core.RGB(0xffffff),
 							FontSize:   14,

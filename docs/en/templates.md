@@ -12,7 +12,7 @@ The first-launch gate is the smallest complete accessibility slice. Mount `gameu
 
 | Template | What it is | `nsgo init -template` module |
 | --- | --- | --- |
-| `starter` | A tap-to-score 2D game: an animated sprite on a fixed-step loop, a native HUD and headless tests, the smallest project to grow from. The default. | `github.com/nsgo-dev/game/template` |
+| `starter` | A tap-to-score 2D game: an animated sprite on a fixed-step loop, a native HUD with English and Simplified Chinese string tables, and headless tests, the smallest project to grow from. The default. | `github.com/nsgo-dev/game/template` |
 | `action3d` | A third-person 3D action adventure: an orbit camera, run, jump and attack animations blended by a state machine, melee enemies, and a key that opens the gate to the goal ([guide](template-action3d.md)). | `github.com/nsgo-dev/game/template/action3d` |
 | `cards2d` | [Suit Ladders](template-cards2d.md), a single-player drag-and-drop card game with the deck and table in YAML, numbered deals, and localized notices for newer saves and failed writes. | `github.com/nsgo-dev/game/template/cards2d` |
 | `coop2d` | A networked 2D co-op room for one to four players: room codes and invite links, an authoritative fixed tick on a WebSocket server, per-player views, rejoining after a reload within a grace period, a teammate reviving a downed player and a solo respawn, with tuning in YAML, a dedicated server mode and headless tests over real connections ([guide](template-coop2d.md)). | `github.com/nsgo-dev/game/template/coop2d` |
