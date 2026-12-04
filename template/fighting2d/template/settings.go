@@ -29,7 +29,7 @@ var captions = map[eventKind]string{
 	evKO:    "Knockout crash",
 }
 
-// rebindable are the actions the Controls tab lets the player rebind, in the order it lists them. Their defaults are game.yaml's bindings. Each player is a group of its own, as both players' actions share controller buttons, each player holding a controller of their own; pause and settings are both players'.
+// rebindable are the actions the Controls tab lets the player rebind, in the order it lists them. Their defaults are game.yaml's bindings. Each player is a group of its own, as both players' actions share controller buttons, each player holding a controller of their own; pause and settings are both players'. The menu checks conflicts only within a group, while both players share one keyboard, so it does not catch a key bound to both players or to a player and pause or settings: such a key acts for each of them.
 var rebindable = []gameui.SettingsAction{
 	{Name: "p1_up", Label: "P1 Up", Group: "p1"},
 	{Name: "p1_down", Label: "P1 Down", Group: "p1"},

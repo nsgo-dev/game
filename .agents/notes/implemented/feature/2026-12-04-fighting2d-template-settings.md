@@ -30,5 +30,6 @@ Like shmup2d, the template uses only the APIs of the game commit its `go.mod.tmp
 - A `fighting2d` game opens on the accessibility prompt, has captions on unless the player turns them off, and reaches every settings tab from the title and pause screens by keyboard, controller and touch. `settings_test.go` checks the prompt, both entry points with each input, a volume and rebound keys kept across a relaunch for both players, and captions.
 - Every test that starts the game passes the prompt first (`startGame`); `launch` starts it as a first launch.
 - game.yaml gains a `settings` action (O, controller Back).
+- `gameui.SettingsMenu` checks conflicts per action group, not per device, so the groups that let both players keep the same controller buttons also let a keyboard key be bound to both players, or to a player and `pause` or `settings`, without a conflict; that key then acts for each. Catching it needs a conflict scope per device in `gameui`, which a template can use only once it pins a game commit that has one.
 - A controller connected after a CPU fight has started is not assigned to a player (`TestMidMatchControllerConnectDoesNotStealSlot`), so it cannot open the settings from the pause menu until the next title screen; the keyboard and touch still can.
 - The other templates still lack the wiring (#1783).

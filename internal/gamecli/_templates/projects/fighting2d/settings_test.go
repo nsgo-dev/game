@@ -270,3 +270,22 @@ func TestCaptionsRunOutOnTheResultScreen(t *testing.T) {
 		t.Fatal("the knockout's caption stayed on the result screen")
 	}
 }
+
+// TestCaptionsWaitWhileTheFightIsPaused checks that a caption shown in the fight stays on screen while the fight is paused, however long, and runs out once it resumes.
+func TestCaptionsWaitWhileTheFightIsPaused(t *testing.T) {
+	app, g := startFight(t)
+	g.showCaption(evRound)
+	tap(app, "escape")
+	if g.scr != screenPaused || !app.Exists("text:Round bell") {
+		t.Fatalf("pausing with the round bell's caption up: screen %v, caption shown %v", g.scr, app.Exists("text:Round bell"))
+	}
+	app.Advance(2 * captionTime)
+	if !app.Exists("text:Round bell") {
+		t.Fatal("the round bell's caption ran out while the fight was paused")
+	}
+	tap(app, "escape")
+	app.Advance(captionTime + 2*frame)
+	if g.scr != screenFight || app.Exists("text:Round bell") {
+		t.Fatalf("resuming: screen %v, the round bell's caption still shown %v", g.scr, app.Exists("text:Round bell"))
+	}
+}
