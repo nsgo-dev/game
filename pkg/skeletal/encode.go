@@ -106,7 +106,7 @@ func encodeRaw(sd *SkeletonData) (*rawSkeleton, error) {
 					for i, weights := range a.Mesh.Weights {
 						rm.Weights[i] = make([]rawMeshWeight, len(weights))
 						for j, weight := range weights {
-							rm.Weights[i][j] = rawMeshWeight{Bone: weight.Bone, Weight: weight.Weight}
+							rm.Weights[i][j] = rawMeshWeight(weight)
 						}
 					}
 					ra.Mesh = rm

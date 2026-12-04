@@ -274,7 +274,7 @@ func load(data []byte) (*SkeletonData, error) {
 					for i, weights := range ra.Mesh.Weights {
 						mesh.Weights[i] = make([]MeshWeight, len(weights))
 						for j, weight := range weights {
-							mesh.Weights[i][j] = MeshWeight{Bone: weight.Bone, Weight: weight.Weight}
+							mesh.Weights[i][j] = MeshWeight(weight)
 						}
 					}
 					if err := mesh.validateGeometry(); err != nil {
