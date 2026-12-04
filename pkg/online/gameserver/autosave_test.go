@@ -74,6 +74,18 @@ func (s *memoryStore) writeCount() int {
 	return len(s.writes)
 }
 
+// waitUntil polls cond until it holds, failing the test with message after a generous deadline.
+func waitUntil(t *testing.T, cond func() bool, message string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal(message)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestAutosaveCoalescesDirtyMarks(t *testing.T) {
 	store := newMemoryStore()
 	var version int
@@ -189,13 +201,13 @@ func TestAutosaveCoalescesPendingWriterQueueLatestWins(t *testing.T) {
 	as.MarkDirty("town.json")
 	flush2Done := make(chan error, 1)
 	go func() { flush2Done <- as.Flush(context.Background()) }()
-	// Wait briefly so step 2 enters the pending queue, then replace with step 3.
-	time.Sleep(15 * time.Millisecond)
+	// A Flush waits on its writes only once it has queued its snapshot, so two waiting Flushes mean step 2 is pending behind write #1.
+	waitUntil(t, func() bool { return gameserver.AutosaveFlushWaiters(as) == 2 }, "flush 2 never queued step 2")
 	step.Store(3)
 	as.MarkDirty("town.json")
 	flush3Done := make(chan error, 1)
 	go func() { flush3Done <- as.Flush(context.Background()) }()
-	time.Sleep(15 * time.Millisecond)
+	waitUntil(t, func() bool { return gameserver.AutosaveFlushWaiters(as) == 3 }, "flush 3 never queued step 3")
 
 	close(gate)
 	for i, ch := range []chan error{flush1Done, flush2Done, flush3Done} {
@@ -374,6 +386,13 @@ func TestAutosaveBackgroundWriteDoesNotBlockUpdate(t *testing.T) {
 }
 
 func TestAutosaveRetriesFailingStoreWithBackoffAndLatestWins(t *testing.T) {
+	const every = 25 * time.Millisecond
+	// The autosave clock moves only in Update, one fifth of Every per tick, and stands still from a snapshot until its failed write has scheduled the retry (OnError), so the gaps between attempts are exactly the backoff delays however late the runner's timer or the writer goroutine runs.
+	start := time.Now()
+	var elapsed atomic.Int64
+	var writing atomic.Bool
+	clock := func() time.Time { return start.Add(time.Duration(elapsed.Load())) }
+
 	store := newMemoryStore()
 	var attempts atomic.Int32
 	var attemptTimesMu sync.Mutex
@@ -382,7 +401,7 @@ func TestAutosaveRetriesFailingStoreWithBackoffAndLatestWins(t *testing.T) {
 
 	store.writeFn = func(_ context.Context, _ string, _ []byte) error {
 		attemptTimesMu.Lock()
-		attemptTimes = append(attemptTimes, time.Now())
+		attemptTimes = append(attemptTimes, clock())
 		attemptTimesMu.Unlock()
 		if attempts.Add(1) <= 2 {
 			return storeErr
@@ -395,9 +414,10 @@ func TestAutosaveRetriesFailingStoreWithBackoffAndLatestWins(t *testing.T) {
 	state.Store(1)
 
 	as := &gameserver.Autosave{
-		Every: 25 * time.Millisecond,
+		Every: every,
 		Store: store,
 		Snapshot: func(_ string) ([]byte, error) {
+			writing.Store(true)
 			return fmt.Appendf(nil, `{"state":%d}`, state.Load()), nil
 		},
 		OnError: func(key string, err error) {
@@ -406,8 +426,10 @@ func TestAutosaveRetriesFailingStoreWithBackoffAndLatestWins(t *testing.T) {
 			}
 			// Mutate state after the failed write; the retry must snapshot the newer state.
 			state.Store(int32(errCount.Add(1)) + 1)
+			writing.Store(false)
 		},
 	}
+	gameserver.SetAutosaveClock(as, clock)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -415,10 +437,13 @@ func TestAutosaveRetriesFailingStoreWithBackoffAndLatestWins(t *testing.T) {
 	var marked atomic.Bool
 	m := &gameserver.Match{
 		Name: "retry",
-		Rate: 120,
+		Rate: 200,
 		Update: func(_ time.Duration) {
 			if marked.CompareAndSwap(false, true) {
 				as.MarkDirty("world.json")
+			}
+			if !writing.Load() {
+				elapsed.Add(int64(every / 5))
 			}
 		},
 	}
@@ -449,12 +474,11 @@ func TestAutosaveRetriesFailingStoreWithBackoffAndLatestWins(t *testing.T) {
 	if len(attemptTimes) != 3 {
 		t.Fatalf("attempts = %d, want 3", len(attemptTimes))
 	}
-	// Second retry backoff (2*Every = 50ms) should be longer than first retry (Every = 25ms),
-	// well above Windows' 15.6ms timer granularity.
+	// The first retry waits Every and the second doubles it.
 	firstGap := attemptTimes[1].Sub(attemptTimes[0])
 	secondGap := attemptTimes[2].Sub(attemptTimes[1])
-	if secondGap < firstGap {
-		t.Fatalf("expected backoff to increase: firstGap=%v, secondGap=%v", firstGap, secondGap)
+	if firstGap != every || secondGap != 2*every {
+		t.Fatalf("backoff gaps = %v, %v, want %v, %v", firstGap, secondGap, every, 2*every)
 	}
 }
 
@@ -781,23 +805,27 @@ func TestAutosaveCanceledFirstFlushDoesNotPoisonSecondFlush(t *testing.T) {
 		},
 	}
 
-	// Queue a.yaml (blocks writer) and b.yaml (waits in pending) under a short-lived Flush #1.
+	// Queue a.yaml (blocks writer) and b.yaml (waits in pending) under Flush #1, then cancel it once both are queued.
 	as.MarkDirty("a.yaml")
 	as.MarkDirty("b.yaml")
-	ctx1, cancel1 := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	ctx1, cancel1 := context.WithCancel(context.Background())
 	defer cancel1()
-	if err := as.Flush(ctx1); !errors.Is(err, context.DeadlineExceeded) {
-		close(blockA)
-		t.Fatalf("flush1 err = %v, want context.DeadlineExceeded", err)
-	}
+	flush1Done := make(chan error, 1)
+	go func() { flush1Done <- as.Flush(ctx1) }()
 	<-aStarted
+	waitUntil(t, func() bool { return gameserver.AutosaveFlushWaiters(as) == 1 }, "flush 1 never queued its writes")
+	cancel1()
+	if err := <-flush1Done; !errors.Is(err, context.Canceled) {
+		close(blockA)
+		t.Fatalf("flush1 err = %v, want context.Canceled", err)
+	}
 
-	// Flush #2 has a live context and waits for the still-pending b.yaml.
+	// Flush #2 has a live context and waits for the still-pending b.yaml; a.yaml stays blocked until it has taken over b.yaml's write.
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel2()
 	flush2Done := make(chan error, 1)
 	go func() { flush2Done <- as.Flush(ctx2) }()
-	time.Sleep(20 * time.Millisecond)
+	waitUntil(t, func() bool { return gameserver.AutosaveFlushWaiters(as) == 1 }, "flush 2 never started waiting")
 
 	close(blockA)
 	if err := <-flush2Done; err != nil {

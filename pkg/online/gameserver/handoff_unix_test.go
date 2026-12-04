@@ -465,10 +465,11 @@ func TestHandoffUpgradeFailedChildLeavesParentServing(t *testing.T) {
 			wantErrIs: context.DeadlineExceeded,
 		},
 		{
+			// The context outlives Upgrade's 2s grace for a child that closed the pipe, so the grace decides the outcome rather than whether a race-built child starts within a short deadline.
 			name:        "closes ready pipe without token",
 			mode:        "close-ready-no-msg",
-			timeout:     300 * time.Millisecond,
-			wantErrText: "did not signal ready",
+			timeout:     30 * time.Second,
+			wantErrText: "closed ready pipe without signaling ready",
 		},
 	}
 
@@ -660,16 +661,22 @@ func TestHandoffValidationAndConcurrencyErrors(t *testing.T) {
 	}
 
 	// Concurrent Upgrade on the same Handoff returns ErrUpgradeInProgress.
+	// The first Upgrade runs until it is canceled, and the second starts only once the first holds the upgrade, so it can never start a child of its own.
 	h := helperHandoff(t, map[string]net.Listener{"ws": rawLn}, "hang")
-	ctx1, cancel1 := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	ctx1, cancel1 := context.WithCancel(context.Background())
 	defer cancel1()
 	done1 := make(chan error, 1)
 	go func() { done1 <- h.Upgrade(ctx1) }()
-	time.Sleep(30 * time.Millisecond)
+	waitUntil(t, func() bool { return gameserver.HandoffUpgrading(h) }, "first Upgrade never started")
 	if err := h.Upgrade(context.Background()); !errors.Is(err, gameserver.ErrUpgradeInProgress) {
+		cancel1()
+		<-done1
 		t.Fatalf("concurrent Upgrade err = %v, want ErrUpgradeInProgress", err)
 	}
-	<-done1
+	cancel1()
+	if err := <-done1; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Upgrade err = %v, want context.Canceled", err)
+	}
 
 	// Retrying Upgrade on the same Handoff after a failed attempt must succeed cleanly.
 	h.Env = append(os.Environ(), envHelperMode+"=serve")

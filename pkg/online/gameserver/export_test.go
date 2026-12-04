@@ -6,3 +6,17 @@ import "time"
 func SetAutosaveClock(a *Autosave, now func() time.Time) {
 	a.now = now
 }
+
+// AutosaveFlushWaiters reports how many Flush calls are waiting on queued or in-flight writes, which a Flush only does once it has snapshotted and queued its keys.
+func AutosaveFlushWaiters(a *Autosave) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.waiters)
+}
+
+// HandoffUpgrading reports whether an Upgrade of h is in progress.
+func HandoffUpgrading(h *Handoff) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.upgrading
+}

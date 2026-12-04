@@ -41,53 +41,55 @@ func TestRunnerStepsMatchesAtTheirOwnRates(t *testing.T) {
 	})
 }
 
+// TestRunnerReportsOverrunsWithoutCatchUp runs in a synctest bubble: on the wall clock a Run that started late, or a timer that fired late, could leave the 250ms window with no overrun at all.
 func TestRunnerReportsOverrunsWithoutCatchUp(t *testing.T) {
-	var calls, overruns atomic.Int64
-	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
-	defer cancel()
-	r := &gameserver.Runner{
-		OnOverrun: func(*gameserver.Match, time.Duration, int) { overruns.Add(1) },
-		Matches: []*gameserver.Match{{Rate: 20, Update: func(time.Duration) {
-			calls.Add(1)
-			time.Sleep(80 * time.Millisecond)
-		}}},
-	}
-	if err := r.Run(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if overruns.Load() == 0 {
-		t.Fatal("slow update was not reported as an overrun")
-	}
-	// 250ms with a 50ms step is at most 5 started ticks; catch-up would run many more.
-	if calls.Load() > 5 {
-		t.Fatalf("updates = %d, want no burst catch-up", calls.Load())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var calls, overruns atomic.Int64
+		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		defer cancel()
+		r := &gameserver.Runner{
+			OnOverrun: func(*gameserver.Match, time.Duration, int) { overruns.Add(1) },
+			Matches: []*gameserver.Match{{Rate: 20, Update: func(time.Duration) {
+				calls.Add(1)
+				time.Sleep(80 * time.Millisecond)
+			}}},
+		}
+		if err := r.Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if overruns.Load() == 0 {
+			t.Fatal("slow update was not reported as an overrun")
+		}
+		// Ticks start at 50ms and, after the overrun, at 180ms; catch-up would start the missed ones back to back.
+		if calls.Load() != 2 {
+			t.Fatalf("updates = %d, want 2 without burst catch-up", calls.Load())
+		}
+	})
 }
 
 func TestRunnerFinishesCurrentTickThenStops(t *testing.T) {
 	var updates, stops atomic.Int64
-	tickDone := make(chan struct{})
-	var tickRan atomic.Bool
+	var tickFinished, finishedBeforeStop atomic.Bool
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The first Update cancels Run itself and keeps working, so the cancellation always lands inside a tick, however late the runner's goroutines are scheduled.
 	r := &gameserver.Runner{Matches: []*gameserver.Match{{Rate: 20, Update: func(time.Duration) {
-		tickRan.Store(true)
 		updates.Add(1)
-		close(tickDone)
-		time.Sleep(30 * time.Millisecond)
-	}, OnStop: func() { stops.Add(1) }}}}
-	go func() {
-		select {
-		case <-tickDone:
-		case <-time.After(time.Second):
-			t.Error("no tick started")
-		}
 		cancel()
-	}()
+		time.Sleep(30 * time.Millisecond)
+		tickFinished.Store(true)
+	}, OnStop: func() {
+		finishedBeforeStop.Store(tickFinished.Load())
+		stops.Add(1)
+	}}}}
 	if err := r.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !tickRan.Load() || updates.Load() != 1 {
-		t.Fatalf("updates = %d, want the one in-flight tick completed", updates.Load())
+	if updates.Load() != 1 {
+		t.Fatalf("updates = %d, want only the tick in flight at cancellation", updates.Load())
+	}
+	if !finishedBeforeStop.Load() {
+		t.Fatal("OnStop ran before the in-flight tick finished")
 	}
 	if stops.Load() != 1 {
 		t.Fatalf("OnStop calls = %d, want 1", stops.Load())

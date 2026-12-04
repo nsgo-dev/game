@@ -94,8 +94,6 @@ func TestHostStartsAndStopsOneMatchPerRoom(t *testing.T) {
 	}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- h.Run(ctx) }()
-
 	room, err := rooms.Create(2, false)
 	if err != nil {
 		t.Fatal(err)
@@ -103,6 +101,8 @@ func TestHostStartsAndStopsOneMatchPerRoom(t *testing.T) {
 	if _, err := rooms.Join(room.ID(), 7); err != nil {
 		t.Fatal(err)
 	}
+	// The room is occupied before the host starts ticking: with a zero EmptyTimeout, a Rooms.Tick between Create and Join would close it.
+	go func() { done <- h.Run(ctx) }()
 	if err := room.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,6 @@ func TestHostKicksAnOverLimitPeerAndLeavesItsRooms(t *testing.T) {
 	h := &Host{Transport: tr, Rooms: rooms, Runner: runner, Guard: &Guard{Policy: LimitDisconnect, Limits: Limits{MaxMessageSize: 2}}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- h.Run(ctx) }()
 	room, err := rooms.Create(2, false)
 	if err != nil {
 		t.Fatal(err)
@@ -300,6 +299,8 @@ func TestHostKicksAnOverLimitPeerAndLeavesItsRooms(t *testing.T) {
 	if _, err := rooms.Join(room.ID(), 9); err != nil {
 		t.Fatal(err)
 	}
+	// The room is occupied before the host starts ticking: with a zero EmptyTimeout, a Rooms.Tick between Create and Join would close it.
+	go func() { done <- h.Run(ctx) }()
 	tr.pushPacket(9, []byte("too large"))
 	waitFor(t, func() bool { return len(tr.kickedPeers()) == 1 }, "the guard never kicked the peer")
 	if tr.kickedPeers()[0] != 9 {
@@ -317,8 +318,6 @@ func TestHostKeepsPacketsInsideTheirRoom(t *testing.T) {
 	h := &Host{Transport: tr, Rooms: rooms, Runner: runner}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- h.Run(ctx) }()
-
 	one, _ := rooms.Create(2, false)
 	two, _ := rooms.Create(2, false)
 	for _, pair := range []struct {
@@ -329,6 +328,8 @@ func TestHostKeepsPacketsInsideTheirRoom(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The rooms are occupied before the host starts ticking: with a zero EmptyTimeout, a Rooms.Tick between Create and Join would close one.
+	go func() { done <- h.Run(ctx) }()
 	tr.pushPacket(1, []byte("hello"))
 	waitFor(t, func() bool {
 		_, ok := one.Recv(1)
@@ -432,11 +433,10 @@ func TestHostOnEventRunsInOrderBeforePackets(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- h.Run(ctx) }()
-
-	// Queue PeerJoined and a packet from the same peer before the next drain: OnEvent must seat the peer before Recv routes the packet.
+	// Queue PeerJoined and a packet from the same peer before the first drain: OnEvent must seat the peer before Recv routes the packet. Queuing them before the host starts also keeps a drain from closing the still-empty room (zero EmptyTimeout) before the peer joins it.
 	tr.pushEvent(netplay.PeerJoined, 11)
 	tr.pushPacket(11, []byte("hi"))
+	go func() { done <- h.Run(ctx) }()
 	waitFor(t, func() bool {
 		pkt, ok := room.Recv(11)
 		return ok && string(pkt.Payload) == "hi"
@@ -469,8 +469,6 @@ func TestHostStopsMatchWhenRoomCloses(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- h.Run(ctx) }()
-
 	room, err := rooms.Create(2, false)
 	if err != nil {
 		t.Fatal(err)
@@ -478,6 +476,8 @@ func TestHostStopsMatchWhenRoomCloses(t *testing.T) {
 	if _, err := rooms.Join(room.ID(), 3); err != nil {
 		t.Fatal(err)
 	}
+	// The room is occupied before the host starts ticking: with a 2ms EmptyTimeout, a Rooms.Tick between Create and Join would close it.
+	go func() { done <- h.Run(ctx) }()
 	if err := room.Start(); err != nil {
 		t.Fatal(err)
 	}
