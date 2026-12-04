@@ -12,6 +12,7 @@ import (
 	"github.com/nsgo-dev/game/internal/formattest"
 	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/animclip"
+	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/cards/deck"
 	"github.com/nsgo-dev/game/pkg/cutscene"
 	"github.com/nsgo-dev/game/pkg/datatable"
@@ -1526,6 +1527,7 @@ func TestAuthoredSchemaDocsExamplesValidate(t *testing.T) {
 		"placement":             placement.SchemaURL,
 		"rhythm":                rhythm.SchemaURL,
 		"gameui#credits":        gameui.CreditsSchemaURL,
+		"assets#groups":          assets.GroupsSchemaURL,
 	}
 	for _, lang := range []string{"en", "zh"} {
 		data, err := os.ReadFile(filepath.Join(root, "docs", lang, "formats.md"))

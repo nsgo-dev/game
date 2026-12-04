@@ -19,6 +19,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/animclip"
+	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/battle"
 	"github.com/nsgo-dev/game/pkg/cards/deck"
 	"github.com/nsgo-dev/game/pkg/cues"
@@ -256,6 +257,13 @@ func editorSettingsV1Field(f reflect.StructField) jsonschema.Field {
 // formats lists every format gameschema writes a schema for. A format that gets a typed YAML loader adds its entry here, and a newer version of a format adds a new entry beside earlier ones, since files that name an old schema keep naming it.
 var formats = []format{
 	{url: templatemeta.SchemaURL, title: "NSGo project template manifest (version 1)", typ: reflect.TypeFor[templatemeta.Manifest](), pkg: "tooling/templatemeta", version: templatemeta.Version},
+	{
+		url:     assets.GroupsSchemaURL,
+		title:   "NSGo asset groups manifest (version 1)",
+		typ:     reflect.TypeFor[assets.GroupsFile](),
+		pkg:     "assets",
+		version: 1,
+	},
 	{
 		url:       sceneformat.SchemaURL,
 		title:     "NSGo game scene (version 1)",

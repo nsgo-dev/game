@@ -5980,7 +5980,7 @@ Ren: The sky is the same size. #line:obs_06
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `assets/groups.yaml` | `version: 1` | `assets.ParseGroups`、`assets.EncodeGroups` | 带相对 include 和 exclude glob 及可选标签的资源组 |
+| `assets/groups.yaml` | `version: 1` | `assets.ParseGroups`、`assets.EncodeGroups` | 带相对 include 和 exclude glob 及可选标签的资源组；schema `https://nsgo.games/schemas/assets-groups.v1.json` |
 
 ```yaml
 version: 1

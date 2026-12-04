@@ -13,16 +13,22 @@ import (
 
 const assetGroupsVersion = 1
 
+// GroupsSchemaURL is where the JSON Schema of version 1 asset group manifests is published.
+const GroupsSchemaURL = "https://nsgo.games/schemas/assets-groups.v1.json"
+
+// GroupsSchemaComment is the first line EncodeGroups writes so YAML editors can validate manifests.
+const GroupsSchemaComment = "# yaml-language-server: $schema=" + GroupsSchemaURL
+
 // GroupsFile is the versioned manifest of asset groups and their labels.
 type GroupsFile struct {
-	Version int              `yaml:"version"`
-	Groups  []AssetGroupSpec `yaml:"groups"`
+	Version int              `yaml:"version" schema:"required"`
+	Groups  []AssetGroupSpec `yaml:"groups" schema:"required,minItems=1"`
 }
 
 // AssetGroupSpec names one group and its relative include and exclude globs.
 type AssetGroupSpec struct {
-	Name    string   `yaml:"name"`
-	Include []string `yaml:"include,omitempty,flow"`
+	Name    string   `yaml:"name" schema:"required,minLength=1"`
+	Include []string `yaml:"include,omitempty,flow" schema:"required,minItems=1"`
 	Exclude []string `yaml:"exclude,omitempty,flow"`
 	Labels  []string `yaml:"labels,omitempty,flow"`
 }
