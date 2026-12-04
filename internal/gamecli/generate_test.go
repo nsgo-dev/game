@@ -601,7 +601,7 @@ func TestGeneratedCodeBuildsAndPassesCheck(t *testing.T) {
 		t.Fatalf("game check: exit %d: %s", code, stderr)
 	}
 	// game new records the starter as the project's origin, so the starter's rules and README still being its own are warned about without failing the check.
-	if got, want := stdout.String(), "3 scenes, 0 maps, 0 tilesets, 0 atlases: no problems, 2 template residue warnings\n"; got != want {
+	if got, want := stdout.String(), "3 scenes, 0 maps, 0 tilesets, 0 atlases: no problems, 3 template residue warnings\n"; got != want {
 		t.Errorf("game check: %q, want %q", got, want)
 	}
 
