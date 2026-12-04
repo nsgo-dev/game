@@ -109,6 +109,16 @@ const (
 	FieldCutsceneAnimation = "cutscene animation"
 	FieldCutsceneNested    = "cutscene nested"
 	FieldCutsceneParticles = "cutscene particles"
+	// FieldCutsceneTarget is a scene object ID a cutscene names in a track's or a clip's target (CutsceneObjectRef).
+	FieldCutsceneTarget = "cutscene target"
+	// FieldCutscenePath is a Path3D scene object ID a cutscene clip names in path (CutsceneObjectRef).
+	FieldCutscenePath = "cutscene path"
+	// FieldCutsceneIKUpper is the scene object ID an ik track names in upper (CutsceneObjectRef).
+	FieldCutsceneIKUpper = "cutscene ik upper"
+	// FieldCutsceneIKLower is the scene object ID an ik track names in lower (CutsceneObjectRef).
+	FieldCutsceneIKLower = "cutscene ik lower"
+	// FieldCutsceneIKEnd is the scene object ID an ik track names in end (CutsceneObjectRef).
+	FieldCutsceneIKEnd = "cutscene ik end"
 	// FieldMusicSource is a single-track audio path referenced by a music resource clip.
 	FieldMusicSource = "music source"
 	// FieldMusicStem is a synchronized stem audio path referenced by a music resource clip.
@@ -189,6 +199,20 @@ type ParameterBindRef struct {
 	Field string
 
 	span span
+}
+
+// CutsceneObjectRef is one scene object ID a timeline cutscene names: a track's or clip's target, a clip's Path3D path, or an ik track's upper, lower and end.
+type CutsceneObjectRef struct {
+	// File is the slash-separated path of the cutscene file.
+	File string
+	// Line and Column are where the object ID is written in File (both 1-based).
+	Line, Column int
+	// Scene is the cutscene's scene path as File writes it, or "" when it names none.
+	Scene string
+	// Field says what the ID is: FieldCutsceneTarget, FieldCutscenePath, FieldCutsceneIKUpper, FieldCutsceneIKLower or FieldCutsceneIKEnd.
+	Field string
+	// Object is the scene object ID.
+	Object string
 }
 
 // TextKeyRef is one occurrence of a localization text key in a project file: a screen node's key reference, a registered data table `textkey` cell, or a string table's key definition.
@@ -278,6 +302,8 @@ type Project struct {
 	Tags []TagRef
 	// ParameterBinds are the reusable scene parameter object bindings found in scene files, in file order and then document order.
 	ParameterBinds []ParameterBindRef
+	// CutsceneObjects are the scene object IDs timeline cutscenes name, in file order and then document order.
+	CutsceneObjects []CutsceneObjectRef
 	// Problems are what makes the references unsafe to follow or rewrite: a game.yaml or an index that does not parse, and a uid two files of one project share. A reference to a file that is gone is not one of them; Check reports those.
 	Problems []Problem
 
@@ -499,6 +525,7 @@ func ScanWith(fsys fs.FS, opts ScanOptions) (*Project, error) {
 	slices.SortStableFunc(p.TextKeys, func(a, b TextKeyRef) int { return cmp.Compare(a.File, b.File) })
 	slices.SortStableFunc(p.Tags, func(a, b TagRef) int { return cmp.Compare(a.File, b.File) })
 	slices.SortStableFunc(p.ParameterBinds, func(a, b ParameterBindRef) int { return cmp.Compare(a.File, b.File) })
+	slices.SortStableFunc(p.CutsceneObjects, func(a, b CutsceneObjectRef) int { return cmp.Compare(a.File, b.File) })
 	for _, f := range p.Files {
 		if f.UID == "" {
 			continue
@@ -1270,9 +1297,30 @@ func isCutsceneName(name string) bool {
 	return strings.HasSuffix(lower, ".cutscene.yaml") || strings.HasSuffix(lower, ".cutscene.yml")
 }
 
-// cutsceneRefs records the scene, video source, audio, animation, nested cutscene and particle references of a cutscene document. URI sources such as asset: or https: name no project-relative file and are skipped.
+// cutsceneRefs records the scene, video source, audio, animation, nested cutscene and particle references of a cutscene document, and the scene object IDs its tracks name. URI sources such as asset: or https: name no project-relative file and are skipped.
 func (p *Project) cutsceneRefs(f *File, doc *yaml.Node) {
-	p.ref(f, field(doc, "scene"), FieldScene)
+	sceneNode := field(doc, "scene")
+	p.ref(f, sceneNode, FieldScene)
+	scene := ""
+	if sceneNode != nil && sceneNode.Kind == yaml.ScalarNode {
+		scene = sceneNode.Value
+	}
+	object := func(n *yaml.Node, what string) {
+		if n == nil || n.Kind != yaml.ScalarNode || n.Value == "" || (n.Tag != "" && n.Tag != "!!str") {
+			return
+		}
+		p.CutsceneObjects = append(p.CutsceneObjects, CutsceneObjectRef{File: f.Path, Line: n.Line, Column: n.Column, Scene: scene, Field: what, Object: n.Value})
+	}
+	for _, tr := range items(field(doc, "tracks")) {
+		object(field(tr, "target"), FieldCutsceneTarget)
+		object(field(tr, "upper"), FieldCutsceneIKUpper)
+		object(field(tr, "lower"), FieldCutsceneIKLower)
+		object(field(tr, "end"), FieldCutsceneIKEnd)
+		for _, cl := range items(field(tr, "clips")) {
+			object(field(cl, "target"), FieldCutsceneTarget)
+			object(field(cl, "path"), FieldCutscenePath)
+		}
+	}
 	if src := field(doc, "source"); src != nil && !hasScheme(src.Value) {
 		p.ref(f, src, FieldCutsceneSource)
 	}

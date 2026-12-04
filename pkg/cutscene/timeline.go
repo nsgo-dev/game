@@ -126,6 +126,7 @@ type TimelinePlayer struct {
 	nestedCutscenes  []nestedCutsceneRuntime
 	controlParticles []*particleControlRuntime
 	customClips      []*customClipRuntime
+	ikTracks         []ikTrackRuntime
 	touchedOrder     []string
 
 	// Live playback state.
@@ -600,7 +601,8 @@ func (p *TimelinePlayer) applyPose(at time.Duration, notify, fromSeek bool) {
 	p.poseGen++
 	poseGen := p.poseGen
 	if p.mode3D {
-		// Restore base snapshots for objects and nodes touched by animation or activation tracks before actors and animations write over them.
+		// Restore base snapshots for objects and nodes touched by animation, activation or ik tracks before actors and animations write over them.
+		p.restoreIKJoints()
 		for _, id := range p.touchedOrder {
 			p.restoreObjectSnapshot(id)
 			if snap := p.initObjects[id]; snap != nil && snap.touchedByAnimation {

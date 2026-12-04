@@ -144,6 +144,7 @@ tracks:
 | `activation` | `id`, `name`, `kind`, `target` (scene object ID), `clips` | Timing-only clips (`start`, `duration`); target object is visible only during clips (in a 3D scene, the target's `scene3d.Node.Visible`). |
 | `animation` | `id`, `name`, `kind`, `target` (scene object ID), `clips` | `animation` (path to a `resource.Animation` file), optional `easeIn`, `easeOut`, `easing`, and `hold` (when false, pre-clip values are restored after the clip). In a 3D scene, `x`, `y`, `posZ`, `rotX`, `rotY`, `rotZ`, `scaleX`, `scaleY` and `scaleZ` also move the target's `scene3d.Node`. |
 | `control` | `id`, `name`, `kind`, optional `target`, `clips` | Exactly one of `cutscene` (nested timeline cutscene path, guarded against cycles and capped at `MaxNestingDepth`) or `particles` (2D particle definition path, optional clip `target`, `offsetX`, `offsetY`). |
+| `ik` (3D, scene v4+) | `id`, `name`, `kind`, `upper`, `lower`, `end` (scene object IDs, each the child of the one before), `clips` | Exactly one of `target` (scene object ID) or `targetPos` (`[x, y, z]` world point), `pole` (`[x, y, z]` world point the middle joint bends towards), optional `easeIn`, `easeOut`, `easing`. See Two-bone IK tracks (3D) below. |
 | `<namespace>.<name>` | `id`, `name`, `kind`, optional `target`, `clips` | Registered via `cutscene.RegisterTrackKind(spec)`; clip parameters live under `custom:` (deterministic key order) with optional `easeIn`, `easeOut`, `easing` and `hold`. |
 
 ### 3D timeline cutscenes (version 4+ scenes)
@@ -201,6 +202,33 @@ tracks:
 ```
 
 `cutscene.Parse(data)` reads both versions strictly, refusing unknown keys, a second YAML document, unsupported versions, timeline fields in version 1, mixing video and timeline fields, mixing 2D-only and 3D-only actions in one cutscene, overlapping clips on non-sound tracks (unless a custom track sets `AllowOverlap`), unregistered custom track kinds (naming the kind and namespace prefix), non-finite numbers and negative or non-string durations. `cutscene.Encode(c)` writes canonical 2-space YAML (prefixing version 2 files with `SchemaCommentV2` and keeping version 1 output unchanged) so files round-trip byte for byte. A cutscene constructed in code may leave `Version` at 0.
+
+### Two-bone IK tracks (3D)
+
+A `kind: ik` track poses a chain of three scene objects, each the direct child of the one before, so that the last one reaches a goal: a rider's leg following a pedal, an arm reaching for a lever, a foot staying planted while the hip moves. It works on the objects of a 3D scene (CSG parts, primitives, models parented joint to joint) through `anim3d.SolveTwoBoneIK`, not on glTF skeletons, which `anim3d`'s `TwoBoneIK` modifier poses.
+
+```yaml
+- id: right_leg
+  kind: ik
+  upper: hip_r       # joint objects, each the child of the one before
+  lower: knee_r
+  end: ankle_r
+  clips:
+    - id: pedal
+      start: 0s
+      duration: 2s
+      target: pedal_r_foot      # a scene object ID, or
+      # targetPos: [x, y, z]    # a world point
+      pole: [0.6, 0.8, 0.1]     # world point the knee bends towards
+      easeIn: 200ms             # optional blend, as on animation clips
+      easeOut: 200ms
+```
+
+- Each clip names exactly one goal, `target` (a scene object whose current world position is used) or `targetPos` (a world point), and a `pole`, the world point the middle joint bends towards. `easeIn`, `easeOut` and `easing` blend the solved rotations over the ones the joints would otherwise have, as on animation clips; `hold` is not accepted.
+- The track is solved after actor, animation and activation tracks on every `Update` and `Seek`, so it turns `upper` and `lower` from wherever those tracks left them and follows a target or a chain ancestor that they move in the same frame. Several `ik` tracks are solved in file order, before camera tracks.
+- It writes only the local rotations of `upper` and `lower` (on their `scene3d.Node` and on their scene object); `end` keeps its own rotation. Between and outside clips the joints keep the pose the other tracks give. Each frame is solved from that pose, so `Seek(t)` gives the same pose as stepping to `t`, and `Reset` restores the joints.
+- A goal within reach puts `end` on it; one out of reach points the chain straight at it, fully stretched. Bone lengths never change.
+- `ik` tracks are 3D only, like `move3d`. `Parse` refuses a track without `upper`, `lower` or `end`, with a repeated joint or a track-level `target`, and a clip without exactly one of `target` and `targetPos`, without `pole`, or with a non-finite point. `NewTimelinePlayer` and `game check` refuse an object the scene does not have, a chain whose joints are not each the child of the one before, and a `target` that is part of the chain or below it.
 
 ### Signal markers, activation, animation, control and custom tracks
 
@@ -336,10 +364,11 @@ Unlike video cutscenes, `PlayTimeline` leaves `Options.Loop` and `Options.Mixer`
 - Verifies that `scene` (when set) and every project-relative video, audio, animation, nested cutscene or particle file exists and parses cleanly.
 - Verifies that every actor, camera, activation, animation, control and custom track `target` (and `path` on `dolly` / `move3d`) names an object in the referenced scene (including inherited and instanced scenes), that `useCamera` targets a 3D camera object, and that `dolly` / `move3d` `path` names a `Path3D` object.
 - Refuses 2D-only actions (`hold`, `pan`, `follow`, `walk`, `drop`, `patrol`) in a 3D scene and 3D-only actions (`shot`, `move`, `orbit`, `dolly`, `useCamera`, `move3d`) in a 2D or pre-v4 scene, naming the clip.
+- Verifies that an `ik` track runs against a v4+ 3D scene, that its `upper`, `lower`, `end` and clip `target` objects exist, that each joint is the direct child of the one before, and that no clip `target` is part of the chain or below it.
 - Detects recursive nested cutscene cycles and nesting beyond `cutscene.MaxNestingDepth`.
 - Verifies that every dialogue clip `line` ID exists in the project's YAML localization string tables (`l10n.ParseYAML`), reporting missing IDs with file and line.
 
-`tooling/refs` (`game mv` and `game index`) tracks `scene`, project-relative video `source`, timeline audio `source`, animation `animation`, nested `cutscene`, and `particles` paths in `*.cutscene.yaml` files so moving an asset rewrites cutscene references in place.
+`tooling/refs` (`game mv` and `game index`) tracks `scene`, project-relative video `source`, timeline audio `source`, animation `animation`, nested `cutscene`, and `particles` paths in `*.cutscene.yaml` files so moving an asset rewrites cutscene references in place. It also lists every scene object ID a cutscene names (track and clip `target`, clip `path`, and an `ik` track's `upper`, `lower` and `end`) with its file, line and column in `Project.CutsceneObjects`.
 
 ## Playing a video cutscene
 

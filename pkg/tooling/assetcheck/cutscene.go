@@ -24,6 +24,8 @@ type l10nIndex struct {
 type sceneObjInfo struct {
 	hasCamera bool
 	hasPath3D bool
+	// parent is the ID of the object's parent object, or "" at the top of a layer.
+	parent string
 }
 
 type sceneCutsceneInfo struct {
@@ -42,7 +44,7 @@ func cutsceneClipName(cl *cutscene.Clip, ci int) string {
 	return fmt.Sprintf("#%d", ci)
 }
 
-// checkCutscene checks the cutscene file at p: that cutscene.Parse accepts it, that its referenced video/audio files and scene file exist, that its actor, camera, useCamera and Path3D object IDs exist and match the scene's 2D/3D kind, and that its dialogue line IDs exist in the project's localization string tables.
+// checkCutscene checks the cutscene file at p: that cutscene.Parse accepts it, that its referenced video/audio files and scene file exist, that its actor, camera, useCamera, Path3D and ik object IDs exist and match the scene's 2D/3D kind, that each ik track's upper, lower and end form a parent chain, and that its dialogue line IDs exist in the project's localization string tables.
 func (c *checker) checkCutscene(p string) {
 	c.report.Cutscenes++
 	data, ok := c.readFile(p)
@@ -195,6 +197,10 @@ func (c *checker) checkCutscene(p string) {
 					}
 				}
 			}
+		case cutscene.TrackIK:
+			if sInfo != nil {
+				c.checkIKTrack(p, doc.Scene, sInfo, tr, tIdx, lineAt)
+			}
 		case cutscene.TrackControl:
 			if tr.Target != "" && sInfo != nil {
 				if _, ok := sInfo.objects[tr.Target]; !ok {
@@ -231,6 +237,57 @@ func (c *checker) checkCutscene(p string) {
 				if _, ok := sInfo.objects[tr.Target]; !ok {
 					c.problem(p, lineAt("tracks", tIdx, "target"), "cutscene %s target %q: scene %q has no object %q", tr.Kind, tr.Target, doc.Scene, tr.Target)
 				}
+			}
+		}
+	}
+}
+
+// checkIKTrack checks an ik track against its cutscene's scene: the scene is a version 4+ 3D scene, upper, lower and end exist and each is the direct child of the one before, and every clip's target exists and is not part of the chain or below it.
+func (c *checker) checkIKTrack(p, scene string, sInfo *sceneCutsceneInfo, tr *cutscene.Track, tIdx string, lineAt func(...string) int) {
+	if sInfo.version < 4 {
+		c.problem(p, lineAt("tracks", tIdx, "kind"), "cutscene ik track: ik tracks require a version 4+ 3D scene, but %q is version %d", scene, sInfo.version)
+		return
+	}
+	if !sInfo.is3D {
+		c.problem(p, lineAt("tracks", tIdx, "kind"), "cutscene ik track: ik tracks cannot run in 2D scene %q", scene)
+		return
+	}
+	chainOK := true
+	for _, j := range []struct{ field, id string }{{"upper", tr.Upper}, {"lower", tr.Lower}, {"end", tr.End}} {
+		if _, ok := sInfo.objects[j.id]; !ok {
+			c.problem(p, lineAt("tracks", tIdx, j.field), "cutscene ik %s %q: scene %q has no object %q", j.field, j.id, scene, j.id)
+			chainOK = false
+		}
+	}
+	if chainOK {
+		if got := sInfo.objects[tr.Lower].parent; got != tr.Upper {
+			c.problem(p, lineAt("tracks", tIdx, "lower"), "cutscene ik lower %q: in scene %q it is not a child of upper %q", tr.Lower, scene, tr.Upper)
+			chainOK = false
+		}
+		if got := sInfo.objects[tr.End].parent; got != tr.Lower {
+			c.problem(p, lineAt("tracks", tIdx, "end"), "cutscene ik end %q: in scene %q it is not a child of lower %q", tr.End, scene, tr.Lower)
+			chainOK = false
+		}
+	}
+	for ci := range tr.Clips {
+		cl := &tr.Clips[ci]
+		if cl.Target == "" {
+			continue
+		}
+		cIdx := strconv.Itoa(ci)
+		if _, ok := sInfo.objects[cl.Target]; !ok {
+			c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "target"), "cutscene ik target %q: scene %q has no object %q", cl.Target, scene, cl.Target)
+			continue
+		}
+		if !chainOK {
+			continue
+		}
+		seen := make(map[string]bool)
+		for id := cl.Target; id != "" && !seen[id]; id = sInfo.objects[id].parent {
+			seen[id] = true
+			if id == tr.Upper {
+				c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "target"), "cutscene clip %q: ik target %q is part of the chain it poses (at or below upper %q)", cutsceneClipName(cl, ci), cl.Target, tr.Upper)
+				break
 			}
 		}
 	}
@@ -335,11 +392,15 @@ func (c *checker) loadSceneCutsceneInfo(scenePath, proj string) *sceneCutsceneIn
 	}
 	objs := make(map[string]sceneObjInfo)
 	for li := range doc.Layers {
-		sceneformat.WalkObjects(doc.Layers[li].Objects, func(o, _ *sceneformat.ObjectDoc) bool {
-			objs[o.ID] = sceneObjInfo{
+		sceneformat.WalkObjects(doc.Layers[li].Objects, func(o, po *sceneformat.ObjectDoc) bool {
+			info := sceneObjInfo{
 				hasCamera: o.Camera != nil,
 				hasPath3D: o.Path3D != nil,
 			}
+			if po != nil {
+				info.parent = po.ID
+			}
+			objs[o.ID] = info
 			return true
 		})
 	}

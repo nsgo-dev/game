@@ -270,6 +270,9 @@ func lerpAngleRad(from, to float32, t float64) float32 {
 func cutsceneHasDimensions(c Cutscene) (has2D, has3D bool) {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
+		if tr.Kind == TrackIK {
+			has3D = true
+		}
 		for ci := range tr.Clips {
 			a := tr.Clips[ci].Action
 			if a.Is2DOnly() {
@@ -370,8 +373,13 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 		}
 		for ti := range p.c.Tracks {
 			tr := &p.c.Tracks[ti]
-			if tr.Kind == TrackActor {
+			switch tr.Kind {
+			case TrackActor:
 				resolveID(tr.Target)
+			case TrackIK:
+				resolveID(tr.Upper)
+				resolveID(tr.Lower)
+				resolveID(tr.End)
 			}
 			for ci := range tr.Clips {
 				cl := &tr.Clips[ci]
@@ -473,6 +481,10 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 					}
 				}
 			}
+		case TrackIK:
+			if err := p.initIKTrack(ti, tr, hasScene3D); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -481,6 +493,9 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 func firstDimensionMismatchError(c Cutscene, sceneIs3D bool) error {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
+		if !sceneIs3D && tr.Kind == TrackIK {
+			return fmt.Errorf("cutscene: track %d (ik): ik tracks are not valid in a 2D scene", ti)
+		}
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
 			if sceneIs3D && cl.Action.Is2DOnly() {
@@ -497,6 +512,9 @@ func firstDimensionMismatchError(c Cutscene, sceneIs3D bool) error {
 func first3DVersionError(c Cutscene, version int) error {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
+		if tr.Kind == TrackIK {
+			return fmt.Errorf("cutscene: track %d (ik): ik tracks require a version 4+ 3D scene, got scene version %d", ti, version)
+		}
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
 			if cl.Action.Is3DOnly() {
@@ -685,6 +703,9 @@ func (p *TimelinePlayer) applyPose3D(at time.Duration, notify bool, gen uint64) 
 	if p.poseGen != gen {
 		return
 	}
+
+	// 2b. Solve ik tracks in file order over what actors, animations and activations left, so cameras see the posed chains.
+	p.evalIK(at)
 
 	// 3. Evaluate 3D camera tracks and optional BlendOut.
 	if len(p.camTracks) > 0 || (p.c.BlendOut > 0 && p.hadCam3D) {

@@ -1,6 +1,7 @@
 package refs_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -132,4 +133,45 @@ tracks:
 		}
 	}
 	clean(t, dir)
+}
+
+func TestCutsceneObjectIDs(t *testing.T) {
+	const cut = `version: 2
+kind: timeline
+scene: scenes/rig.scene.yaml
+length: 2s
+tracks:
+  - kind: actor
+    target: pedal
+    clips:
+      - {start: 0s, duration: 2s, action: move3d, path: pedal_path}
+  - kind: ik
+    upper: hip
+    lower: knee
+    end: ankle
+    clips:
+      - {start: 0s, duration: 1s, target: pedal, pole: [0, 0.5, 2]}
+      - {start: 1s, duration: 1s, targetPos: [0, 0.2, 0.3], pole: [0, 0.5, 2]}
+`
+	fsys := fstest.MapFS{
+		"game.yaml":                     {Data: []byte(gameHead)},
+		"scenes/rig.scene.yaml":         {Data: []byte("version: 4\nuid: rig0000000001\n")},
+		"cutscenes/pedal.cutscene.yaml": {Data: []byte(cut)},
+	}
+	p := scan(t, fsys)
+	var got []string
+	for _, o := range p.CutsceneObjects {
+		got = append(got, fmt.Sprintf("%s:%d:%d %s %q in %s", o.File, o.Line, o.Column, o.Field, o.Object, o.Scene))
+	}
+	want := []string{
+		`cutscenes/pedal.cutscene.yaml:7:13 cutscene target "pedal" in scenes/rig.scene.yaml`,
+		`cutscenes/pedal.cutscene.yaml:9:57 cutscene path "pedal_path" in scenes/rig.scene.yaml`,
+		`cutscenes/pedal.cutscene.yaml:11:12 cutscene ik upper "hip" in scenes/rig.scene.yaml`,
+		`cutscenes/pedal.cutscene.yaml:12:12 cutscene ik lower "knee" in scenes/rig.scene.yaml`,
+		`cutscenes/pedal.cutscene.yaml:13:10 cutscene ik end "ankle" in scenes/rig.scene.yaml`,
+		`cutscenes/pedal.cutscene.yaml:15:43 cutscene target "pedal" in scenes/rig.scene.yaml`,
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("cutscene objects:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
 }

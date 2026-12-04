@@ -556,3 +556,116 @@ func containsSub(s, sub string) bool {
 	}
 	return false
 }
+
+const testIKScene = `version: 4
+layers:
+  - name: world
+    objects:
+      - id: pelvis
+        "y": 1
+        mesh: box
+        children:
+          - id: hip
+            mesh: box
+            children:
+              - id: knee
+                "y": -0.5
+                mesh: box
+                children:
+                  - id: ankle
+                    "y": -0.5
+                    mesh: box
+      - id: pedal
+        posZ: 0.4
+        mesh: sphere
+`
+
+func TestCheckCutsceneIKTracks(t *testing.T) {
+	const valid = `version: 2
+kind: timeline
+scene: scenes/rig.scene.yaml
+length: 2s
+tracks:
+  - kind: ik
+    upper: hip
+    lower: knee
+    end: ankle
+    clips:
+      - {start: 0s, duration: 1s, target: pedal, pole: [0, 0.5, 2]}
+      - {start: 1s, duration: 1s, targetPos: [0, 0.2, 0.3], pole: [0, 0.5, 2]}
+`
+	const broken = `version: 2
+kind: timeline
+scene: scenes/rig.scene.yaml
+length: 2s
+tracks:
+  - kind: ik
+    upper: hip
+    lower: shin
+    end: ankle
+    clips:
+      - {start: 0s, duration: 1s, target: gone, pole: [0, 0.5, 2]}
+  - kind: ik
+    upper: pelvis
+    lower: knee
+    end: ankle
+    clips:
+      - {id: self, start: 0s, duration: 1s, target: knee, pole: [0, 0.5, 2]}
+  - kind: ik
+    upper: hip
+    lower: knee
+    end: ankle
+    clips:
+      - {id: own, start: 0s, duration: 1s, target: ankle, pole: [0, 0.5, 2]}
+`
+	const in2D = `version: 2
+kind: timeline
+scene: scenes/level_01.scene.yaml
+length: 1s
+tracks:
+  - kind: ik
+    upper: door
+    lower: knight
+    end: slime_01
+`
+	const badClip = `version: 2
+kind: timeline
+scene: scenes/rig.scene.yaml
+length: 1s
+tracks:
+  - kind: ik
+    upper: hip
+    lower: knee
+    end: ankle
+    clips:
+      - {start: 0s, duration: 1s, target: pedal}
+`
+	fsys := fstest.MapFS{
+		"nsgo.yaml":                        {Data: []byte("name: test\n")},
+		"scenes/rig.scene.yaml":            {Data: []byte(testIKScene)},
+		"scenes/level_01.scene.yaml":       {Data: []byte(testCutsceneScene)},
+		"cutscenes/valid.cutscene.yaml":    {Data: []byte(valid)},
+		"cutscenes/broken.cutscene.yaml":   {Data: []byte(broken)},
+		"cutscenes/in_2d.cutscene.yaml":    {Data: []byte(in2D)},
+		"cutscenes/bad_clip.cutscene.yaml": {Data: []byte(badClip)},
+	}
+	rep, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range rep.Problems {
+		got = append(got, p.String())
+	}
+	want := []string{
+		`cutscenes/bad_clip.cutscene.yaml:11: tracks[0].clips[0].pole: cutscene: track 0 clip 0 (ik): requires pole`,
+		`cutscenes/broken.cutscene.yaml:8: cutscene ik lower "shin": scene "scenes/rig.scene.yaml" has no object "shin"`,
+		`cutscenes/broken.cutscene.yaml:11: cutscene ik target "gone": scene "scenes/rig.scene.yaml" has no object "gone"`,
+		`cutscenes/broken.cutscene.yaml:14: cutscene ik lower "knee": in scene "scenes/rig.scene.yaml" it is not a child of upper "pelvis"`,
+		`cutscenes/broken.cutscene.yaml:23: cutscene clip "own": ik target "ankle" is part of the chain it poses (at or below upper "hip")`,
+		`cutscenes/in_2d.cutscene.yaml:6: cutscene ik track: ik tracks require a version 4+ 3D scene, but "scenes/level_01.scene.yaml" is version 2`,
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("problems:\n%v\nwant:\n%v", got, want)
+	}
+}
