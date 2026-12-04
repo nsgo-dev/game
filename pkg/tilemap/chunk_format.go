@@ -16,7 +16,7 @@ import (
 // ChunkFormatVersion is the current schema version of the plain-text chunk YAML and JSON format.
 const ChunkFormatVersion = 1
 
-const fixChunkDoc = "correct the tilemap chunk document to match its version 1 format in docs/en/tilemap.md"
+const fixChunkDoc = "correct the tilemap chunk document to match its version 1 format in https://nsgo.games/docs/tilemap/"
 
 // ChunkDoc is the versioned plain-text representation of one sparse tilemap chunk,
 // suitable for deterministic YAML or JSON persistence.

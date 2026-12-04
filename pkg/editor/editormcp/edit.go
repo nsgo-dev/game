@@ -708,9 +708,9 @@ func parseObject(ed *editor.Editor, raw json.RawMessage) (sceneformat.ObjectDoc,
 			if le.Expected != "" {
 				problem += "; expected " + le.Expected
 			}
-			return sceneformat.ObjectDoc{}, refuse(field, problem, "write the object as the scene file does: docs/en/scene.md lists its fields")
+			return sceneformat.ObjectDoc{}, refuse(field, problem, "write the object as the scene file does; see https://nsgo.games/docs/scene/")
 		}
-		return sceneformat.ObjectDoc{}, refuse("", err.Error(), "write the object as the scene file does: docs/en/scene.md lists its fields")
+		return sceneformat.ObjectDoc{}, refuse("", err.Error(), "write the object as the scene file does; see https://nsgo.games/docs/scene/")
 	}
 	objs := parsed.Layers[0].Objects
 	if len(objs) != 1 {

@@ -25,7 +25,7 @@ const SchemaURL = "https://nsgo.games/schemas/match3.v1.json"
 // validate and complete match-3 level files automatically.
 const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL
 
-const fixLevelDoc = "correct the match3 level document to match its version 1 schema in docs/en/match3.md"
+const fixLevelDoc = "correct the match3 level document to match its version 1 schema in https://nsgo.games/docs/match3/"
 
 // maxBoardDimension caps Width and Height in Level.Validate to prevent excessive
 // memory allocation from malformed level files.

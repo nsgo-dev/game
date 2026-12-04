@@ -209,7 +209,7 @@ func yamlNodeKindName(n *yaml.Node) string {
 // fixCell is the fix for a value that does not convert to a field of type t.
 func fixCell(t reflect.Type) string {
 	if isExprFieldType(t) {
-		return "write a valid expression in this cell; docs/en/expr.md lists the syntax"
+		return "write a valid expression in this cell; https://nsgo.games/docs/expr/ lists the syntax"
 	}
 	return fmt.Sprintf("write a value of the field's type, %s, in this cell", t)
 }

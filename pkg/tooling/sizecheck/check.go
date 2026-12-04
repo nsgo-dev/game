@@ -186,7 +186,7 @@ func LoadBudget(path string) (BudgetFile, error) {
 	}
 	var bf BudgetFile
 	if err := json.Unmarshal(data, &bf); err != nil {
-		return BudgetFile{}, loaderr.Locate(err, path, data, "correct the budget file; see docs/en/package-size-budgets.md")
+		return BudgetFile{}, loaderr.Locate(err, path, data, "correct the budget file; see https://nsgo.games/docs/package-size-budgets/")
 	}
 	return bf, nil
 }

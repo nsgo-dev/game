@@ -32,7 +32,7 @@ const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL
 // File is the manifest's file name in a template's directory.
 const File = "template.yaml"
 
-const fixManifest = "write template.yaml as docs/en/templates.md describes"
+const fixManifest = "write template.yaml as https://nsgo.games/docs/templates/ describes"
 
 // Genres are the values a manifest's genre takes.
 var Genres = []string{"action", "arcade", "card", "co-op", "fighting", "fps", "idle", "platformer", "puzzle", "racing", "rhythm", "roguelike", "rpg", "rts", "shmup", "starter", "tower-defense", "visual-novel"}

@@ -24,7 +24,7 @@ const FoliageSchemaURL = "https://nsgo.games/schemas/foliage.v1.json"
 // servers validate and complete foliage definition files automatically.
 const FoliageSchemaComment = "# yaml-language-server: $schema=" + FoliageSchemaURL
 
-const fixFoliageDoc = "correct the foliage document to match its version 1 schema in docs/en/world3d.md"
+const fixFoliageDoc = "correct the foliage document to match its version 1 schema in https://nsgo.games/docs/world3d/"
 
 // FoliageDoc is the root of a versioned YAML foliage definition declaring one
 // or more procedural foliage scatter layers over a terrain heightmap.

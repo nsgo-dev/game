@@ -143,7 +143,7 @@ func (d *VarsDoc) Var(name string) (VarDecl, bool) {
 	return VarDecl{}, false
 }
 
-const fixVars = "write a vars.yaml mapping with version: 1 and a vars list; docs/en/flow.md documents the format"
+const fixVars = "write a vars.yaml mapping with version: 1 and a vars list; see https://nsgo.games/docs/flow/"
 
 // ParseVars decodes and validates a versioned vars.yaml document.
 // Unknown fields, duplicate keys, missing or unsupported versions, and trailing YAML documents are refused.

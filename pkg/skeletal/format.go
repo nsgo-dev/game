@@ -186,7 +186,7 @@ func Load(data []byte) (*SkeletonData, error) {
 	if err == nil {
 		yamlzero.Normalize(sd)
 	}
-	return sd, loaderr.Locate(err, "", data, "correct the rig to match the version 1 format in docs/en/skeletal.md")
+	return sd, loaderr.Locate(err, "", data, "correct the rig to match the version 1 format; see https://nsgo.games/docs/skeletal/")
 }
 
 // Fixes shared by several checks.

@@ -21,7 +21,7 @@ const FormatVersion = 1
 // SchemaURL is where the JSON Schema of version 1 navigation mesh files is published.
 const SchemaURL = "https://nsgo.games/schemas/navmesh.v1.json"
 
-const fixNavMeshDoc = "correct the navigation mesh file to match its version 1 schema in docs/en/navbake3d.md, or bake it again with game navmesh"
+const fixNavMeshDoc = "correct the navigation mesh file to match its version 1 schema in https://nsgo.games/docs/navbake3d/, or bake it again with game navmesh"
 
 // File is a versioned YAML navigation mesh file, such as levels/level1.navmesh.yaml, that a scene names in its navMesh field: the settings it was baked with and one Mesh per agent type.
 type File struct {

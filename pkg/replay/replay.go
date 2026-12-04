@@ -166,7 +166,7 @@ func (r *Recording) Validate() error {
 }
 
 // fixRecordAgain is the fix for a recording this build cannot read.
-const fixRecordAgain = "record the replay again with this build, or correct the text as docs/en/replay.md describes it"
+const fixRecordAgain = "record the replay again with this build, or correct the text as https://nsgo.games/docs/replay/ describes it"
 
 func validateNames(field, kind string, names []string) error {
 	if len(names) == 0 {

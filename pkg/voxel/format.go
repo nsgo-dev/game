@@ -22,7 +22,7 @@ const SchemaURL = "https://nsgo.games/schemas/voxel.v1.json"
 // and complete voxel world files automatically.
 const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL
 
-const fixVoxelDoc = "correct the voxel world document to match its version 1 schema in docs/en/voxel.md"
+const fixVoxelDoc = "correct the voxel world document to match its version 1 schema in https://nsgo.games/docs/voxel/"
 
 // WorldDoc is the root of a versioned YAML voxel world document.
 type WorldDoc struct {

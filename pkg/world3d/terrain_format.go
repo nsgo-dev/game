@@ -28,7 +28,7 @@ const TerrainSchemaURL = "https://nsgo.games/schemas/terrain.v1.json"
 // servers validate and complete terrain definition files automatically.
 const TerrainSchemaComment = "# yaml-language-server: $schema=" + TerrainSchemaURL
 
-const fixTerrainDoc = "correct the terrain document to match its version 1 schema in docs/en/world3d.md"
+const fixTerrainDoc = "correct the terrain document to match its version 1 schema in https://nsgo.games/docs/world3d/"
 
 // DefaultTerrainLayerRoughness is the roughness factor used when a
 // [TerrainLayerDoc] omits both roughness and a metallicRoughness texture.

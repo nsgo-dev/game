@@ -416,7 +416,7 @@ func ParseManifest(data []byte) (ModManifest, error) {
 }
 
 // fixManifest is the fix for a manifest error that has no more specific one.
-const fixManifest = "correct mod.yaml as docs/en/modding.md describes it"
+const fixManifest = "correct mod.yaml as https://nsgo.games/docs/modding/ describes it"
 
 func parseManifest(data []byte) (ModManifest, error) {
 	if len(bytes.TrimSpace(data)) == 0 {

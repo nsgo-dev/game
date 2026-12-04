@@ -20,7 +20,7 @@ const StateTreeSchemaURL = "https://nsgo.games/schemas/statetree.v1.json"
 // StateTreeSchemaComment is the first line [EncodeStateTree] writes so YAML language servers validate and complete state tree files automatically.
 const StateTreeSchemaComment = "# yaml-language-server: $schema=" + StateTreeSchemaURL
 
-const fixStateTreeDoc = "correct the state tree document to match its version 1 schema in docs/en/ai.md"
+const fixStateTreeDoc = "correct the state tree document to match its version 1 schema in https://nsgo.games/docs/ai/"
 
 // StateSelectMode names how a state with children picks the child it enters.
 type StateSelectMode string

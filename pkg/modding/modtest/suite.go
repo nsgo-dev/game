@@ -219,7 +219,7 @@ func (s Suite) Validate() error {
 	return nil
 }
 
-const fixSuite = "correct mod.test.yaml as docs/en/modding-for-players.md describes it"
+const fixSuite = "correct mod.test.yaml as https://nsgo.games/docs/modding-for-players/ describes it"
 
 // ParseSuite parses and strictly validates a mod.test.yaml file.
 func ParseSuite(data []byte) (Suite, error) {

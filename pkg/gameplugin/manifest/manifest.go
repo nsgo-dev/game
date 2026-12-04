@@ -45,7 +45,7 @@ var Platforms = []string{"macos", "windows", "linux", "ios", "android", "web"}
 var ErrInvalid = errors.New("plugin manifest: invalid manifest")
 
 const (
-	fixManifest        = "correct plugin.yaml as docs/en/plugins.md describes it"
+	fixManifest        = "correct plugin.yaml as https://nsgo.games/docs/plugins/ describes it"
 	fixManifestVersion = "set manifestVersion: 1"
 	fixName            = "use 1 to 64 lower-case letters, digits and '-', starting with a letter or digit, such as \"healthkit\""
 	fixModule          = "set module to the Go module path from the plugin's go.mod, such as \"example.com/healthkit\""

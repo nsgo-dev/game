@@ -30,7 +30,7 @@ const maxConfigSubDepth = 8
 
 // Fixes the definition's errors give.
 const (
-	fixConfig   = "correct the emitter definition as docs/en/particles.md describes it"
+	fixConfig   = "correct the emitter definition as https://nsgo.games/docs/particles/ describes it"
 	fixDuration = `write a duration string such as "500ms" or "1.5s"`
 	fixColor    = `write a quoted color such as "#ff8800" or "#ff8800cc"`
 )

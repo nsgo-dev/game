@@ -493,7 +493,7 @@ func validateFields(pathPrefix string, fields []FieldSpec) error {
 	return nil
 }
 
-const fixSurface = "correct modkit.yaml as docs/en/modding.md describes it"
+const fixSurface = "correct modkit.yaml as https://nsgo.games/docs/modding/ describes it"
 
 // ParseSurface parses and strictly validates a modkit.yaml document.
 // Unknown fields, duplicate keys, trailing YAML documents, and non-literal

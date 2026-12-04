@@ -29,7 +29,7 @@ const BTSchemaURL = "https://nsgo.games/schemas/bt.v1.json"
 // servers validate and complete behavior tree files automatically.
 const BTSchemaComment = "# yaml-language-server: $schema=" + BTSchemaURL
 
-const fixBTDoc = "correct the behavior tree document to match its version 1 schema in docs/en/ai.md"
+const fixBTDoc = "correct the behavior tree document to match its version 1 schema in https://nsgo.games/docs/ai/"
 
 // BTNodeType identifies the kind of node in a [BehaviorTreeDoc].
 type BTNodeType string

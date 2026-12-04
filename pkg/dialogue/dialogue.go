@@ -380,7 +380,7 @@ func ParseYarn(src string) (*Script, error) {
 }
 
 // fixYarn is the fix for a Yarn script error; the problem says what is wrong on the line.
-const fixYarn = "correct the Yarn script on this line; docs/en/dialogue.md lists the syntax ParseYarn reads"
+const fixYarn = "correct the Yarn script on this line; https://nsgo.games/docs/dialogue/ lists the syntax ParseYarn reads"
 
 // yarnError reports a problem on line of a Yarn script, with the message format formats with args.
 func yarnError(line int, format string, args ...any) *loaderr.Error {

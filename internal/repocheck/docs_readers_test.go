@@ -50,6 +50,7 @@ var docsNonReaders = map[string]string{
 	"pkg/gametime/daynight_test.go":                "writes noon, sunset, and midnight screenshots under docs/screenshots/day-night when UPDATE_DAYNIGHT_SCREENSHOTS=1, never reads repository documentation",
 	"pkg/gameui/multiline_label_test.go":           "writes German and Japanese dialogue box screenshots under docs/screenshots/text-wrapping when NSGO_WRITE_SCREENSHOTS=1, never reads repository documentation",
 	"pkg/render3d/lightbake/scene_test.go":         "writes before/after lightmap screenshots under docs/screenshots/render3d-lightmaps when UPDATE_SCREENSHOTS=1, never reads repository documentation",
+	"pkg/sceneformat/sceneformat_test.go":          "checks published schema URLs in diagnostics, never reads repository documentation",
 	"pkg/tooling/assetbuild/sidecar_test.go":       "a docs folder in a temporary project",
 	"pkg/tooling/refs/packs_test.go":               "a docs/ path in a temporary project",
 	"tools/agenteval/agent_test.go":                "checks the prompt names the staged docs; the staged docs are the tasks' context_docs, which TestAgentEvalContextDocsExist checks",

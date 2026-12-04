@@ -447,6 +447,62 @@ func TestValidationErrors(t *testing.T) {
 	}
 }
 
+func TestSceneValidationFixNamesPublishedSchema(t *testing.T) {
+	for _, tc := range []struct {
+		version int
+		url     string
+	}{
+		{1, sceneformat.SchemaURL},
+		{2, sceneformat.SchemaURLV2},
+		{3, sceneformat.SchemaURLV3},
+		{4, sceneformat.SchemaURLV4},
+	} {
+		t.Run(fmt.Sprint(tc.version), func(t *testing.T) {
+			data := []byte(fmt.Sprintf("version: %d\nlayers:\n  - name: hud\n    space: iso\n", tc.version))
+			_, err := sceneformat.Parse(data)
+			if err == nil {
+				t.Fatal("Parse succeeded, want invalid space")
+			}
+			var le *loaderr.Error
+			if !errors.As(err, &le) {
+				t.Fatalf("error = %T, want *loaderr.Error", err)
+			}
+			want := "schema at " + tc.url
+			if !strings.Contains(le.Fix, want) {
+				t.Fatalf("fix = %q, want %q", le.Fix, want)
+			}
+			if strings.Contains(le.Fix, "docs/en/") {
+				t.Fatalf("fix points at repository path: %q", le.Fix)
+			}
+		})
+	}
+}
+
+func TestSceneValidationFixFallsBackToSceneDocs(t *testing.T) {
+	for name, data := range map[string]string{
+		"unsupported": "version: 99\nlayers:\n  - name: hud\n    space: iso\n",
+		"missing":     "layers:\n  - name: hud\n    space: iso\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := sceneformat.Parse([]byte(data))
+			if err == nil {
+				t.Fatal("Parse succeeded, want error")
+			}
+			var le *loaderr.Error
+			if !errors.As(err, &le) {
+				t.Fatalf("error = %T, want *loaderr.Error", err)
+			}
+			const want = "see https://nsgo.games/docs/scene/"
+			if !strings.Contains(le.Fix, want) {
+				t.Fatalf("fix = %q, want %q", le.Fix, want)
+			}
+			if strings.Contains(le.Fix, "docs/en/") {
+				t.Fatalf("fix points at repository path: %q", le.Fix)
+			}
+		})
+	}
+}
+
 func TestBuildErrors(t *testing.T) {
 	t.Run("missing_atlas", func(t *testing.T) {
 		doc := &sceneformat.SceneDoc{

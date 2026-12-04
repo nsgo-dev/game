@@ -25,7 +25,7 @@ const GridMapSchemaURL = "https://nsgo.games/schemas/gridmap.v1.json"
 // servers validate and complete grid map files automatically.
 const GridMapSchemaComment = "# yaml-language-server: $schema=" + GridMapSchemaURL
 
-const fixGridMapDoc = "correct the grid map document to match its version 1 schema in docs/en/world3d.md"
+const fixGridMapDoc = "correct the grid map document to match its version 1 schema in https://nsgo.games/docs/world3d/"
 
 // GridMapDoc is the root of a versioned YAML modular 3D grid map document
 // referencing a mesh library and placing tiles on an integer 3D lattice.

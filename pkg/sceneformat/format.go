@@ -55,6 +55,20 @@ const SchemaURLV4 = "https://nsgo.games/schemas/scene.v4.json"
 // SchemaCommentV4 is the first line Encode writes for a version 4 document, pointing a YAML language server at SchemaURLV4.
 const SchemaCommentV4 = "# yaml-language-server: $schema=" + SchemaURLV4
 
+// SchemaURLFor returns the published JSON Schema URL for a scene document version. Unknown versions return the newest schema URL.
+func SchemaURLFor(version int) string {
+	switch {
+	case version == 1:
+		return SchemaURL
+	case version == 2:
+		return SchemaURLV2
+	case version == 3:
+		return SchemaURLV3
+	default:
+		return SchemaURLV4
+	}
+}
+
 // SchemaCommentFor returns the first line Encode writes for a document of the given version: SchemaComment for version 1, SchemaCommentV2 for version 2, SchemaCommentV3 for version 3, and SchemaCommentV4 for version 4.
 func SchemaCommentFor(version int) string {
 	switch {
@@ -1466,20 +1480,29 @@ func ParseWith(data []byte, opts ParseOptions) (*SceneDoc, error) {
 			cne.File = opts.File
 			return nil, cne
 		}
-		return nil, loaderr.Locate(fieldError(err, data), opts.File, data, fixScene)
+		return nil, loaderr.Locate(fieldError(err, data), opts.File, data, sceneFix(data))
 	}
 	return doc, nil
 }
 
-// fixScene is the fix for a scene document error that has no more specific one.
-const fixScene = "correct the scene document to match its version's schema in docs/en/scene.md"
+// sceneFix points callers at the published schema for a document's declared version.
+func sceneFix(data []byte) string {
+	var header struct {
+		Version int `yaml:"version"`
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if dec.Decode(&header) == nil && header.Version >= MinVersion && header.Version <= CurrentVersion {
+		return fmt.Sprintf("correct the scene document to match its version's schema at %s", SchemaURLFor(header.Version))
+	}
+	return "correct the scene document to match its version's schema; see https://nsgo.games/docs/scene/"
+}
 
 // LocateError turns a *FieldError (such as one returned by Validate or Resolve) into a *loaderr.Error pointing at file and the 1-based line and column in data. Errors without a *FieldError are returned with file attached via loaderr.WithFile.
 func LocateError(err error, file string, data []byte) error {
 	if err == nil {
 		return nil
 	}
-	return loaderr.Locate(fieldError(err, data), file, data, fixScene)
+	return loaderr.Locate(fieldError(err, data), file, data, sceneFix(data))
 }
 
 // fieldError returns err as a *loaderr.Error about the field a *FieldError in its chain names, which wraps err, or err itself when it holds no FieldError.
@@ -1488,7 +1511,7 @@ func fieldError(err error, data []byte) error {
 	if !errors.As(err, &fe) {
 		return err
 	}
-	return &loaderr.Error{Field: fieldPath(data, fe.Path), Problem: fe.Error(), Fix: fixScene, Err: err}
+	return &loaderr.Error{Field: fieldPath(data, fe.Path), Problem: fe.Error(), Fix: sceneFix(data), Err: err}
 }
 
 // fieldPath writes steps, a FieldError's path, as loaderr.Path writes it: a step into a sequence of data is an index, any other a key. A step past what data holds is an index when it is a decimal number.

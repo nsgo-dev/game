@@ -52,7 +52,7 @@ func TilesetSchemaCommentFor(version int) string {
 const MaxTilesetTiles = 1 << 24
 
 // fixTilesetDoc is the fix for a tileset document error that has no more specific one.
-const fixTilesetDoc = "correct the tileset to match its schema in docs/en/tilemap.md"
+const fixTilesetDoc = "correct the tileset to match its schema in https://nsgo.games/docs/tilemap/"
 
 // TilesetDoc is a versioned YAML tileset (*.tileset.yaml): what each tile of one image or sprite atlas is, its custom properties, collision flags and shapes, physics layers, navigation layers, animation and terrain, defined once so that maps only place tiles. Tilemap.AddTilesetDoc builds it into a Tileset.
 //

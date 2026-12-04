@@ -139,7 +139,7 @@ type WorkshopMetadata struct {
 }
 
 const (
-	fixWorkshopMeta    = "correct workshop.yaml as docs/en/modding.md describes it"
+	fixWorkshopMeta    = "correct workshop.yaml as https://nsgo.games/docs/modding/ describes it"
 	fixWorkshopVersion = "set version: 1"
 )
 

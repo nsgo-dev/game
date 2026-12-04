@@ -40,7 +40,7 @@ const (
 )
 
 const (
-	fixMapEvent     = "write a map-event mapping with version: 1 and a pages list; docs/en/flow.md documents the format"
+	fixMapEvent     = "write a map-event mapping with version: 1 and a pages list; see https://nsgo.games/docs/flow/"
 	maxCommandDepth = 32
 )
 
@@ -429,7 +429,7 @@ func ParseCommands(data []byte) (CommandListDoc, error) {
 func ParseCommandsWith(data []byte, reg *CommandRegistry) (CommandListDoc, error) {
 	doc, err := parseCommandsDoc(data, reg)
 	if err != nil {
-		return CommandListDoc{}, loaderr.Locate(err, "", data, "write a command list mapping with version: 1 and a commands list; docs/en/flow.md documents the format")
+		return CommandListDoc{}, loaderr.Locate(err, "", data, "write a command list mapping with version: 1 and a commands list; see https://nsgo.games/docs/flow/")
 	}
 	return doc, nil
 }

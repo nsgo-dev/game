@@ -21,7 +21,7 @@ import (
 // EffectFormatVersion is the current schema version of an effect file, written by MarshalEffectYAML and required by UnmarshalEffectYAML.
 const EffectFormatVersion = 1
 
-const fixEffect = "correct the effect file as docs/en/particles.md describes it"
+const fixEffect = "correct the effect file as https://nsgo.games/docs/particles/ describes it"
 
 // EffectParamType names the type of an effect parameter.
 type EffectParamType string

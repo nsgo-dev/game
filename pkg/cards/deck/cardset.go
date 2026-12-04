@@ -80,7 +80,7 @@ func ParseCardSet(data []byte) (*CardSet, error) {
 }
 
 // fixCardSetDoc is the fix a load error suggests when the error names none of its own.
-const fixCardSetDoc = "correct the card set to match its version 1 schema in docs/en/formats.md"
+const fixCardSetDoc = "correct the card set to match its version 1 schema in https://nsgo.games/docs/formats/"
 
 func parseCardSet(data []byte) (*CardSet, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
