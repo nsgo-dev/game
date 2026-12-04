@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 
@@ -23,6 +24,46 @@ import (
 )
 
 const maxCSGCacheEntries = 128
+
+// csgError is an error found while evaluating a CSG subtree, at the field rel leads to from the subtree's root object, such as ["children", "0", "csg"]. Build and BakeCSG turn it into a *sceneformat.FieldError at the field's document path with locateCSGError.
+type csgError struct {
+	rel []string
+	err error
+}
+
+func (e *csgError) Error() string { return e.err.Error() }
+func (e *csgError) Unwrap() error { return e.err }
+
+// csgAt returns rel followed by steps, in a slice of its own.
+func csgAt(rel []string, steps ...string) []string {
+	return append(slices.Clone(rel), steps...)
+}
+
+// locateCSGError returns err with a *csgError in it replaced by a *sceneformat.FieldError at the CSG root object's document path root followed by the error's relative path, so a tool can point at the field. A nil root (the object is not in the document) drops the path and keeps the message.
+func locateCSGError(err error, root []string) error {
+	var ce *csgError
+	if !errors.As(err, &ce) {
+		return err
+	}
+	if root == nil {
+		return ce.err
+	}
+	return &sceneformat.FieldError{Path: append(slices.Clone(root), ce.rel...), Err: ce.err}
+}
+
+// objectDocPath returns the document path of target among objs, the sequence at base (such as ["layers", "0", "objects"]), or nil when target is not one of objs or their descendants.
+func objectDocPath(base []string, objs []sceneformat.ObjectDoc, target *sceneformat.ObjectDoc) []string {
+	for i := range objs {
+		p := csgAt(base, strconv.Itoa(i))
+		if &objs[i] == target {
+			return p
+		}
+		if found := objectDocPath(csgAt(p, "children"), objs[i].Children, target); found != nil {
+			return found
+		}
+	}
+	return nil
+}
 
 type csgCacheEntry struct {
 	result    csg.Result
@@ -182,7 +223,7 @@ func (b *builder) evaluateCSG(o *sceneformat.ObjectDoc, n *scene3d.Node) ([32]by
 		meshes: make(map[*sceneformat.ObjectDoc]render3d.Mesh),
 	}
 	h := sha256.New()
-	if err := b.hashCSGSubtree(h, o, n, "", prep); err != nil {
+	if err := b.hashCSGSubtree(h, o, nil, n, "", prep); err != nil {
 		return [32]byte{}, csgCacheEntry{}, err
 	}
 	var key [32]byte
@@ -196,7 +237,7 @@ func (b *builder) evaluateCSG(o *sceneformat.ObjectDoc, n *scene3d.Node) ([32]by
 		return key, cached, nil
 	}
 
-	solid, err := b.evalCSGNode(o, "", prep)
+	solid, err := b.evalCSGNode(o, nil, "", prep)
 	if err != nil {
 		return [32]byte{}, csgCacheEntry{}, err
 	}
@@ -247,7 +288,8 @@ func writeBoolHash(h interface{ Write([]byte) (int, error) }, v bool) {
 	}
 }
 
-func (b *builder) hashCSGSubtree(h interface{ Write([]byte) (int, error) }, o *sceneformat.ObjectDoc, n *scene3d.Node, inheritedMat string, prep *csgEvalPrep) error {
+// hashCSGSubtree hashes the CSG subtree at o, which rel leads to from the root CSG object, and resolves its Path3D curves and mesh files into prep.
+func (b *builder) hashCSGSubtree(h interface{ Write([]byte) (int, error) }, o *sceneformat.ObjectDoc, rel []string, n *scene3d.Node, inheritedMat string, prep *csgEvalPrep) error {
 	if o.CSG == nil {
 		return nil
 	}
@@ -289,7 +331,7 @@ func (b *builder) hashCSGSubtree(h interface{ Write([]byte) (int, error) }, o *s
 	if c.Shape == "polygon" && c.Mode == "path" {
 		curve, err := b.resolveCSGPath(o, n, c.Path)
 		if err != nil {
-			return err
+			return &csgError{rel: csgAt(rel, "csg", "path"), err: err}
 		}
 		prep.curves[o] = curve
 		writeBoolHash(h, curve.closed)
@@ -307,7 +349,7 @@ func (b *builder) hashCSGSubtree(h interface{ Write([]byte) (int, error) }, o *s
 	if c.Shape == "mesh" {
 		m, err := b.loadCSGMesh(c.Mesh)
 		if err != nil {
-			return err
+			return &csgError{rel: csgAt(rel, "csg", "mesh"), err: err}
 		}
 		prep.meshes[o] = m
 		writeUint32Hash(h, uint32(len(m.Positions)))
@@ -339,14 +381,15 @@ func (b *builder) hashCSGSubtree(h interface{ Write([]byte) (int, error) }, o *s
 		for _, v := range []float32{tr.Pos.X, tr.Pos.Y, tr.Pos.Z, tr.Rot.X, tr.Rot.Y, tr.Rot.Z, tr.Rot.W, tr.Scale.X, tr.Scale.Y, tr.Scale.Z} {
 			writeFloat32Hash(h, v)
 		}
-		if err := b.hashCSGSubtree(h, ch, b.built.Objects[ch.ID], matPath, prep); err != nil {
+		if err := b.hashCSGSubtree(h, ch, csgAt(rel, "children", strconv.Itoa(i)), b.built.Objects[ch.ID], matPath, prep); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (b *builder) evalCSGNode(o *sceneformat.ObjectDoc, inheritedMat string, prep *csgEvalPrep) (*csg.Solid, error) {
+// evalCSGNode evaluates the CSG subtree at o, which rel leads to from the root CSG object.
+func (b *builder) evalCSGNode(o *sceneformat.ObjectDoc, rel []string, inheritedMat string, prep *csgEvalPrep) (*csg.Solid, error) {
 	c := o.CSG
 	matPath := o.Material
 	if matPath == "" {
@@ -355,7 +398,7 @@ func (b *builder) evalCSGNode(o *sceneformat.ObjectDoc, inheritedMat string, pre
 	if c.Shape != "" {
 		solid, err := b.evalCSGShape(o, prep)
 		if err != nil {
-			return nil, fmt.Errorf("csg shape %q: %w", o.ID, err)
+			return nil, &csgError{rel: csgAt(rel, "csg"), err: fmt.Errorf("csg shape %q: %w", o.ID, err)}
 		}
 		return solid.WithMaterial(prep.materialID(matPath)), nil
 	}
@@ -365,7 +408,8 @@ func (b *builder) evalCSGNode(o *sceneformat.ObjectDoc, inheritedMat string, pre
 		if ch.CSG == nil {
 			continue
 		}
-		childSolid, err := b.evalCSGNode(ch, matPath, prep)
+		chRel := csgAt(rel, "children", strconv.Itoa(i))
+		childSolid, err := b.evalCSGNode(ch, chRel, matPath, prep)
 		if err != nil {
 			return nil, err
 		}
@@ -378,13 +422,13 @@ func (b *builder) evalCSGNode(o *sceneformat.ObjectDoc, inheritedMat string, pre
 		if ch.CSG.Op != "" {
 			parsed, err := csg.ParseOp(ch.CSG.Op)
 			if err != nil {
-				return nil, err
+				return nil, &csgError{rel: csgAt(chRel, "csg", "op"), err: err}
 			}
 			op = parsed
 		}
 		next, err := csg.Apply(op, acc, childSolid)
 		if err != nil {
-			return nil, fmt.Errorf("csg combine %q (%s): %w", ch.ID, op, err)
+			return nil, &csgError{rel: csgAt(chRel, "csg"), err: fmt.Errorf("csg combine %q (%s): %w", ch.ID, op, err)}
 		}
 		acc = next
 	}
@@ -591,7 +635,12 @@ func BakeCSG(doc *sceneformat.SceneDoc, objectID string, models ModelResolver) (
 	b.initCSGIndex(doc)
 	_, entry, err := b.evaluateCSG(target, nodes.Objects[target.ID])
 	if err != nil {
-		return nil, 0, err
+		for li := range doc.Layers {
+			if p := objectDocPath([]string{"layers", strconv.Itoa(li), "objects"}, doc.Layers[li].Objects, target); p != nil {
+				return nil, 0, locateCSGError(err, p)
+			}
+		}
+		return nil, 0, locateCSGError(err, nil)
 	}
 	triCount := len(entry.result.Mesh.Indices) / 3
 	if triCount == 0 {

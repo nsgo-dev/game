@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/game/internal/csgpoly"
 	"github.com/nsgo-dev/game/internal/yamlzero"
 	"github.com/nsgo-dev/game/pkg/expr"
 	"github.com/nsgo-dev/game/pkg/flow"
@@ -802,7 +803,7 @@ type CSGDoc struct {
 	Segments int `yaml:"segments,omitempty" schema:"minimum=0"`
 	// Rings is the optional ring count for sphere, capsule or torus shapes; 0 uses the shape default.
 	Rings int `yaml:"rings,omitempty" schema:"minimum=0"`
-	// Points are the 2D XY cross-section vertices for a "polygon" shape; at least three finite points.
+	// Points are the 2D XY cross-section vertices for a "polygon" shape: at least three finite points forming a simple outline with non-zero area whose edges do not cross or touch; in "spin" mode every point has X >= 0 and at least one has X > 0.
 	Points [][2]float32 `yaml:"points,omitempty"`
 	// Mode selects how a "polygon" shape is extruded: "depth" (default), "spin" or "path".
 	Mode string `yaml:"mode,omitempty" schema:"enum=depth|spin|path"`
@@ -2457,6 +2458,9 @@ func validateCSG(p []string, where string, o *ObjectDoc) error {
 		if len(c.Points) < 3 {
 			return fieldErr(at(p, "csg", "points"), "sceneformat: %s CSG polygon requires at least 3 points", where)
 		}
+		if err := validateCSGOutline(p, where, c); err != nil {
+			return err
+		}
 		switch c.Mode {
 		case "", "depth":
 			if c.Depth <= 0 {
@@ -2477,6 +2481,25 @@ func validateCSG(p []string, where string, o *ObjectDoc) error {
 		return fieldErr(at(p, "csg", "shape"), "sceneformat: %s CSG shape %q is unsupported", where, c.Shape)
 	}
 	return nil
+}
+
+// validateCSGOutline checks a polygon's points with the rules pkg/world3d/csg builds it by (internal/csgpoly): a simple outline with non-zero area that does not cross itself, and in spin mode every point at X >= 0 with one at X > 0. A rule about one point is reported at that point, any other at points.
+func validateCSGOutline(p []string, where string, c *CSGDoc) error {
+	outline := make([]csgpoly.Point, len(c.Points))
+	for i, pt := range c.Points {
+		outline[i] = csgpoly.Point{X: float64(pt[0]), Y: float64(pt[1])}
+	}
+	_, perr := csgpoly.Normalize(outline)
+	if perr == nil && c.Mode == "spin" {
+		perr = csgpoly.CheckSpin(outline)
+	}
+	if perr == nil {
+		return nil
+	}
+	if perr.Index >= 0 {
+		return fieldErr(at(p, "csg", "points", strconv.Itoa(perr.Index)), "sceneformat: %s CSG %s", where, perr.Reason)
+	}
+	return fieldErr(at(p, "csg", "points"), "sceneformat: %s CSG %s", where, perr.Reason)
 }
 
 // validateCSGChildren checks that a CSG combiner has children to combine and a CSG primitive has none. It runs on objects in the document only: an override replaces an instanced object's csg but not its children, so validateCSG cannot see them.

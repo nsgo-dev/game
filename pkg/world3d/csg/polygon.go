@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/nsgo-dev/game/internal/csgpoly"
 	"github.com/nsgo-dev/game/pkg/math3d"
 )
 
@@ -70,7 +71,6 @@ const (
 	maxSpinSides     = 256
 	defaultPathSteps = 16
 	maxPathSteps     = 512
-	maxPolygonPoints = 2048
 )
 
 // Polygon describes a 2D cross-section polygon extruded by depth, spun around Y,
@@ -98,7 +98,7 @@ type Polygon struct {
 
 // Build constructs a closed Solid from p.
 func (p Polygon) Build() (*Solid, error) {
-	pts, err := normalizePolygon2D(p.Points)
+	pts, err := normalizePolygon(p.Points, p.Mode)
 	if err != nil {
 		return nil, err
 	}
@@ -118,99 +118,58 @@ func (p Polygon) Build() (*Solid, error) {
 	}
 }
 
-// normalizePolygon2D validates, deduplicates consecutive points, rejects
-// self-intersections, and ensures counter-clockwise winding in the XY plane.
-func normalizePolygon2D(in []math3d.Vec2) ([]v2, error) {
-	if len(in) < 3 {
-		return nil, fmt.Errorf("%w: polygon requires at least 3 points", ErrInvalidInput)
+// ValidatePolygon checks that points form an outline Polygon.Build accepts for mode: a simple polygon of 3 to 2048 finite points with non-zero area that does not cross or touch itself, and for PolygonSpin every point at X >= 0 with at least one at X > 0. It does not build the solid, so it does not check the parameters other than the outline. An error about one point is a *PolygonPointError naming it; every error wraps ErrInvalidInput, or ErrComplexityLimit for too many points.
+func ValidatePolygon(points []math3d.Vec2, mode PolygonMode) error {
+	_, err := normalizePolygon(points, mode)
+	return err
+}
+
+// PolygonPointError reports the outline point at Index that breaks a Polygon rule. It wraps ErrInvalidInput.
+type PolygonPointError struct {
+	// Index is the point's index in Polygon.Points.
+	Index int
+	// Reason describes the broken rule.
+	Reason string
+}
+
+// Error returns the error's message.
+func (e *PolygonPointError) Error() string { return ErrInvalidInput.Error() + ": " + e.Reason }
+
+// Unwrap returns ErrInvalidInput.
+func (e *PolygonPointError) Unwrap() error { return ErrInvalidInput }
+
+// polygonError turns a broken csgpoly rule into this package's error.
+func polygonError(e *csgpoly.Error) error {
+	switch {
+	case e.TooComplex:
+		return fmt.Errorf("%w: %s", ErrComplexityLimit, e.Reason)
+	case e.Index >= 0:
+		return &PolygonPointError{Index: e.Index, Reason: e.Reason}
+	default:
+		return fmt.Errorf("%w: %s", ErrInvalidInput, e.Reason)
 	}
-	if len(in) > maxPolygonPoints {
-		return nil, fmt.Errorf("%w: polygon has %d points (max %d)", ErrComplexityLimit, len(in), maxPolygonPoints)
-	}
-	pts := make([]v2, 0, len(in))
+}
+
+// normalizePolygon validates the outline in for mode with the rules in internal/csgpoly, which sceneformat also applies, deduplicates consecutive points and returns them counter-clockwise in the XY plane.
+func normalizePolygon(in []math3d.Vec2, mode PolygonMode) ([]v2, error) {
+	outline := make([]csgpoly.Point, len(in))
 	for i, p := range in {
-		if !isFinite32(p.X) || !isFinite32(p.Y) {
-			return nil, fmt.Errorf("%w: polygon point %d is not finite", ErrInvalidInput, i)
-		}
-		q := v2From32(p)
-		if len(pts) > 0 {
-			dx, dy := q.x-pts[len(pts)-1].x, q.y-pts[len(pts)-1].y
-			if dx*dx+dy*dy <= 1e-12 {
-				continue
-			}
-		}
-		pts = append(pts, q)
+		outline[i] = csgpoly.Point{X: float64(p.X), Y: float64(p.Y)}
 	}
-	for len(pts) >= 2 {
-		dx, dy := pts[0].x-pts[len(pts)-1].x, pts[0].y-pts[len(pts)-1].y
-		if dx*dx+dy*dy <= 1e-12 {
-			pts = pts[:len(pts)-1]
-		} else {
-			break
+	norm, perr := csgpoly.Normalize(outline)
+	if perr != nil {
+		return nil, polygonError(perr)
+	}
+	if mode == PolygonSpin {
+		if perr := csgpoly.CheckSpin(outline); perr != nil {
+			return nil, polygonError(perr)
 		}
 	}
-	if len(pts) < 3 {
-		return nil, fmt.Errorf("%w: polygon has fewer than 3 distinct points", ErrInvalidInput)
-	}
-	var area2 float64
-	for i := range pts {
-		j := (i + 1) % len(pts)
-		area2 += pts[i].x*pts[j].y - pts[j].x*pts[i].y
-	}
-	if !isFinite64(area2) || math.Abs(area2) <= 1e-10 {
-		return nil, fmt.Errorf("%w: polygon has zero area", ErrInvalidInput)
-	}
-	if hasSelfIntersection2D(pts) {
-		return nil, fmt.Errorf("%w: polygon is self-intersecting", ErrInvalidInput)
-	}
-	if area2 < 0 {
-		slices.Reverse(pts)
+	pts := make([]v2, len(norm))
+	for i, p := range norm {
+		pts[i] = v2{p.X, p.Y}
 	}
 	return pts, nil
-}
-
-func segmentsIntersect2D(a, b, c, d v2) bool {
-	if max(a.x, b.x) < min(c.x, d.x)-1e-9 || max(c.x, d.x) < min(a.x, b.x)-1e-9 ||
-		max(a.y, b.y) < min(c.y, d.y)-1e-9 || max(c.y, d.y) < min(a.y, b.y)-1e-9 {
-		return false
-	}
-	d1 := cross2D(a, b, c)
-	d2 := cross2D(a, b, d)
-	d3 := cross2D(c, d, a)
-	d4 := cross2D(c, d, b)
-	const eps = 1e-9
-	if ((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) &&
-		((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps)) {
-		return true
-	}
-	onSeg := func(p, q, r v2) bool {
-		return r.x >= min(p.x, q.x)-eps && r.x <= max(p.x, q.x)+eps &&
-			r.y >= min(p.y, q.y)-eps && r.y <= max(p.y, q.y)+eps
-	}
-	return (math.Abs(d1) <= eps && onSeg(a, b, c)) ||
-		(math.Abs(d2) <= eps && onSeg(a, b, d)) ||
-		(math.Abs(d3) <= eps && onSeg(c, d, a)) ||
-		(math.Abs(d4) <= eps && onSeg(c, d, b))
-}
-
-func hasSelfIntersection2D(pts []v2) bool {
-	n := len(pts)
-	if n < 4 {
-		return false
-	}
-	for i := range n {
-		a, b := pts[i], pts[(i+1)%n]
-		for j := i + 2; j < n; j++ {
-			if i == 0 && j == n-1 {
-				continue
-			}
-			c, d := pts[j], pts[(j+1)%n]
-			if segmentsIntersect2D(a, b, c, d) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func cross2D(a, b, c v2) float64 {
@@ -389,20 +348,7 @@ func extrudeSpin(pts []v2, tris [][3]int, spinDegrees float32, spinSides int) (*
 	if !isFinite64(deg) || deg <= 0 || deg > 360 {
 		return nil, fmt.Errorf("%w: polygon spinDegrees %v must be in (0, 360]", ErrInvalidInput, spinDegrees)
 	}
-	// Require the profile to stay on one side of the Y spin axis (x >= 0) to avoid self-intersection.
-	const axisTol = 1e-7
-	hasPos := false
-	for _, p := range pts {
-		if p.x < -axisTol {
-			return nil, fmt.Errorf("%w: polygon spin requires all points to have X >= 0", ErrInvalidInput)
-		}
-		if p.x > axisTol {
-			hasPos = true
-		}
-	}
-	if !hasPos {
-		return nil, fmt.Errorf("%w: polygon spin requires points with X > 0", ErrInvalidInput)
-	}
+	// normalizePolygon has checked that the profile stays on one side of the Y spin axis (x >= 0), which keeps the revolved solid from intersecting itself.
 
 	sides := spinSides
 	if sides <= 0 {
@@ -430,7 +376,7 @@ func extrudeSpin(pts []v2, tris [][3]int, spinDegrees float32, spinSides int) (*
 			step = 0
 		}
 		x := p.x
-		if x < axisTol {
+		if x < csgpoly.AxisTolerance {
 			x = 0
 		}
 		theta := radTotal * float64(step) / float64(sides)

@@ -7,6 +7,7 @@ import (
 	"image"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/gltf"
@@ -193,6 +194,7 @@ func BuildWith(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelReso
 		var objErr error
 		sceneformat.WalkObjects(l.Objects, func(o, parentObj *sceneformat.ObjectDoc) bool {
 			if err := b.object(o, parentObj, nodes.Objects[o.ID]); err != nil {
+				err = locateCSGError(err, objectDocPath([]string{"layers", strconv.Itoa(li), "objects"}, l.Objects, o))
 				objErr = fmt.Errorf("scenemodel: layer %q object %q: %w", l.Name, o.ID, err)
 				return false
 			}

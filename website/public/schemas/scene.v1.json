@@ -289,7 +289,7 @@
           "maximum": 9223372036854776000
         },
         "points": {
-          "description": "Points are the 2D XY cross-section vertices for a \"polygon\" shape; at least three finite points.",
+          "description": "Points are the 2D XY cross-section vertices for a \"polygon\" shape: at least three finite points forming a simple outline with non-zero area whose edges do not cross or touch; in \"spin\" mode every point has X >= 0 and at least one has X > 0.",
           "type": "array",
           "items": {
             "type": "array",
