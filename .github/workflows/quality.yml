@@ -1,6 +1,6 @@
 name: Quality
 
-# Runs rendering golden tests, performance baseline checks, input recordings, WebAssembly and mobile (Android AAB / iOS IPA) size budget enforcement, web startup budget enforcement, and fuzz smoke tests.
+# Runs rendering golden tests, performance baseline checks, input recordings, WebAssembly and mobile (Android AAB / iOS IPA) size budget enforcement, the iOS build and vet (on the same Mac as the IPA budget, which runs on main only), web startup budget enforcement, and fuzz smoke tests sharded over four VMs.
 on:
   push:
     branches:
@@ -407,11 +407,10 @@ jobs:
             go tool game size -kind aab -budget benchmarks/android-aab-budget.json -markdown "$aab" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
+  # The Mac job vets the ios and ios_simulator targets on every event, and on main and manual runs then builds the IPA, which reuses the ios packages the vet compiled, so check.yml needs no Mac of its own.
   ios-size-budget:
-    name: iOS IPA size budget
+    name: iOS vet and IPA size budget
     needs: scope
-    # Runs on main and on manual runs only, to keep pull requests off Depot's few macOS runners; the required job below accepts its skip on a pull request.
-    if: github.event_name != 'pull_request'
     runs-on: depot-macos-15
     timeout-minutes: 20
     steps:
@@ -428,8 +427,13 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
-      - name: Build iOS IPA and check size budget
+      - name: Build and vet iOS
         if: needs.scope.outputs.full == 'true'
+        # iOS builds need cgo against Xcode's SDKs, which Linux has none of, so this Mac vets iOS while check.yml vets every other target on Linux.
+        run: go tool nsgo check -target ios,ios_simulator
+      - name: Build iOS IPA and check size budget
+        # Runs on main and on manual runs only, so a pull request's one Mac only vets; a vet failure still reports the budget.
+        if: needs.scope.outputs.full == 'true' && github.event_name != 'pull_request' && !cancelled()
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -524,11 +528,78 @@ jobs:
           bunx --bun --package=playwright@1.65.1 node tools/startupcheck/measure-web.mjs "$web_dir" benchmarks/startup-budget.json > "$measured"
           go run ./tools/startupcheck -budget benchmarks/startup-budget.json -measured "$measured" -markdown | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # Each leg fuzzes its share of the file loaders one target at a time for 10 s, so every target gets the same run as on a single VM; the legs are balanced by measured step time, and each package stays in one leg so its fuzz binary compiles once. internal/repocheck's TestQualityFuzzTargets checks that every listed target exists and none is listed twice.
   fuzz:
-    name: Fuzz file loaders
+    name: Fuzz file loaders (${{ matrix.leg }})
     needs: scope
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: 1/4
+            targets: |
+              pkg/sprite FuzzLoadAtlas
+              pkg/tilemap FuzzLoadTiled
+              pkg/tilemap FuzzLoadTiledTMX
+              pkg/tilemap FuzzLoadTiledCompressed
+              pkg/tilemap FuzzLoadLDtk
+              pkg/tilemap FuzzParseTiledWorld
+              pkg/tilemap FuzzDecodeChunk
+              pkg/replay FuzzDecode
+              pkg/modding FuzzParseManifest
+              pkg/text FuzzLoadSDFFont
+              pkg/text FuzzLoadBMFont
+              pkg/fog FuzzUnmarshalJSON
+              pkg/framedata FuzzParse
+          - leg: 2/4
+            targets: |
+              pkg/bullets FuzzParse
+              pkg/cards FuzzParseBoardDoc
+              pkg/procgen FuzzParseRules
+              pkg/tooling/bench FuzzDecode
+              pkg/tooling/assetcheck FuzzCheckScene
+              pkg/tooling/assetcheck FuzzCheckTiledMap
+              pkg/online/netplay FuzzDecodeHello
+              pkg/online/netplay FuzzDecodeServerHandshake
+              pkg/online/netplay FuzzRelayTransportIngest
+              pkg/online/netplay FuzzReadWSFrame
+              pkg/online/netplay FuzzParseSealed
+              pkg/online/accounts/authtoken FuzzVerify
+              pkg/online/liveops FuzzDecodeCloudSave
+          - leg: 3/4
+            targets: |
+              pkg/gltf FuzzLoad
+              pkg/ktx2 FuzzDecodeKTX2
+              pkg/render3d FuzzDecodeHDR
+              pkg/render3d FuzzDecodeCubemapHDR
+              pkg/render3d FuzzParseLightProbeGrid
+              pkg/tooling/audioconv FuzzDecodeWAV
+              pkg/anim3d FuzzLoadEventsFromGLTFExtras
+              pkg/anim3d FuzzLoadEventsSidecar
+              pkg/world3d FuzzLoadMeshLibraryFromGLTF
+              pkg/world3d FuzzParseGridMap
+              pkg/world3d FuzzParseTerrain
+              pkg/world3d FuzzParseFoliage
+              pkg/gameui FuzzParseScreen
+              pkg/save FuzzStoreLoad
+          - leg: 4/4
+            targets: |
+              pkg/l10n FuzzParseYAML
+              pkg/l10n FuzzCatalogLoadJSON
+              pkg/input FuzzParseTouchLayout
+              pkg/ai FuzzParseBehaviorTree
+              pkg/ai FuzzParseGOAP
+              pkg/ai FuzzParseUtility
+              pkg/dialogue FuzzParseYarn
+              pkg/voxel FuzzParse
+              pkg/tooling/hotreload FuzzParseMaterialRoundTrip
+              pkg/animclip FuzzParseStateMachine
+              pkg/sceneformat FuzzParseConflict
+              pkg/tooling/playtest FuzzParseConfig
+              pkg/tooling/playtest FuzzParseReport
+              pkg/entities FuzzLoadWorld
     steps:
       - name: Check out
         if: needs.scope.outputs.full == 'true'
@@ -542,168 +613,20 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
-      - name: Fuzz LoadAtlas
+      - name: Fuzz this leg's targets
         if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/sprite -- -run=^$ -fuzz=^FuzzLoadAtlas$ -fuzztime=10s
-      - name: Fuzz LoadTiled
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/tilemap -- -run=^$ -fuzz=^FuzzLoadTiled$ -fuzztime=10s
-      - name: Fuzz LoadTiled TMX
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/tilemap -- -run=^$ -fuzz=^FuzzLoadTiledTMX$ -fuzztime=10s
-      - name: Fuzz LoadTiled compressed data
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/tilemap -- -run=^$ -fuzz=^FuzzLoadTiledCompressed$ -fuzztime=10s
-      - name: Fuzz LoadLDtk
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/tilemap -- -run=^$ -fuzz=^FuzzLoadLDtk$ -fuzztime=10s
-      - name: Fuzz replay Decode
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/replay -- -run=^$ -fuzz=^FuzzDecode$ -fuzztime=10s
-      - name: Fuzz ParseManifest
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/modding -- -run=^$ -fuzz=^FuzzParseManifest$ -fuzztime=10s
-      - name: Fuzz LoadSDFFont
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/text -- -run=^$ -fuzz=^FuzzLoadSDFFont$ -fuzztime=10s
-      - name: Fuzz LoadBMFont
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/text -- -run=^$ -fuzz=^FuzzLoadBMFont$ -fuzztime=10s
-      - name: Fuzz fog snapshots
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/fog -- -run=^$ -fuzz=^FuzzUnmarshalJSON$ -fuzztime=10s
-      - name: Fuzz framedata Parse
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/framedata -- -run=^$ -fuzz=^FuzzParse$ -fuzztime=10s
-      - name: Fuzz bullet pattern Parse
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/bullets -- -run=^$ -fuzz=^FuzzParse$ -fuzztime=10s
-      - name: Fuzz ParseBoardDoc
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/cards -- -run=^$ -fuzz=^FuzzParseBoardDoc$ -fuzztime=10s
-      - name: Fuzz ParseRules
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/procgen -- -run=^$ -fuzz=^FuzzParseRules$ -fuzztime=10s
-      - name: Fuzz bench baseline Decode
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/tooling/bench -- -run=^$ -fuzz=^FuzzDecode$ -fuzztime=10s
-      - name: Fuzz game check on scenes
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/tooling/assetcheck -- -run=^$ -fuzz=^FuzzCheckScene$ -fuzztime=10s
-      - name: Fuzz game check on Tiled maps
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/tooling/assetcheck -- -run=^$ -fuzz=^FuzzCheckTiledMap$ -fuzztime=10s
-      - name: Fuzz glTF Load
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/gltf -- -run=^$ -fuzz=^FuzzLoad$ -fuzztime=10s
-      - name: Fuzz DecodeKTX2
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/ktx2 -- -run=^$ -fuzz=^FuzzDecodeKTX2$ -fuzztime=10s
-      - name: Fuzz DecodeHDR
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/render3d -- -run=^$ -fuzz=^FuzzDecodeHDR$ -fuzztime=10s
-      - name: Fuzz DecodeWAV
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/tooling/audioconv -- -run=^$ -fuzz=^FuzzDecodeWAV$ -fuzztime=10s
-      - name: Fuzz netplay hello decoder
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/online/netplay -- -run=^$ -fuzz=^FuzzDecodeHello$ -fuzztime=10s
-      - name: Fuzz netplay server handshake decoder
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/online/netplay -- -run=^$ -fuzz=^FuzzDecodeServerHandshake$ -fuzztime=10s
-      - name: Fuzz netplay relay transport
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/online/netplay -- -run=^$ -fuzz=^FuzzRelayTransportIngest$ -fuzztime=10s
-      - name: Fuzz account token verification
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/online/accounts/authtoken -- -run=^$ -fuzz=^FuzzVerify$ -fuzztime=10s
-      - name: Fuzz cloud save decode
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/online/liveops -- -run=^$ -fuzz=^FuzzDecodeCloudSave$ -fuzztime=10s
-      - name: Fuzz ParseTiledWorld
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/tilemap -- -run=^$ -fuzz=^FuzzParseTiledWorld$ -fuzztime=10s
-      - name: Fuzz DecodeChunk
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/tilemap -- -run=^$ -fuzz=^FuzzDecodeChunk$ -fuzztime=10s
-      - name: Fuzz DecodeCubemapHDR
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/render3d -- -run=^$ -fuzz=^FuzzDecodeCubemapHDR$ -fuzztime=10s
-      - name: Fuzz ParseLightProbeGrid
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/render3d -- -run=^$ -fuzz=^FuzzParseLightProbeGrid$ -fuzztime=10s
-      - name: Fuzz LoadEventsFromGLTFExtras
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/anim3d -- -run=^$ -fuzz=^FuzzLoadEventsFromGLTFExtras$ -fuzztime=10s
-      - name: Fuzz LoadEventsSidecar
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/anim3d -- -run=^$ -fuzz=^FuzzLoadEventsSidecar$ -fuzztime=10s
-      - name: Fuzz LoadMeshLibraryFromGLTF
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/world3d -- -run=^$ -fuzz=^FuzzLoadMeshLibraryFromGLTF$ -fuzztime=10s
-      - name: Fuzz ParseGridMap
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/world3d -- -run=^$ -fuzz=^FuzzParseGridMap$ -fuzztime=10s
-      - name: Fuzz ParseTerrain
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/world3d -- -run=^$ -fuzz=^FuzzParseTerrain$ -fuzztime=10s
-      - name: Fuzz ParseFoliage
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/world3d -- -run=^$ -fuzz=^FuzzParseFoliage$ -fuzztime=10s
-      - name: Fuzz l10n ParseYAML
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/l10n -- -run=^$ -fuzz=^FuzzParseYAML$ -fuzztime=10s
-      - name: Fuzz l10n Catalog LoadJSON
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/l10n -- -run=^$ -fuzz=^FuzzCatalogLoadJSON$ -fuzztime=10s
-      - name: Fuzz ParseTouchLayout
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/input -- -run=^$ -fuzz=^FuzzParseTouchLayout$ -fuzztime=10s
-      - name: Fuzz ParseScreen
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/gameui -- -run=^$ -fuzz=^FuzzParseScreen$ -fuzztime=10s
-      - name: Fuzz ParseBehaviorTree
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/ai -- -run=^$ -fuzz=^FuzzParseBehaviorTree$ -fuzztime=10s
-      - name: Fuzz ParseGOAP
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/ai -- -run=^$ -fuzz=^FuzzParseGOAP$ -fuzztime=10s
-      - name: Fuzz ParseUtility
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/ai -- -run=^$ -fuzz=^FuzzParseUtility$ -fuzztime=10s
-      - name: Fuzz ParseYarn
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/dialogue -- -run=^$ -fuzz=^FuzzParseYarn$ -fuzztime=10s
-      - name: Fuzz voxel Parse
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/voxel -- -run=^$ -fuzz=^FuzzParse$ -fuzztime=10s
-      - name: Fuzz ParseMaterial
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/tooling/hotreload -- -run=^$ -fuzz=^FuzzParseMaterialRoundTrip$ -fuzztime=10s
-      - name: Fuzz ParseStateMachine
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/animclip -- -run=^$ -fuzz=^FuzzParseStateMachine$ -fuzztime=10s
-      - name: Fuzz ParseConflict
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/sceneformat -- -run=^$ -fuzz=^FuzzParseConflict$ -fuzztime=10s
-      - name: Fuzz playtest ParseConfig
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/tooling/playtest -- -run=^$ -fuzz=^FuzzParseConfig$ -fuzztime=10s
-      - name: Fuzz playtest ParseReport
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/tooling/playtest -- -run=^$ -fuzz=^FuzzParseReport$ -fuzztime=10s
-      - name: Fuzz save Store Load
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/save -- -run=^$ -fuzz=^FuzzStoreLoad$ -fuzztime=10s
-      - name: Fuzz entities LoadWorld
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/entities -- -run=^$ -fuzz=^FuzzLoadWorld$ -fuzztime=10s
-      - name: Fuzz netplay readWSFrame
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/online/netplay -- -run=^$ -fuzz=^FuzzReadWSFrame$ -fuzztime=10s
-      - name: Fuzz netplay parseSealed
-        if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo test ./pkg/online/netplay -- -run=^$ -fuzz=^FuzzParseSealed$ -fuzztime=10s
+        env:
+          TARGETS: ${{ matrix.targets }}
+        # A failing target is reported and the leg goes on, so one failure does not hide the rest of the leg.
+        run: |
+          set -euo pipefail
+          while read -r pkg target; do
+            [ -n "$pkg" ] || continue
+            echo "::group::$pkg $target"
+            go tool nsgo test "./$pkg" -- -run='^$' -fuzz="^${target}\$" -fuzztime=10s || { echo "::error::fuzz $pkg $target failed"; failed=1; }
+            echo ::endgroup::
+          done <<<"$TARGETS"
+          exit "${failed:-0}"
 
   # The one check to require for this workflow: it fails unless the classifier and every lane above passed, so branch protection needs only this check. A superseded run must stay cancelled instead of turning its required check into a misleading failure.
   required:
@@ -716,15 +639,11 @@ jobs:
       - name: Require every lane to pass
         env:
           NEEDS: ${{ toJson(needs) }}
-          EVENT: ${{ github.event_name }}
         run: |
-          # Every lane this workflow carries must have succeeded; a skip is a failure, because only the classifier decides what skips, except for the main-only macOS lane on a pull request.
+          # Every lane this workflow carries must have succeeded; a skip is a failure, because only the classifier decides what skips.
           failed=0
           while IFS= read -r lane; do
             echo "$lane"
-            if [ "$EVENT" = pull_request ] && [ "$lane" = ios-size-budget=skipped ]; then
-              continue
-            fi
             [ "${lane#*=}" = success ] || failed=1
           done < <(jq -r 'to_entries[] | "\(.key)=\(.value.result)"' <<<"$NEEDS")
           exit "$failed"

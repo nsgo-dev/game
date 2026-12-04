@@ -1,6 +1,6 @@
 name: Check
 
-# Checks Go formatting, and builds and vets every target with the nsgo tool; test.yml runs the tests.
+# Checks Go formatting and generated files, and builds and vets every target but iOS with the nsgo tool, one target per job; iOS is vetted on a Mac in quality.yml's ios-size-budget job, and test.yml runs the tests.
 on:
   push:
     branches:
@@ -61,9 +61,9 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
         run: go run ./internal/ciscope
 
-  # iOS builds need cgo against Xcode's SDKs, which Linux has none of, so Linux vets every other target and a Mac vets iOS, side by side.
-  check:
-    name: Build and vet
+  # Formatting, the Depot label lint, and every generated file, schema and OpenAPI description; the vet targets run beside it in check.
+  generated:
+    name: Formatting and generated files
     needs: scope
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 20
@@ -116,26 +116,19 @@ jobs:
         if: needs.scope.outputs.full == 'true'
         # Package console embeds the web build of pkg/online/admin/console/internal/web; this fails when dist.inputs, what the committed build was made from, differs from the sources.
         run: go run ./pkg/online/admin/console/internal/consolebuild -check
-      - name: Build and vet every target but iOS
-        if: needs.scope.outputs.full == 'true'
-        # Vetting all five targets in one go failed on the web target with "no space left on device" while the disk still had 80 GB free: the build cache's many small files use up the filesystem's inodes. Packages built for one GOOS are not reused for another, so the cache is dropped after each target, which costs almost no rebuilding; df prints blocks and inodes after each target.
-        run: |
-          # Build the nsgo tool once, so clearing the cache does not rebuild it for every target.
-          go build -o "$RUNNER_TEMP/nsgo" github.com/nsgo-dev/nsgo/cmd/nsgo
-          for target in macos windows linux android web; do
-            "$RUNNER_TEMP/nsgo" check -target "$target"
-            df -h / && df -i /
-            go clean -cache
-          done
 
-  apple:
-    name: Build and vet (iOS)
+  # Every target but iOS is vetted on Linux, one target per VM side by side; iOS builds need cgo against Xcode's SDKs, which Linux has none of, so a Mac vets iOS in quality.yml's ios-size-budget job.
+  check:
+    name: Build and vet (${{ matrix.target }})
     needs: scope
-    runs-on: depot-macos-15
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [macos, windows, linux, android, web]
     steps:
       - name: Check out
-        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -146,9 +139,15 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
-      - name: Build and vet iOS
+      - name: Build and vet
         if: needs.scope.outputs.full == 'true'
-        run: go tool nsgo check -target ios,ios_simulator
+        env:
+          TARGET: ${{ matrix.target }}
+        run: go tool nsgo check -target "$TARGET"
+      - name: Show disk and inode use
+        if: needs.scope.outputs.full == 'true'
+        # Vetting all five targets on one VM once failed on the web target with "no space left on device" while the disk still had 80 GB free: the build cache's many small files used up the filesystem's inodes. One GOOS per VM is what avoids that, so the cache is no longer cleared between targets; this prints blocks and inodes for one release cycle to confirm the headroom.
+        run: df -h / && df -i /
 
   # Compares the exported API of every package in docs/en/stability.md at the base and the head (tools/apidiffcheck, docs/en/stability.md): a stable package's incompatible change fails unless every affected identifier carried a Deprecated: paragraph in the last release tag, an experimental one's (or a removed/moved package) needs a changelog.d bullet naming the package, and breaking pull requests get the breaking label.
   api:
@@ -333,7 +332,7 @@ jobs:
   required:
     name: Required CI
     if: ${{ always() && !cancelled() }}
-    needs: [secrets, scope, check, apple, api, govulncheck, staticcheck, nilness]
+    needs: [secrets, scope, generated, check, api, govulncheck, staticcheck, nilness]
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -341,15 +340,15 @@ jobs:
         env:
           SECRETS: ${{ needs.secrets.result }}
           SCOPE: ${{ needs.scope.result }}
+          GENERATED: ${{ needs.generated.result }}
           CHECK: ${{ needs.check.result }}
-          APPLE: ${{ needs.apple.result }}
           API: ${{ needs.api.result }}
           GOVULNCHECK: ${{ needs.govulncheck.result }}
           STATICCHECK: ${{ needs.staticcheck.result }}
           NILNESS: ${{ needs.nilness.result }}
         run: |
           status=0
-          for lane in "secrets=$SECRETS" "scope=$SCOPE" "check=$CHECK" "apple=$APPLE" "api=$API" "govulncheck=$GOVULNCHECK" "staticcheck=$STATICCHECK" "nilness=$NILNESS"; do
+          for lane in "secrets=$SECRETS" "scope=$SCOPE" "generated=$GENERATED" "check=$CHECK" "api=$API" "govulncheck=$GOVULNCHECK" "staticcheck=$STATICCHECK" "nilness=$NILNESS"; do
             echo "$lane"
             [ "${lane#*=}" = success ] || status=1
           done
