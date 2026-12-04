@@ -224,7 +224,7 @@ func renderShot(ctx context.Context, shot Shot, cfg renderConfig, resolver scene
 	var built *sceneformat.BuiltScene
 	if shot.Scene == "" {
 		if cfg.capture == nil {
-			return errors.New("the shot has no scene, so the game's own code draws it: render it from Go with WithCapture, as a template's gallery test does through ReproduceGallery")
+			return errors.New("the shot has no scene, so the game's own code draws it: render it from a Go test with capturetest.AssertGalleryCover, or call Render with WithCapture")
 		}
 	} else {
 		sceneFile := filepath.Join(cfg.projectDir, filepath.FromSlash(shot.Scene))

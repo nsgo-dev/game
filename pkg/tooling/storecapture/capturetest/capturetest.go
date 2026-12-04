@@ -6,6 +6,7 @@ package capturetest
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -51,16 +52,24 @@ func AssertGalleryCover(t testing.TB, project string, game GalleryGame) {
 	img := shot.Images()[0]
 	cover := filepath.Join(project, filepath.FromSlash(storecapture.DefaultMediaDir), filepath.FromSlash(img.Path))
 
-	// storecapture.Render runs a shot on a goroutine of its own; calls carries each of game's functions to the test's goroutine, which runs them while it waits for the render to finish.
+	// storecapture.Render runs a shot on a goroutine of its own; calls carries each of game's functions to the test's goroutine, which runs them while it waits for the render to finish. When one of them fails the test, its goroutine exits and closes stop, so onTest reports false and the render stops instead of waiting forever for a goroutine that is gone.
 	calls := make(chan func())
-	onTest := func(f func()) {
+	stop := make(chan struct{})
+	defer close(stop)
+	onTest := func(f func()) bool {
 		ran := make(chan struct{})
-		calls <- func() {
+		select {
+		case calls <- func() {
 			defer close(ran)
 			f()
+		}:
+		case <-stop:
+			return false
 		}
 		<-ran
+		return true
 	}
+	errStopped := errors.New("capturetest: the test stopped")
 	out := t.TempDir()
 	done := make(chan error, 1)
 	go func() {
@@ -71,12 +80,16 @@ func AssertGalleryCover(t testing.TB, project string, game GalleryGame) {
 					input = nil
 				}
 				var err error
-				onTest(func() { err = game.Step(step, dt, input) })
+				if !onTest(func() { err = game.Step(step, dt, input) }) {
+					return errStopped
+				}
 				return err
 			}),
 			storecapture.WithCapture(func(_ context.Context, _ storecapture.Shot, size storecapture.Size, _ *sceneformat.BuiltScene, _ int) ([]byte, error) {
 				var d *core.Drawing
-				onTest(func() { d = game.Draw(size) })
+				if !onTest(func() { d = game.Draw(size) }) {
+					return nil, errStopped
+				}
 				var b bytes.Buffer
 				if err := png.Encode(&b, gametest.RenderOps(size.Width, size.Height, d, game.Render)); err != nil {
 					return nil, err

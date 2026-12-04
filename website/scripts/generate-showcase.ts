@@ -42,6 +42,7 @@ export interface GeneratedShowcaseEntry {
   tags: string[]
   targets: ShowcaseTarget[]
   sourcePath: string
+  // cover is the cover template.yaml declares, relative to the template's directory; generateShowcaseSource makes it relative to the repository root, and the generated file imports it so Vite bundles it under the site's base path.
   cover?: string
   license: string
 }
@@ -194,9 +195,10 @@ export function manifestToShowcaseEntry(manifest: TemplateManifest, sourcePath: 
   return entry
 }
 
-export async function collectTemplateManifests(repoRoot: string): Promise<Array<{ manifest: TemplateManifest; sourcePath: string }>> {
+// dir is the directory of each template's template.yaml relative to the repository root, which its cover is relative to; it differs from sourcePath for the starter, whose files are in template/template.
+export async function collectTemplateManifests(repoRoot: string): Promise<Array<{ manifest: TemplateManifest; sourcePath: string; dir: string }>> {
   const templateRoot = path.join(repoRoot, 'template')
-  const items: Array<{ manifest: TemplateManifest; sourcePath: string }> = []
+  const items: Array<{ manifest: TemplateManifest; sourcePath: string; dir: string }> = []
 
   // Starter template lives directly in template/template/ and always appears first.
   const starterFile = path.join(templateRoot, 'template', 'template.yaml')
@@ -207,6 +209,7 @@ export async function collectTemplateManifests(repoRoot: string): Promise<Array<
   items.push({
     manifest: starterManifest,
     sourcePath: 'template',
+    dir: 'template/template',
   })
 
   const dirents = await readdir(templateRoot, { withFileTypes: true })
@@ -225,6 +228,7 @@ export async function collectTemplateManifests(repoRoot: string): Promise<Array<
     items.push({
       manifest,
       sourcePath: `template/${name}/template`,
+      dir: `template/${name}/template`,
     })
   }
   return items
@@ -254,9 +258,17 @@ export function renderGeneratedShowcase(entries: readonly GeneratedShowcaseEntry
     '',
     "import { repoTreeUrl } from '../links.ts'",
     "import type { ShowcaseEntry } from './showcase.ts'",
-    '',
-    'export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [',
   ]
+  // A cover is imported from the template rather than linked by its path, so the build ships it as an asset under the site's base path; the generated file is in website/src/content/, three levels below the repository root, and entry.cover is relative to that root.
+  const covers = new Map<string, string>()
+  entries.forEach((entry, i) => {
+    if (entry.cover) {
+      const name = `cover${i}`
+      covers.set(entry.id, name)
+      lines.push(`import ${name} from ${formatString(`../../../${entry.cover}`)}`)
+    }
+  })
+  lines.push('', 'export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [')
 
   for (const entry of entries) {
     lines.push('  {')
@@ -268,8 +280,9 @@ export function renderGeneratedShowcase(entries: readonly GeneratedShowcaseEntry
     lines.push(`    tags: [${entry.tags.map(formatString).join(', ')}],`)
     lines.push(`    targets: [${entry.targets.map(formatString).join(', ')}],`)
     lines.push(`    sourceUrl: repoTreeUrl(${formatString(entry.sourcePath)}),`)
-    if (entry.cover) {
-      lines.push(`    cover: ${formatString(entry.cover)},`)
+    const cover = covers.get(entry.id)
+    if (cover) {
+      lines.push(`    cover: ${cover},`)
     }
     lines.push(`    license: ${formatString(entry.license)},`)
     lines.push('  },')
@@ -282,7 +295,13 @@ export function renderGeneratedShowcase(entries: readonly GeneratedShowcaseEntry
 
 export async function generateShowcaseSource(repoRoot: string): Promise<string> {
   const manifests = await collectTemplateManifests(repoRoot)
-  const entries = manifests.map(({ manifest, sourcePath }) => manifestToShowcaseEntry(manifest, sourcePath))
+  const entries = manifests.map(({ manifest, sourcePath, dir }) => {
+    const entry = manifestToShowcaseEntry(manifest, sourcePath)
+    if (entry.cover) {
+      entry.cover = path.posix.join(dir, entry.cover)
+    }
+    return entry
+  })
   return renderGeneratedShowcase(entries)
 }
 

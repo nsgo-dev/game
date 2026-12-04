@@ -59,7 +59,7 @@ type Target struct {
 type Shot struct {
 	// Name identifies the shot, unique within the plan.
 	Name string `yaml:"name"`
-	// Scene is the scene file to capture, relative to the project, in slash form. A shot without one is drawn by the game's own code: Render needs WithCapture for it, as ReproduceGallery passes.
+	// Scene is the scene file to capture, relative to the project, in slash form. A shot without one is drawn by the game's own code: Render needs WithCapture for it, as capturetest.AssertGalleryCover passes.
 	Scene string `yaml:"scene,omitempty"`
 	// Recording is an optional .replay.yaml input recording played before the capture, relative to the project, in slash form.
 	Recording string `yaml:"recording,omitempty"`

@@ -26,7 +26,7 @@ players:
 inputs: [keyboard, touch]
 platforms: [desktop, web]
 tags: [puzzle, one-touch]
-cover: /gallery/templates/puzzle2d.png
+cover: store/media/gallery-720x1280.png
 `
     const manifest = parseTemplateManifest(raw, 'puzzle2d/template.yaml')
     const entry = manifestToShowcaseEntry(manifest, 'template/puzzle2d/template')
@@ -39,7 +39,7 @@ cover: /gallery/templates/puzzle2d.png
     assert.equal(entry.description['zh-tw'], '2D 網格解謎')
     assert.deepEqual(entry.tags, ['Puzzle', 'One-Touch', 'Portrait'])
     assert.deepEqual(entry.targets, ['macOS', 'Windows', 'Linux', 'Web'])
-    assert.equal(entry.cover, '/gallery/templates/puzzle2d.png')
+    assert.equal(entry.cover, 'store/media/gallery-720x1280.png')
     for (const lang of LANGS) {
       assert.ok(entry.title[lang].length > 0, `missing title.${lang}`)
       assert.ok(entry.description[lang].length > 0, `missing description.${lang}`)
@@ -47,6 +47,10 @@ cover: /gallery/templates/puzzle2d.png
     const rendered = renderGeneratedShowcase([entry])
     assert.ok(rendered.includes('GENERATED_TEMPLATE_SHOWCASE_ENTRIES'))
     assert.ok(rendered.includes('repoTreeUrl("template/puzzle2d/template")'))
+    // A cover relative to the repository root is imported, so Vite bundles it, rather than written as a path the site does not serve.
+    const withCover = renderGeneratedShowcase([{ ...entry, cover: 'template/puzzle2d/template/store/media/gallery-720x1280.png' }])
+    assert.ok(withCover.includes('import cover0 from "../../../template/puzzle2d/template/store/media/gallery-720x1280.png"'))
+    assert.ok(withCover.includes('    cover: cover0,'))
   })
 
   test('preserves explicit mixed-case BCP-47 locale entries like zh-TW over OpenCC fallback', () => {

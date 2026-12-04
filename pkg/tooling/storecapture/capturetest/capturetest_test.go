@@ -141,6 +141,42 @@ func TestAssertGalleryCoverNeedsAGalleryShot(t *testing.T) {
 	}
 }
 
+// A Step or Draw that fails the test ends the render too, rather than leaving storecapture.Render's goroutine waiting forever for the test's goroutine that is gone.
+func TestAssertGalleryCoverStopsTheRenderWhenTheGameFailsTheTest(t *testing.T) {
+	t.Setenv("UPDATE_GOLDEN", "1")
+	dir := galleryProject(t, 30)
+	steps := 0
+	failed, msg := runFailingSubtest(t, func(tb testing.TB) {
+		capturetest.AssertGalleryCover(tb, dir, capturetest.GalleryGame{
+			Step: func(step int, _ time.Duration, _ replay.ActionSource) error {
+				steps++
+				if step == 5 {
+					tb.Fatalf("step %d failed", step)
+				}
+				return nil
+			},
+			Draw: func(storecapture.Size) *core.Drawing { return nil },
+		})
+	})
+	if !failed || msg != "step 5 failed" {
+		t.Fatalf("failed=%v %q, want it to fail at step 5", failed, msg)
+	}
+	buf := make([]byte, 1<<20)
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		stacks := string(buf[:runtime.Stack(buf, true)])
+		if !strings.Contains(stacks, "storecapture.Render(") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("storecapture.Render is still running after the test failed:\n%s", stacks)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if steps != 5 {
+		t.Fatalf("the game stepped %d times, want none after it failed the test at step 5", steps)
+	}
+}
+
 // failingTB is a testing.TB whose Fatal and Fatalf note the failure and stop the goroutine, as testing.T's do, so a test can watch AssertGalleryCover fail.
 type failingTB struct {
 	testing.TB
