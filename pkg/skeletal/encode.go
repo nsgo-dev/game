@@ -87,7 +87,7 @@ func encodeRaw(sd *SkeletonData) (*rawSkeleton, error) {
 		for skinName, skin := range sd.Skins {
 			slots := make(sortedMap[rawAttach], len(skin))
 			for slotName, a := range skin {
-				slots[slotName] = rawAttach{
+				ra := rawAttach{
 					Frame:    a.Frame,
 					X:        a.X,
 					Y:        a.Y,
@@ -97,6 +97,21 @@ func encodeRaw(sd *SkeletonData) (*rawSkeleton, error) {
 					OriginX:  a.OriginX,
 					OriginY:  a.OriginY,
 				}
+				if a.Mesh != nil {
+					if err := a.Mesh.validateGeometry(); err != nil {
+						return nil, fmt.Errorf("skeletal: skin %q slot %q mesh: %w", skinName, slotName, err)
+					}
+					rm := &rawMesh{Frame: a.Mesh.Frame, UVs: a.Mesh.UVs, Vertices: a.Mesh.Vertices, Triangles: a.Mesh.Triangles}
+					rm.Weights = make([][]rawMeshWeight, len(a.Mesh.Weights))
+					for i, weights := range a.Mesh.Weights {
+						rm.Weights[i] = make([]rawMeshWeight, len(weights))
+						for j, weight := range weights {
+							rm.Weights[i][j] = rawMeshWeight{Bone: weight.Bone, Weight: weight.Weight}
+						}
+					}
+					ra.Mesh = rm
+				}
+				slots[slotName] = ra
 			}
 			raw.Skins[skinName] = slots
 		}

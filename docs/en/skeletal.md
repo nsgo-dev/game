@@ -65,6 +65,9 @@ import "github.com/nsgo-dev/game/pkg/skeletal"
 | `rotation` | `float32` | `0` | Local rotation in radians, clockwise. |
 | `scaleX`, `scaleY` | `float32` | `1` | Local scale. |
 | `originX`, `originY` | `float32` | `0` | Pivot point in the untrimmed atlas frame (matches `sprite.Sprite`). |
+| `mesh` | `Mesh` | — | Optional weighted triangle mesh rendered with `DrawVertices`; its `frame` selects the atlas texture. |
+
+A mesh attachment stores normalized `uvs`, bind-pose `vertices`, triangle indices, and one to four `weights` per vertex. Weights must reference bones and sum to one. The skeleton applies linear blend skinning on the CPU and reuses its vertex buffers before submitting the triangles through `core.Drawing.DrawVertices`. The mesh frame's atlas rectangle remaps normalized UVs to image points.
 
 When the active skin does not define an entry for a slot, the skeleton falls back to the `"default"` skin. Setting `frame: ""` explicitly hides the slot in that skin.
 

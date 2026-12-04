@@ -4,6 +4,7 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"image"
 	"math"
 	"reflect"
 	"strings"
@@ -123,6 +124,27 @@ func TestLoadRunnerAndDefaults(t *testing.T) {
 	}
 	if data.Animations["jump"].Duration != 500*ms || data.Animations["jump"].Loop {
 		t.Fatalf("jump anim = %+v, want 500ms non-loop", data.Animations["jump"])
+	}
+}
+
+func TestSkeletonDrawsWeightedMeshAttachment(t *testing.T) {
+	data, err := skeletal.Load([]byte("version: 1\nbones: [{name: root, x: 2}]\nslots: [{name: cape, bone: root}]\nskins:\n  default:\n    cape:\n      mesh:\n        frame: cape\n        uvs: [0, 0, 1, 0, 0, 1]\n        vertices: [0, 0, 4, 0, 0, 4]\n        triangles: [0, 1, 2]\n        weights:\n          - [{bone: root, w: 1}]\n          - [{bone: root, w: 1}]\n          - [{bone: root, w: 1}]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	atlas := &sprite.Atlas{Image: core.ImageSource{Pixels: image.NewRGBA(image.Rect(0, 0, 32, 32))}, Frames: map[string]sprite.Frame{"cape": {Name: "cape", X: 10, Y: 20, W: 8, H: 8}}}
+	skel := skeletal.NewSkeleton(data, atlas)
+	d := core.NewDrawing(nil)
+	skel.Draw(d)
+	if len(d.Ops) != 1 || d.Ops[0].Kind != core.DrawVertices || d.Ops[0].Mesh == nil {
+		t.Fatalf("ops = %+v", d.Ops)
+	}
+	verts := d.Ops[0].Mesh.Vertices
+	if len(verts) != 3 || verts[0].Position.X != 2 || verts[1].Position.X != 6 {
+		t.Fatalf("vertices = %+v", verts)
+	}
+	if verts[1].TexCoord.X != 18 || verts[2].TexCoord.Y != 28 {
+		t.Fatalf("uvs = %+v", verts)
 	}
 }
 

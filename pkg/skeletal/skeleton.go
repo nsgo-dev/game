@@ -70,8 +70,11 @@ type Skeleton struct {
 	blendDuration    time.Duration
 	prevEventTime    time.Duration
 
-	sprites []sprite.Sprite
-	batch   sprite.Batch
+	sprites      []sprite.Sprite
+	batch        sprite.Batch
+	meshScratch  []float32
+	meshBones    map[string]BoneTransform
+	meshVertices []core.CanvasVertex
 }
 
 // NewSkeleton returns a skeleton for data drawing frames from atlas, at full
@@ -121,6 +124,7 @@ func NewSkeleton(data *SkeletonData, atlas *sprite.Atlas) *Skeleton {
 		Atlas:   atlas,
 		Sprites: make([]*sprite.Sprite, 0, ns),
 	}
+	s.meshBones = make(map[string]BoneTransform, nb)
 
 	if _, ok := data.Skins["default"]; ok {
 		s.skin = "default"
@@ -288,6 +292,9 @@ func (s *Skeleton) Draw(d *core.Drawing) {
 		if s.slotHasOverride[i] {
 			frameName = s.slotOverride[i]
 		}
+		if frameName == "" && att.Mesh != nil {
+			frameName = att.Mesh.Frame
+		}
 		if frameName == "" {
 			continue
 		}
@@ -298,6 +305,40 @@ func (s *Skeleton) Draw(d *core.Drawing) {
 
 		alpha := min(max(s.Alpha*s.slotAlpha[i]*tintAlpha, 0), 1)
 		if alpha <= 0 {
+			continue
+		}
+		if att.Mesh != nil {
+			mesh := att.Mesh
+			meshFrameName := mesh.Frame
+			if meshFrameName == "" {
+				meshFrameName = frameName
+			}
+			meshFrame, meshOK := s.atlas.Frames[meshFrameName]
+			if !meshOK {
+				continue
+			}
+			for bi, bone := range s.data.Bones {
+				s.meshBones[bone.Name] = s.worldBones[bi]
+			}
+			if cap(s.meshScratch) < len(mesh.Vertices) {
+				s.meshScratch = make([]float32, len(mesh.Vertices))
+			}
+			deformed, err := DeformMeshInto(s.meshScratch[:len(mesh.Vertices)], *mesh, s.meshBones, nil)
+			if err != nil {
+				continue
+			}
+			need := len(mesh.Triangles)
+			if cap(s.meshVertices) < need {
+				s.meshVertices = make([]core.CanvasVertex, need)
+			} else {
+				s.meshVertices = s.meshVertices[:need]
+			}
+			for vi, idx := range mesh.Triangles {
+				p := int(idx)
+				u, v := mesh.UVs[2*p], mesh.UVs[2*p+1]
+				s.meshVertices[vi] = core.CanvasVertex{Position: core.Point{X: core.Points(deformed[2*p]), Y: core.Points(deformed[2*p+1])}, TexCoord: core.Point{X: core.Points(meshFrame.X + u*meshFrame.W), Y: core.Points(meshFrame.Y + v*meshFrame.H)}, Color: tint}
+			}
+			d.DrawVertices(s.atlas.Image, s.meshVertices)
 			continue
 		}
 

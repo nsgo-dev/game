@@ -22,6 +22,28 @@ type MeshWeight struct {
 
 // Validate reports an error unless the mesh has one UV per vertex, finite vertex and UV values, whole triangles indexing existing vertices, and for each vertex one to four finite, non-negative weights on bones in bones that sum to 1.
 func (m MeshAttachment) Validate(bones map[string]bool) error {
+	if err := m.validateGeometry(); err != nil {
+		return err
+	}
+	for _, ws := range m.Weights {
+		if len(ws) == 0 || len(ws) > 4 {
+			return fmt.Errorf("skeletal: mesh vertices need one to four weights")
+		}
+		var sum float32
+		for _, w := range ws {
+			if !bones[w.Bone] || !finite(w.Weight) || w.Weight < 0 {
+				return fmt.Errorf("skeletal: invalid mesh weight %q", w.Bone)
+			}
+			sum += w.Weight
+		}
+		if sum < .999 || sum > 1.001 {
+			return fmt.Errorf("skeletal: mesh weights must sum to 1")
+		}
+	}
+	return nil
+}
+
+func (m MeshAttachment) validateGeometry() error {
 	if len(m.Vertices)%2 != 0 || len(m.UVs) != len(m.Vertices) {
 		return fmt.Errorf("skeletal: mesh vertices and uvs must have equal x/y pairs")
 	}
@@ -40,21 +62,6 @@ func (m MeshAttachment) Validate(bones map[string]bool) error {
 	}
 	if len(m.Weights) != len(m.Vertices)/2 {
 		return fmt.Errorf("skeletal: mesh weights must match vertices")
-	}
-	for _, ws := range m.Weights {
-		if len(ws) == 0 || len(ws) > 4 {
-			return fmt.Errorf("skeletal: mesh vertices need one to four weights")
-		}
-		var sum float32
-		for _, w := range ws {
-			if !bones[w.Bone] || !finite(w.Weight) || w.Weight < 0 {
-				return fmt.Errorf("skeletal: invalid mesh weight %q", w.Bone)
-			}
-			sum += w.Weight
-		}
-		if sum < .999 || sum > 1.001 {
-			return fmt.Errorf("skeletal: mesh weights must sum to 1")
-		}
 	}
 	return nil
 }
@@ -108,6 +115,45 @@ func DeformMesh(m MeshAttachment, bones map[string]BoneTransform, offsets []floa
 		return nil
 	}
 	return out
+}
+
+// DeformMeshInto writes skinned positions into dst and returns the written
+// prefix. dst must have room for len(m.Vertices) values. It avoids per-frame
+// allocation for callers that retain a mesh scratch buffer.
+func DeformMeshInto(dst []float32, m MeshAttachment, bones map[string]BoneTransform, offsets []float32) ([]float32, error) {
+	if len(dst) < len(m.Vertices) {
+		return nil, fmt.Errorf("skeletal: destination is too small for mesh vertices")
+	}
+	if err := m.ValidateDeformOffsets(offsets); err != nil {
+		return nil, err
+	}
+	known := make(map[string]bool, len(bones))
+	for name := range bones {
+		known[name] = true
+	}
+	if err := m.Validate(known); err != nil {
+		return nil, err
+	}
+	for name, b := range bones {
+		if !finite(b.X) || !finite(b.Y) || !finite(b.Rotation) || !finite(b.ScaleX) || !finite(b.ScaleY) {
+			return nil, fmt.Errorf("skeletal: non-finite bone transform %q", name)
+		}
+	}
+	clear(dst[:len(m.Vertices)])
+	for i := 0; i < len(m.Vertices)/2; i++ {
+		x, y := m.Vertices[2*i], m.Vertices[2*i+1]
+		if len(offsets) != 0 {
+			x += offsets[2*i]
+			y += offsets[2*i+1]
+		}
+		for _, w := range m.Weights[i] {
+			b := bones[w.Bone]
+			c, s := float32(math.Cos(float64(b.Rotation))), float32(math.Sin(float64(b.Rotation)))
+			dst[2*i] += w.Weight * (b.X + x*b.ScaleX*c - y*b.ScaleY*s)
+			dst[2*i+1] += w.Weight * (b.Y + x*b.ScaleX*s + y*b.ScaleY*c)
+		}
+	}
+	return dst[:len(m.Vertices)], nil
 }
 
 func deformMesh(m MeshAttachment, bones map[string]BoneTransform, offsets []float32) []float32 {

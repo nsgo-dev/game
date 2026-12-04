@@ -65,6 +65,9 @@ import "github.com/nsgo-dev/game/pkg/skeletal"
 | `rotation` | `float32` | `0` | 局部旋转（顺时针弧度）。 |
 | `scaleX`、`scaleY` | `float32` | `1` | 局部缩放。 |
 | `originX`、`originY` | `float32` | `0` | 未裁剪图集帧中的枢轴点（与 `sprite.Sprite` 一致）。 |
+| `mesh` | `Mesh` | — | 可选的加权三角形网格，通过 `DrawVertices` 绘制；其 `frame` 选择图集纹理。 |
+
+网格附件保存归一化 `uvs`、绑定姿势 `vertices`、三角形索引，以及每个顶点一到四个 `weights`。权重必须引用已定义的骨骼且总和为 1。骨架在 CPU 上执行线性混合蒙皮并复用顶点缓冲，然后通过 `core.Drawing.DrawVertices` 提交三角形。网格帧的图集矩形会将归一化 UV 映射到图像点。
 
 当前皮肤中未定义的插槽会自动回退到 `"default"` 皮肤。若要在皮肤中隐藏某个插槽，显式设置 `frame: ""` 即可。
 

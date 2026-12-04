@@ -216,6 +216,24 @@ animations:
 	sameRig(t, back, sd)
 }
 
+func TestMeshAttachmentRoundTrip(t *testing.T) {
+	data, err := skeletal.Load([]byte("version: 1\nbones: [{name: root}]\nslots: [{name: cape, bone: root}]\nskins:\n  default:\n    cape:\n      frame: cape\n      mesh:\n        frame: cape\n        uvs: [0, 0, 1, 0, 0, 1]\n        vertices: [0, 0, 4, 0, 0, 4]\n        triangles: [0, 1, 2]\n        weights:\n          - [{bone: root, w: 1}]\n          - [{bone: root, w: 1}]\n          - [{bone: root, w: 1}]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mesh := data.Skins["default"]["cape"].Mesh
+	if mesh == nil || len(mesh.Vertices) != 6 || mesh.Frame != "cape" {
+		t.Fatalf("mesh = %+v", mesh)
+	}
+	encoded, err := skeletal.Encode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := skeletal.Load(encoded); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestEncodeRejectsInvalidRigs(t *testing.T) {
 	valid := func() *skeletal.SkeletonData {
 		return &skeletal.SkeletonData{

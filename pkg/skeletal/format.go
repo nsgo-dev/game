@@ -89,6 +89,9 @@ type Attachment struct {
 	ScaleX, ScaleY float32
 	// OriginX and OriginY are the pivot point of the untrimmed atlas frame, matching sprite.Sprite.
 	OriginX, OriginY float32
+	// Mesh is an optional weighted triangle mesh. When present, Frame supplies
+	// its atlas texture and the mesh is drawn through Drawing.DrawVertices.
+	Mesh *MeshAttachment
 }
 
 // CurveType selects how a keyframe interpolates to the next keyframe.
@@ -255,7 +258,7 @@ func load(data []byte) (*SkeletonData, error) {
 				if err := checkFinite(ra.X, ra.Y, ra.Rotation, defaultFloat32(ra.ScaleX, 1), defaultFloat32(ra.ScaleY, 1), ra.OriginX, ra.OriginY); err != nil {
 					return nil, loaderr.Errorf(loaderr.Path("skins", skinName, slotName), fixFinite, "skeletal: skin %q slot %q: %w", skinName, slotName, err)
 				}
-				skin[slotName] = Attachment{
+				att := Attachment{
 					Frame:    ra.Frame,
 					X:        ra.X,
 					Y:        ra.Y,
@@ -265,6 +268,21 @@ func load(data []byte) (*SkeletonData, error) {
 					OriginX:  ra.OriginX,
 					OriginY:  ra.OriginY,
 				}
+				if ra.Mesh != nil {
+					mesh := MeshAttachment{Frame: ra.Mesh.Frame, UVs: ra.Mesh.UVs, Vertices: ra.Mesh.Vertices, Triangles: ra.Mesh.Triangles}
+					mesh.Weights = make([][]MeshWeight, len(ra.Mesh.Weights))
+					for i, weights := range ra.Mesh.Weights {
+						mesh.Weights[i] = make([]MeshWeight, len(weights))
+						for j, weight := range weights {
+							mesh.Weights[i][j] = MeshWeight{Bone: weight.Bone, Weight: weight.Weight}
+						}
+					}
+					if err := mesh.validateGeometry(); err != nil {
+						return nil, loaderr.Errorf(loaderr.Path("skins", skinName, slotName, "mesh"), "provide matching vertices, UVs, triangles and weights", "%w", err)
+					}
+					att.Mesh = &mesh
+				}
+				skin[slotName] = att
 			}
 			sd.Skins[skinName] = skin
 		}
@@ -378,6 +396,15 @@ func (sd *SkeletonData) compile() error {
 		for _, slotName := range slices.Sorted(maps.Keys(sd.Skins[skinName])) {
 			if _, ok := sd.slotIndex[slotName]; !ok {
 				return loaderr.Errorf(loaderr.Path("skins", skinName, slotName), "key the skin's attachments by slot names defined in slots", "skin %q references unknown slot %q", skinName, slotName)
+			}
+			if mesh := sd.Skins[skinName][slotName].Mesh; mesh != nil {
+				bones := make(map[string]bool, len(sd.boneIndex))
+				for name := range sd.boneIndex {
+					bones[name] = true
+				}
+				if err := mesh.Validate(bones); err != nil {
+					return loaderr.Errorf(loaderr.Path("skins", skinName, slotName, "mesh"), "provide a valid weighted triangle mesh", "%w", err)
+				}
 			}
 		}
 	}
@@ -509,6 +536,21 @@ type rawAttach struct {
 	OriginX float32 `yaml:"originX,omitempty"`
 	// OriginY is the pivot point's second coordinate; OriginX is the first.
 	OriginY float32 `yaml:"originY,omitempty"`
+	// Mesh is an optional weighted mesh in attachment space.
+	Mesh *rawMesh `yaml:"mesh,omitempty"`
+}
+
+type rawMesh struct {
+	Frame     string            `yaml:"frame,omitempty"`
+	UVs       []float32         `yaml:"uvs,omitempty,flow"`
+	Vertices  []float32         `yaml:"vertices,omitempty,flow"`
+	Triangles []uint16          `yaml:"triangles,omitempty,flow"`
+	Weights   [][]rawMeshWeight `yaml:"weights,omitempty"`
+}
+
+type rawMeshWeight struct {
+	Bone   string  `yaml:"bone"`
+	Weight float32 `yaml:"w"`
 }
 
 // rawAnimation holds the bone and slot timelines of one named motion.
