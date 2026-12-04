@@ -1,0 +1,29 @@
+version: 1
+name: upgrades
+options:
+  - id: wand
+    weight: 1
+    maxRank: 5
+  - id: ember
+    weight: 1
+    maxRank: 5
+  - id: blades
+    weight: 1
+    maxRank: 5
+  - id: storm
+    weight: 3
+    maxRank: 1
+    requires:
+      - id: wand
+        rank: 5
+      - id: might
+        rank: 1
+  - id: might
+    weight: 1
+    maxRank: 5
+  - id: swift
+    weight: 1
+    maxRank: 5
+  - id: magnet
+    weight: 1
+    maxRank: 5

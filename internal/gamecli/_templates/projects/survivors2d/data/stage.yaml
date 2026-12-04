@@ -1,0 +1,84 @@
+version: 1
+name: Moonlit Meadow
+seed: 1525
+hero:
+  hp: 100
+  speed: 80
+  radius: 7
+  pickup: 40
+  invulnerable: 500ms
+  weapon: wand
+xp:
+  first: 5
+  step: 8
+gems:
+  max: 300
+  speed: 260
+  large: 20
+spawns:
+  version: 1
+  maxLive: 1500
+  waves:
+    - name: first elite
+      at: 150
+      groups:
+        - enemy: elite
+          count: 1
+          ringRadius: 24
+    - name: second elite
+      at: 330
+      groups:
+        - enemy: elite
+          count: 2
+          interval: 10
+          ringRadius: 24
+    - name: third elite
+      at: 480
+      groups:
+        - enemy: elite
+          count: 3
+          interval: 8
+          ringRadius: 24
+    - name: final boss
+      at: 600
+      groups:
+        - enemy: boss
+          count: 1
+          ringRadius: 24
+  curves:
+    - name: horde
+      ringRadius: 24
+      keyframes:
+        - at: 0
+          rate: 1.5
+          mix:
+            bat: 1
+        - at: 60
+          rate: 4
+          mix:
+            bat: 3
+            slime: 1
+        - at: 180
+          rate: 9
+          mix:
+            bat: 2
+            brute: 0.5
+            slime: 2
+        - at: 360
+          rate: 16
+          mix:
+            bat: 2
+            brute: 1
+            slime: 2
+        - at: 540
+          rate: 26
+          mix:
+            bat: 1
+            brute: 2
+            slime: 2
+        - at: 600
+          rate: 12
+          mix:
+            bat: 1
+            brute: 2
+            slime: 2

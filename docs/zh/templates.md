@@ -31,6 +31,7 @@
 | `rpg2d` | 一个俯视角 RPG：可以行走的小镇和草地、带分支对话的人物、带装备的物品栏、一个任务、回合制战斗和三个存档槽。[指南](template-rpg2d.md)。 | `github.com/nsgo-dev/game/template/rpg2d` |
 | `rts2d` | 一场 2D 即时战略遭遇战：采集水晶、建造兵营、训练三种单位并摧毁电脑对手的总部，带战争迷雾、框选、编队以及键盘、手柄和触屏操作（[指南](template-rts2d.md)）。 | `github.com/nsgo-dev/game/template/rts2d` |
 | `shmup2d` | 一个纵向卷轴射击游戏：YAML 写的敌机波次和关卡、弹幕、强化道具、炸弹、三个阶段的 Boss、残机和分数，可用键盘、鼠标、手柄或触屏操作（[指南](template-shmup2d.md)）。 | `github.com/nsgo-dev/game/template/shmup2d` |
+| `survivors2d` | 一个割草生存游戏：十分钟的一关、不断壮大的敌群、自动攻击的武器、经验宝石、可进化的升级三选一、精英宝箱和最终 Boss，可用键盘、手柄或触屏摇杆操作（[指南](template-survivors2d.md)）。 | `github.com/nsgo-dev/game/template/survivors2d` |
 | `towerdefense2d` | 一个 2D 塔防游戏：在敌人沿着行进的道路旁建造可升级的防御塔，波次写在 YAML 里，有金钱和生命，可用键盘、手柄或触摸操作；[塔防模板](template-towerdefense2d.md)介绍了它。 | `github.com/nsgo-dev/game/template/towerdefense2d` |
 | `visualnovel` | 一部分支短篇视觉小说：两个角色、代码绘制的背景、改变结局的选项、对话记录、自动与快进模式、存档槽和两种语言（[指南](template-visualnovel.md)）。 | `github.com/nsgo-dev/game/template/visualnovel` |
 

@@ -1,0 +1,60 @@
+version: 1
+patterns:
+  - name: wand-1
+    kind: aimed
+    frame: effects_7
+    count: 1
+    speed: 260
+    shots: 0
+    interval: 700ms
+    lifetime: 1.5s
+    radius: 4
+  - name: wand-2
+    kind: aimed
+    frame: effects_7
+    count: 1
+    speed: 260
+    shots: 0
+    interval: 500ms
+    lifetime: 1.5s
+    radius: 4
+  - name: wand-3
+    kind: aimed
+    frame: effects_7
+    count: 2
+    speed: 270
+    spread: 12
+    shots: 0
+    interval: 500ms
+    lifetime: 1.5s
+    radius: 4
+  - name: wand-4
+    kind: aimed
+    frame: effects_7
+    count: 3
+    speed: 280
+    spread: 20
+    shots: 0
+    interval: 450ms
+    lifetime: 1.5s
+    radius: 4
+  - name: wand-5
+    kind: aimed
+    frame: effects_7
+    count: 3
+    speed: 290
+    spread: 20
+    shots: 0
+    interval: 350ms
+    lifetime: 1.5s
+    radius: 5
+  - name: storm
+    kind: aimed
+    frame: effects_7
+    count: 5
+    speed: 320
+    spread: 40
+    shots: 0
+    interval: 250ms
+    lifetime: 1.5s
+    radius: 6

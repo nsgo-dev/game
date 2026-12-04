@@ -283,23 +283,6 @@ go tool game size [flags] [package]
 | `-markdown` |  | output the report as a Markdown summary |
 | `-wasm file` |  | optional path to an already built .wasm file; if empty in wasm mode, builds the budget's target with GOOS=js GOARCH=wasm |
 
-## game render
-
-Render a 3D scene file headlessly to a PNG.
-
-```sh
-go tool game render [flags] <scene.yaml>
-```
-
-| Flag | Default | Description |
-| --- | --- | --- |
-| `-camera string` |  | camera object ID |
-| `-in string` |  | project directory from which the scene's paths start |
-| `-msaa int` | `1` | software renderer sample count |
-| `-out string` | `render.png` | PNG file to write |
-| `-shading string` | `lit` | shading mode: lit or unlit |
-| `-size string` | `1280x720` | output size in pixels as WxH |
-
 ## game new
 
 Create a game project in a directory from a template, with its go.mod requiring the game layer and the game and nsgo tools.
@@ -317,7 +300,7 @@ go tool game new [flags] <dir>
 | `-list` |  | list the templates, each with a line describing it, instead of creating a project |
 | `-module string` |  | the module path in go.mod (default: the name in lower case with its words joined by -) |
 | `-name string` |  | the game's display name in game.yaml and nsgo.yaml: letters, digits, spaces, - and \_ (default: the directory's name) |
-| `-template string` | `starter` | the template to start from: starter, action3d, cards2d, coop2d, farm2d, fighting2d, fps3d, idle, match3, merge2d, tap2d, platformer2d, puzzle2d, racing3d, rhythm, roguelike2d, rpg2d, rts2d, shmup2d, towerdefense2d, visualnovel; -list describes each |
+| `-template string` | `starter` | the template to start from: starter, action3d, cards2d, coop2d, fighting2d, fps3d, idle, match3, tap2d, platformer2d, puzzle2d, racing3d, rhythm, roguelike2d, rpg2d, rts2d, shmup2d, survivors2d, towerdefense2d, visualnovel; -list describes each |
 | `-version string` |  | the version of github.com/nsgo-dev/game to require, such as v0.4.0, a commit or latest (default: this command's own version, or main for a development build) |
 
 ## game project
@@ -334,18 +317,17 @@ go tool game project [flags] check|fmt|sync|targets [dir]
 
 ## game migrate
 
-Upgrade game.yaml, scenes and cutscenes to the format versions this engine writes.
+Upgrade a version 1 game.yaml to version 2, moving editor.plugins into top-level plugins:.
 
 ```sh
-go tool game migrate [flags] [dir | file]
+go tool game migrate [flags] [dir | game.yaml]
 ```
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `-check` |  | exit 1 if any file is behind its target version, without modifying anything |
-| `-dry-run` |  | print the files that would be migrated without modifying them |
-| `-in string` |  | project directory or file (alternative to the positional argument; defaults to the current directory) |
-| `-to format=version` |  | upgrade a format only as far as format=version, such as scene=3, instead of to its current version; repeat it for more formats |
+| `-check` |  | exit 1 if game.yaml needs migration without modifying it |
+| `-dry-run` |  | print whether a version 1 game.yaml would be migrated without modifying it |
+| `-in string` |  | project directory or game.yaml path (alternative to the positional argument; defaults to the current directory) |
 
 ## game plugin
 
@@ -750,20 +732,6 @@ go tool game remoteconfig [flags] check|sign|diff|keygen [flags] [file...]
 ```
 
 No flags.
-
-## game steam
-
-Write the Steam Input in-game actions file, game\_actions\_\<appid>.vdf, from game.yaml's input map, or check that the written one is current.
-
-```sh
-go tool game steam [flags] actions [dir]
-```
-
-| Flag | Default | Description |
-| --- | --- | --- |
-| `-appid ID` |  | the game's Steam app ID, which names the file game\_actions\_\<ID>.vdf (required) |
-| `-check` |  | fail unless the file matches game.yaml, without writing it |
-| `-out file` |  | the file to write; defaults to game\_actions\_\<appid>.vdf in the project directory |
 
 ## game version
 

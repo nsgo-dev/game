@@ -20,7 +20,7 @@
 
 ## Survivors-like
 
-以 [Starburst](https://github.com/nsgo-dev/game/tree/main/examples/starburst) 作为小型竞技场参考。组合 [`bullets`](bullets.md)、[`particles`](particles.md)、[`stats`](stats.md)、[`loot`](loot.md)、[`ability`](ability.md)、[`procgen`](procgen.md) 和 [`save`](save.md)。波次节奏、目标选择和元进度属于项目设计。
+从 [survivors2d](template-survivors2d.md) 开始，并以 [Starburst](https://github.com/nsgo-dev/game/tree/main/examples/starburst) 作为小型竞技场参考。[`spawn`](spawn.md) 控制敌群节奏，[`loot`](loot.md) 负责升级抽选，[`spatial`](spatial.md)、[`mempool`](mempool.md) 和 [`entities`](entities.md) 让 1500 个敌人在手机的一帧内完成更新，[`bullets`](bullets.md) 负责武器弹幕。角色构筑和元进度属于项目设计，可以再组合 [`stats`](stats.md)、[`ability`](ability.md) 和 [`save`](save.md)。
 
 ## 塔防
 

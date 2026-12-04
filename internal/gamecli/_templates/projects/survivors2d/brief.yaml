@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
+version: 1
+basis: assumption
+pitch: 'A survivors-like: one ten-minute stage of swarming enemies, weapons that fire on their own, XP gems, level-up upgrades with an evolution, an elite''s chest and a final boss'
+genre: [survivors-like]
+platforms: [desktop, web, mobile]
+artDirection: Placeholder art that is easy to replace with the game's own.
+toneAndAudio: Clear, readable feedback for every action, with room for the game's own sound direction.

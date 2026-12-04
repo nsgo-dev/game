@@ -1,0 +1,14 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "debugAdapter": "dlv-dap",
+      "host": "127.0.0.1",
+      "mode": "remote",
+      "name": "Attach to game",
+      "port": 40000,
+      "request": "attach",
+      "type": "go"
+    }
+  ]
+}

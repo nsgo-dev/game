@@ -1,0 +1,57 @@
+version: 1
+enemies:
+  - id: bat
+    name: Bat
+    role: minion
+    sheet: bat
+    tint: '#c4b5fd'
+    scale: 1.25
+    hp: 8
+    speed: 46
+    radius: 6
+    damage: 5
+    xp: 1
+  - id: slime
+    name: Slime
+    role: minion
+    sheet: slime
+    tint: '#86efac'
+    scale: 1.5
+    hp: 22
+    speed: 32
+    radius: 9
+    damage: 8
+    xp: 2
+  - id: brute
+    name: Brute
+    role: minion
+    sheet: slime
+    tint: '#fca5a5'
+    scale: 2
+    hp: 90
+    speed: 38
+    radius: 12
+    damage: 12
+    xp: 5
+  - id: elite
+    name: Gloom Bat
+    role: elite
+    sheet: bat
+    tint: '#fbbf24'
+    scale: 3
+    hp: 500
+    speed: 40
+    radius: 16
+    damage: 15
+    xp: 20
+  - id: boss
+    name: Slime King
+    role: boss
+    sheet: slime
+    tint: '#f472b6'
+    scale: 5
+    hp: 8000
+    speed: 34
+    radius: 28
+    damage: 25
+    xp: 100

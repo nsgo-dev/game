@@ -1,0 +1,108 @@
+version: 1
+weapons:
+  - id: wand
+    name: Moon Wand
+    summary: Fires bolts at the nearest enemy.
+    kind: bolt
+    range: 240
+    ranks:
+      - damage: 10
+        pattern: wand-1
+      - damage: 12
+        pattern: wand-2
+      - damage: 14
+        pattern: wand-3
+      - damage: 16
+        pattern: wand-4
+      - damage: 20
+        pattern: wand-5
+  - id: ember
+    name: Ember Ring
+    summary: Burns every enemy close to you.
+    kind: aura
+    ranks:
+      - damage: 4
+        radius: 40
+        every: 600ms
+      - damage: 6
+        radius: 46
+        every: 550ms
+      - damage: 8
+        radius: 52
+        every: 500ms
+      - damage: 10
+        radius: 58
+        every: 450ms
+      - damage: 14
+        radius: 66
+        every: 400ms
+  - id: blades
+    name: Spirit Blades
+    summary: Blades circle you and cut what they touch.
+    kind: orbit
+    ranks:
+      - damage: 9
+        radius: 46
+        count: 2
+        size: 8
+        spin: 200
+      - damage: 11
+        radius: 50
+        count: 2
+        size: 8
+        spin: 220
+      - damage: 13
+        radius: 54
+        count: 3
+        size: 9
+        spin: 240
+      - damage: 15
+        radius: 58
+        count: 3
+        size: 9
+        spin: 260
+      - damage: 18
+        radius: 62
+        count: 4
+        size: 10
+        spin: 300
+  - id: storm
+    name: Thunder Staff
+    summary: The Moon Wand evolved, firing a fan of heavy bolts.
+    kind: bolt
+    evolves: wand
+    range: 300
+    ranks:
+      - damage: 30
+        pattern: storm
+passives:
+  - id: might
+    name: Might
+    summary: Every weapon hits harder.
+    stat: damage
+    ranks:
+      - 0.1
+      - 0.2
+      - 0.3
+      - 0.4
+      - 0.5
+  - id: swift
+    name: Swift Boots
+    summary: You walk faster.
+    stat: speed
+    ranks:
+      - 0.06
+      - 0.12
+      - 0.18
+      - 0.24
+      - 0.3
+  - id: magnet
+    name: Lodestone
+    summary: You pull gems and chests in from farther away.
+    stat: pickup
+    ranks:
+      - 0.3
+      - 0.6
+      - 0.9
+      - 1.2
+      - 1.5

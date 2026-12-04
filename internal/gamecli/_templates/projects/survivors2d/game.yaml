@@ -1,0 +1,109 @@
+version: 1
+name: Survivors Game
+id: dev.nsgo.survivorsgame
+appVersion: 0.1.0
+window:
+  width: 720
+  height: 720
+  minWidth: 360
+  minHeight: 360
+  appearance: dark
+display:
+  width: 360
+  height: 360
+  mode: expand
+  barColor: '#0b1020'
+input:
+  actions:
+    - name: left
+      bindings:
+        - kind: key
+          key: left
+        - kind: keyCode
+          code: KeyA
+        - kind: gamepadButton
+          button: dpadLeft
+    - name: right
+      bindings:
+        - kind: key
+          key: right
+        - kind: keyCode
+          code: KeyD
+        - kind: gamepadButton
+          button: dpadRight
+    - name: up
+      bindings:
+        - kind: key
+          key: up
+        - kind: keyCode
+          code: KeyW
+        - kind: gamepadButton
+          button: dpadUp
+    - name: down
+      bindings:
+        - kind: key
+          key: down
+        - kind: keyCode
+          code: KeyS
+        - kind: gamepadButton
+          button: dpadDown
+    - name: pause
+      bindings:
+        - kind: key
+          key: escape
+        - kind: key
+          key: p
+        - kind: gamepadButton
+          button: start
+    - name: confirm
+      bindings:
+        - kind: key
+          key: enter
+        - kind: key
+          key: space
+        - kind: gamepadButton
+          button: south
+    - name: choice1
+      bindings:
+        - kind: key
+          key: "1"
+    - name: choice2
+      bindings:
+        - kind: key
+          key: "2"
+    - name: choice3
+      bindings:
+        - kind: key
+          key: "3"
+  axes:
+    - name: moveX
+      negative: left
+      positive: right
+    - name: moveY
+      negative: down
+      positive: up
+  gamepadAxes:
+    - name: moveX
+      axis: leftX
+    - name: moveY
+      axis: leftY
+      invert: true
+audio:
+  buses:
+    - name: music
+      volume: 0.7
+    - name: sfx
+export:
+  output: dist
+  presets:
+    - platform: macos
+      targets: [macos_arm64]
+    - platform: windows
+      targets: [windows_x64]
+    - platform: linux
+      targets: [linux_x64, linux_arm64]
+    - platform: ios
+      targets: [ios]
+    - platform: android
+      targets: [android_arm64]
+    - platform: web

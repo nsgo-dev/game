@@ -20,7 +20,7 @@ Start with [shmup2d](template-shmup2d.md) or [Starburst](https://github.com/nsgo
 
 ## Survivors-like
 
-Use [Starburst](https://github.com/nsgo-dev/game/tree/main/examples/starburst) as a small arena reference. Combine [`bullets`](bullets.md), [`particles`](particles.md), [`stats`](stats.md), [`loot`](loot.md), [`ability`](ability.md), [`procgen`](procgen.md) and [`save`](save.md). Wave pacing, targeting and meta-progression are project-specific.
+Start with [survivors2d](template-survivors2d.md), with [Starburst](https://github.com/nsgo-dev/game/tree/main/examples/starburst) as a small arena reference. [`spawn`](spawn.md) paces the horde, [`loot`](loot.md) drafts the level-up upgrades, [`spatial`](spatial.md), [`mempool`](mempool.md) and [`entities`](entities.md) keep 1500 enemies within a phone's frame, and [`bullets`](bullets.md) fires the weapons. Add [`stats`](stats.md), [`ability`](ability.md) and [`save`](save.md) for character builds and meta-progression, which remain project-specific.
 
 ## Tower defense
 
