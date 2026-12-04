@@ -792,6 +792,15 @@ func (c *Client) pumpSocket(ctx context.Context, sock Socket) (welcomed bool, st
 			drainIncoming()
 			code, reason := sock.CloseStatus()
 			err := sock.Err()
+			// Settle the state before queuing the event, so a game loop that polls EventDisconnected already reads StateClosed for a replaced session, or StateDisconnected otherwise, from State.
+			c.mu.Lock()
+			if code == realtime.CloseReplaced {
+				c.closed = true
+				c.state = StateClosed
+			} else if !c.closed {
+				c.state = StateDisconnected
+			}
+			c.mu.Unlock()
 			c.pushEvent(Event{
 				Kind:        EventDisconnected,
 				CloseCode:   code,

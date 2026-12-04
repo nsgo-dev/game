@@ -169,10 +169,7 @@ func TestClientDuplicateSessionStopsReconnect(t *testing.T) {
 	if disc.CloseCode != realtime.CloseReplaced {
 		t.Fatalf("first close code = %d, want %d", disc.CloseCode, realtime.CloseReplaced)
 	}
-	deadline := time.Now().Add(time.Second)
-	for first.State() != client.StateClosed && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	// The client settles its state before queuing the event, so no wait is needed.
 	if first.State() != client.StateClosed {
 		t.Fatalf("first state = %v, want StateClosed", first.State())
 	}
