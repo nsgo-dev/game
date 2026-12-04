@@ -129,6 +129,41 @@ func TestInputBridgeTakesTheStrongestControllerAndAnyPress(t *testing.T) {
 	}
 }
 
+// TestInputBridgeAppliesVectorInversion checks that a stick vector's invertX and invertY from game.yaml negate Steam's reading, as they negate the game's own stick reading.
+func TestInputBridgeAppliesVectorInversion(t *testing.T) {
+	drv := NewFakeDriver()
+	r := newTestRoot(t)
+	steam := openFake(t, r.root, drv)
+	f := &project.File{Input: &project.Input{Vectors: []project.Vector{
+		{Name: "aim", Stick: "right", InvertY: true},
+		{Name: "pan", Stick: "left", InvertX: true},
+	}}}
+	actions := input.NewActions()
+	f.BindInput(actions)
+	m, err := InputActionsFor(f.Input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := steam.OpenInput(actions, m)
+	if err != nil {
+		t.Fatalf("OpenInput: %v", err)
+	}
+	t.Cleanup(b.Close)
+
+	drv.ConnectController(1, SteamInputSteamDeck)
+	drv.SetAnalogAction(1, "aim", 0.6, 0.8)
+	drv.SetAnalogAction(1, "pan", 0.6, 0.8)
+	b.Poll()
+	actions.Step()
+	// Steam's y is positive up and the game's positive down, so an unflipped (0.6, 0.8) reads (0.6, -0.8).
+	if got := actions.Vector("aim"); math.Abs(float64(got.X)-0.6) > 1e-6 || math.Abs(float64(got.Y)-0.8) > 1e-6 {
+		t.Fatalf("aim = %v, want (0.6, 0.8) with invertY", got)
+	}
+	if got := actions.Vector("pan"); math.Abs(float64(got.X)+0.6) > 1e-6 || math.Abs(float64(got.Y)+0.8) > 1e-6 {
+		t.Fatalf("pan = %v, want (-0.6, -0.8) with invertX", got)
+	}
+}
+
 func TestInputBridgeOriginsAndBindingPanel(t *testing.T) {
 	drv := NewFakeDriver()
 	drv.OriginNames = map[int32]string{3: "A Button", 4: "B Button", 40: "Left Stick"}

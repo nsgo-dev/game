@@ -36,12 +36,12 @@ func TestSteamActionsWritesAndChecksTheActionsFile(t *testing.T) {
 	}
 	path := filepath.Join(dir, "game_actions_480.vdf")
 
-	a, stdout, stderr := newTestApp(t)
+	a, _, stderr := newTestApp(t)
 	if code := run([]string{"steam", "-check", "-appid", "480", "actions", dir}, a); code != 1 || !strings.Contains(stderr.String(), "does not exist") {
 		t.Fatalf("check before writing: exit %d, stderr %q", code, stderr)
 	}
 
-	a, stdout, stderr = newTestApp(t)
+	a, stdout, stderr := newTestApp(t)
 	if code := run([]string{"steam", "actions", "-appid", "480", dir}, a); code != 0 {
 		t.Fatalf("steam actions: exit %d: %s", code, stderr)
 	}

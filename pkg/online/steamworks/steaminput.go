@@ -208,6 +208,7 @@ func (b *InputBridge) Poll() {
 		c.drvMu.Unlock()
 		b.releaseAll()
 		b.controllers = nil
+		b.kind = SteamInputUnknown
 		return
 	}
 	d.InputRunFrame()
@@ -276,8 +277,11 @@ func (b *InputBridge) Poll() {
 			b.clearAnalog(i)
 			continue
 		}
-		if a.Invert {
-			r.x, r.y = -r.x, -r.y
+		if a.InvertX {
+			r.x = -r.x
+		}
+		if a.InvertY {
+			r.y = -r.y
 		}
 		switch a.Target {
 		case AnalogAxisX:
@@ -405,6 +409,7 @@ func (b *InputBridge) Close() {
 	c.drvMu.Unlock()
 	b.releaseAll()
 	b.controllers = nil
+	b.kind = SteamInputUnknown
 }
 
 func analogIndex(list []AnalogAction, name string) int {

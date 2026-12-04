@@ -40,7 +40,7 @@ func TestInputActionsForMapsTheInputMap(t *testing.T) {
 		},
 		Analog: []AnalogAction{
 			{Name: "lookX", Target: AnalogAxisX},
-			{Name: "lookY", Target: AnalogAxisY, Invert: true},
+			{Name: "lookY", Target: AnalogAxisY, InvertY: true},
 			{Name: "move", Target: AnalogVector},
 		},
 	}
@@ -65,6 +65,11 @@ func TestInputActionsForRefusesWhatTheFileCannotHold(t *testing.T) {
 		{"default context", project.Input{Contexts: []project.InputContext{{Name: "default"}}}, "rename the context"},
 		{"digital and analog", project.Input{Actions: []project.Action{{Name: "look"}}, GamepadAxes: []project.GamepadAxis{{Name: "look", Axis: "rightX"}}}, "distinct names"},
 		{"two analog", project.Input{GamepadAxes: []project.GamepadAxis{{Name: "move", Axis: "leftX"}}, Vectors: []project.Vector{{Name: "move", Stick: "left"}}}, "one analog action per name"},
+		{"default context in another case", project.Input{Contexts: []project.InputContext{{Name: "Default"}}}, "rename the context"},
+		{"contexts differing in case", project.Input{Contexts: []project.InputContext{{Name: "menu"}, {Name: "Menu"}}}, "one action set per name"},
+		{"actions differing in case", project.Input{Actions: []project.Action{{Name: "jump"}}, Contexts: []project.InputContext{{Name: "menu", Actions: []project.Action{{Name: "Jump"}}}}}, "only in case"},
+		{"digital and analog differing in case", project.Input{Actions: []project.Action{{Name: "look"}}, Vectors: []project.Vector{{Name: "Look", Stick: "right"}}}, "distinct names"},
+		{"two analog differing in case", project.Input{GamepadAxes: []project.GamepadAxis{{Name: "aim", Axis: "rightX"}}, Vectors: []project.Vector{{Name: "Aim", Stick: "right"}}}, "one analog action per name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := InputActionsFor(&tc.in)

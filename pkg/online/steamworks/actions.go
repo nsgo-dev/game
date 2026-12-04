@@ -40,8 +40,8 @@ type AnalogAction struct {
 	Name string
 	// Target is the axis component or vector the action drives.
 	Target AnalogTarget
-	// Invert negates the value, as game.yaml's gamepadAxes invert does.
-	Invert bool
+	// InvertX and InvertY negate the horizontal and vertical components, as game.yaml's gamepadAxes invert (on the component the axis reads) and a vector's invertX and invertY do.
+	InvertX, InvertY bool
 }
 
 // InputActions is a game's Steam Input action manifest: the action sets written to the in-game actions file (game_actions_<appid>.vdf) and the analog actions an [InputBridge] reads into an input.Actions. [InputActionsFor] derives it from game.yaml's input map.
@@ -56,38 +56,52 @@ type InputActions struct {
 //
 // Every action becomes a digital action. DefaultInputActionSet holds the top-level actions, and each input context becomes a set of its own holding the top-level actions and then its own, because Steam activates one set at a time while game.yaml's top-level actions stay bound under every context. Every gamepad axis and every vector with a stick becomes an analog stick action in every set, read on the axis or vector of the same name; axes over two actions, motion axes and vectors without a stick read their actions and need no analog action.
 //
-// It refuses a name Steam's actions file cannot hold (one with a double quote, backslash or brace), a context named DefaultInputActionSet, and a digital and an analog action of the same name, which would share their title in the actions file.
+// It refuses a name Steam's actions file cannot hold (one with a double quote, backslash or brace), a context named DefaultInputActionSet, and a digital and an analog action of the same name, which would share their title in the actions file. Steam matches set and action names regardless of case, so names that differ only in case count as the same name.
 func InputActionsFor(in *project.Input) (InputActions, error) {
 	if in == nil {
 		return InputActions{Sets: []InputActionSet{{Name: DefaultInputActionSet}}}, nil
 	}
 	var m InputActions
-	digital := make(map[string]struct{})
+	// digital maps each digital action's lowercased name to its name, as Steam's KeyValues and action handles ignore case.
+	digital := make(map[string]string)
+	addDigital := func(name string) error {
+		if err := checkSteamActionName("input action", name); err != nil {
+			return err
+		}
+		if prev, ok := digital[strings.ToLower(name)]; ok && prev != name {
+			return fmt.Errorf("steamworks: input action %q differs from input action %q only in case, which Steam Input reads as one action; rename one", name, prev)
+		}
+		digital[strings.ToLower(name)] = name
+		return nil
+	}
 	base := InputActionSet{Name: DefaultInputActionSet}
 	for _, a := range in.Actions {
-		if err := checkSteamActionName("input action", a.Name); err != nil {
+		if err := addDigital(a.Name); err != nil {
 			return InputActions{}, err
 		}
 		base.Buttons = append(base.Buttons, a.Name)
-		digital[a.Name] = struct{}{}
 	}
+	sets := map[string]string{strings.ToLower(DefaultInputActionSet): DefaultInputActionSet}
 	m.Sets = append(m.Sets, base)
 	for _, c := range in.Contexts {
 		if err := checkSteamActionName("input context", c.Name); err != nil {
 			return InputActions{}, err
 		}
-		if c.Name == DefaultInputActionSet {
+		if strings.EqualFold(c.Name, DefaultInputActionSet) {
 			return InputActions{}, fmt.Errorf("steamworks: input context %q has the name of the action set that holds the top-level actions; rename the context", c.Name)
 		}
+		if prev, ok := sets[strings.ToLower(c.Name)]; ok {
+			return InputActions{}, fmt.Errorf("steamworks: input context %q has the name of input context %q, regardless of case, and Steam Input needs one action set per name; rename one", c.Name, prev)
+		}
+		sets[strings.ToLower(c.Name)] = c.Name
 		set := InputActionSet{Name: c.Name, Buttons: slices.Clone(base.Buttons)}
 		for _, a := range c.Actions {
-			if err := checkSteamActionName("input action", a.Name); err != nil {
+			if err := addDigital(a.Name); err != nil {
 				return InputActions{}, err
 			}
 			if !slices.Contains(set.Buttons, a.Name) {
 				set.Buttons = append(set.Buttons, a.Name)
 			}
-			digital[a.Name] = struct{}{}
 		}
 		m.Sets = append(m.Sets, set)
 	}
@@ -96,22 +110,23 @@ func InputActionsFor(in *project.Input) (InputActions, error) {
 		if err := checkSteamActionName(kind, a.Name); err != nil {
 			return err
 		}
-		if _, ok := digital[a.Name]; ok {
+		key := strings.ToLower(a.Name)
+		if _, ok := digital[key]; ok {
 			return fmt.Errorf("steamworks: %s %q has the name of an input action; Steam Input needs distinct names for digital and analog actions", kind, a.Name)
 		}
-		if _, ok := analog[a.Name]; ok {
+		if _, ok := analog[key]; ok {
 			return fmt.Errorf("steamworks: %s %q has the name of another gamepad axis or vector; Steam Input needs one analog action per name", kind, a.Name)
 		}
-		analog[a.Name] = struct{}{}
+		analog[key] = struct{}{}
 		m.Analog = append(m.Analog, a)
 		return nil
 	}
 	for _, ax := range in.GamepadAxes {
-		target := AnalogAxisX
+		a := AnalogAction{Name: ax.Name, Target: AnalogAxisX, InvertX: ax.Invert}
 		if ax.Axis == "leftY" || ax.Axis == "rightY" {
-			target = AnalogAxisY
+			a = AnalogAction{Name: ax.Name, Target: AnalogAxisY, InvertY: ax.Invert}
 		}
-		if err := addAnalog("gamepad axis", AnalogAction{Name: ax.Name, Target: target, Invert: ax.Invert}); err != nil {
+		if err := addAnalog("gamepad axis", a); err != nil {
 			return InputActions{}, err
 		}
 	}
@@ -119,7 +134,7 @@ func InputActionsFor(in *project.Input) (InputActions, error) {
 		if v.Stick == "" {
 			continue
 		}
-		if err := addAnalog("input vector", AnalogAction{Name: v.Name, Target: AnalogVector}); err != nil {
+		if err := addAnalog("input vector", AnalogAction{Name: v.Name, Target: AnalogVector, InvertX: v.InvertX, InvertY: v.InvertY}); err != nil {
 			return InputActions{}, err
 		}
 	}

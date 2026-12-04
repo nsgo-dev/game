@@ -71,8 +71,8 @@ defer stop()
 
 Steam Input 让玩家在 Steam 的配置界面里为任意手柄绑定游戏自己的动作，随游戏模式切换绑定，并按玩家的绑定显示 Steam 的按键图标。游戏只需在 `game.yaml` 的输入映射里声明一次动作：
 
-1. `go tool game steam actions -appid <id>` 根据输入映射写出 Steam 的游戏内动作文件 `game_actions_<id>.vdf`（`InputActionsFor` 和 `InputActions.VDF`）。每个动作都成为数字动作。`default` 动作集（`DefaultInputActionSet`）包含顶层动作，每个输入上下文各成为一个动作集，包含顶层动作和它自己的动作，因为 Steam 同一时间只激活一个动作集。每个手柄轴和每个设置了 `stick` 的向量都在每个动作集里成为模拟摇杆动作；由两个动作组成的轴、体感轴和没有摇杆的向量读取各自的动作。命令拒绝名为 `default` 的上下文、含双引号、反斜杠或花括号的名称，以及与动作同名的手柄轴或向量。开发期间 Steam 从它的 `controller_config` 目录读取该文件；发布时，在 Steamworks 合作伙伴网站上基于它发布配置。在 CI 里用 `-check` 保持它最新。
-2. 运行时，`client.OpenInput(actions, m)` 启动 `ISteamInput` 并返回 `*InputBridge`。每步在 `actions.Step` 之前调用一次 `Poll`：Steam Input 有手柄时，它激活优先级最高、且有对应动作集的已启用输入上下文的动作集（否则为 `default`），在 `input.Actions` 上按下和松开数字动作，设置手柄轴（Steam 向上为正的 y 转为游戏向下为正的 y，并应用 `invert`），并用 `SetVector` 把摇杆值加到向量上。没有手柄时它松开一切，游戏自己的手柄绑定照常生效。`Close` 关闭 Steam Input。
+1. `go tool game steam actions -appid <id>` 根据输入映射写出 Steam 的游戏内动作文件 `game_actions_<id>.vdf`（`InputActionsFor` 和 `InputActions.VDF`）。每个动作都成为数字动作。`default` 动作集（`DefaultInputActionSet`）包含顶层动作，每个输入上下文各成为一个动作集，包含顶层动作和它自己的动作，因为 Steam 同一时间只激活一个动作集。每个手柄轴和每个设置了 `stick` 的向量都在每个动作集里成为模拟摇杆动作；由两个动作组成的轴、体感轴和没有摇杆的向量读取各自的动作。命令拒绝名为 `default` 的上下文、含双引号、反斜杠或花括号的名称，与动作同名的手柄轴或向量，以及仅大小写不同的名称（Steam 把它们读作同一个）。开发期间 Steam 从它的 `controller_config` 目录读取该文件；发布时，在 Steamworks 合作伙伴网站上基于它发布配置。在 CI 里用 `-check` 保持它最新。
+2. 运行时，`client.OpenInput(actions, m)` 启动 `ISteamInput` 并返回 `*InputBridge`。每步在 `actions.Step` 之前调用一次 `Poll`：Steam Input 有手柄时，它激活优先级最高、且有对应动作集的已启用输入上下文的动作集（否则为 `default`），在 `input.Actions` 上按下和松开数字动作，设置手柄轴，并用 `SetVector` 把摇杆值加到向量上（Steam 向上为正的 y 转为游戏向下为正的 y，并应用 `invert`、`invertX` 和 `invertY`）。没有手柄时它松开一切，游戏自己的手柄绑定照常生效。`Close` 关闭 Steam Input。
 
 ```go
 m, err := steamworks.InputActionsFor(projectFile.Input)
