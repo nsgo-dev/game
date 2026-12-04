@@ -406,3 +406,141 @@ tracks:
 	assertVec3Near(t, "goal at 1.5s", goal, math3d.Vec3{X: -0.15, Y: 0.3, Z: 0.4}, 1e-4)
 	assertVec3Near(t, "ankle at 1.5s", worldPos(built.Objects["ankle"]), goal, 1e-3)
 }
+
+func f32(v float32) *float32 { return &v }
+
+// drawnPos is n's world position as the scene is drawn, from WorldMatrix, which keeps the shear a non-uniformly scaled ancestor gives.
+func drawnPos(n *scene3d.Node) math3d.Vec3 { return n.WorldMatrix().TransformPoint(math3d.Vec3{}) }
+
+func TestTimelineIKReachesTheGoalUnderANonUniformlyScaledAncestor(t *testing.T) {
+	const doc = `version: 2
+kind: timeline
+length: 2s
+tracks:
+  - kind: ik
+    upper: hip
+    lower: knee
+    end: ankle
+    clips:
+      - {start: 0s, duration: 1s, targetPos: [0.3, 0.3, 0.4], pole: [0, 0.5, 2]}
+      - {start: 1s, duration: 1s, target: goal, pole: [0, 0.5, 2]}
+`
+	scaledRig := func() *sceneformat.SceneDoc {
+		scene := ikRigDoc()
+		pelvis := &scene.Layers[0].Objects[0]
+		pelvis.ScaleX = f32(3)
+		pelvis.RotZ = 0.4
+		// The goal object sits under the scaled pelvis too, so its drawn position differs from its WorldTransform.
+		pelvis.Children = append(pelvis.Children, sceneformat.ObjectDoc{ID: "goal", X: 0.1, Y: -0.6, PosZ: 0.3, RotY: 0.7, Mesh: "sphere"})
+		scene.Layers[0].Objects = scene.Layers[0].Objects[:1]
+		return scene
+	}
+	c, err := cutscene.Parse([]byte(doc))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	t.Run("nodes", func(t *testing.T) {
+		built, err := scenemodel.Build(scaledRig(), scene3d.NewNode("root"), nil)
+		if err != nil {
+			t.Fatalf("scenemodel.Build: %v", err)
+		}
+		tl, err := cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{Scene3D: &cutscene.Scene3DTarget{Built: built}})
+		if err != nil {
+			t.Fatalf("NewTimelinePlayer: %v", err)
+		}
+		tl.Seek(500 * time.Millisecond)
+		assertVec3Near(t, "drawn ankle at targetPos", drawnPos(built.Objects["ankle"]), math3d.Vec3{X: 0.3, Y: 0.3, Z: 0.4}, 1e-3)
+		tl.Seek(1500 * time.Millisecond)
+		assertVec3Near(t, "drawn ankle at the drawn target", drawnPos(built.Objects["ankle"]), drawnPos(built.Objects["goal"]), 1e-3)
+	})
+
+	t.Run("scene document", func(t *testing.T) {
+		scene := scaledRig()
+		tl, err := cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{Doc: scene})
+		if err != nil {
+			t.Fatalf("NewTimelinePlayer: %v", err)
+		}
+		for _, tc := range []struct {
+			at   time.Duration
+			goal func(*scenemodel.Built) math3d.Vec3
+		}{
+			{500 * time.Millisecond, func(*scenemodel.Built) math3d.Vec3 { return math3d.Vec3{X: 0.3, Y: 0.3, Z: 0.4} }},
+			{1500 * time.Millisecond, func(b *scenemodel.Built) math3d.Vec3 { return drawnPos(b.Objects["goal"]) }},
+		} {
+			tl.Seek(tc.at)
+			built, err := scenemodel.Build(scene, scene3d.NewNode("root"), nil)
+			if err != nil {
+				t.Fatalf("scenemodel.Build: %v", err)
+			}
+			assertVec3Near(t, "drawn ankle from the posed document at "+tc.at.String(), drawnPos(built.Objects["ankle"]), tc.goal(built), 1e-3)
+		}
+	})
+}
+
+func TestNewTimelinePlayerRefusesANonUniformlyScaledUpperJoint(t *testing.T) {
+	const doc = "version: 2\nkind: timeline\nlength: 1s\ntracks:\n  - kind: ik\n    upper: hip\n    lower: knee\n    end: ankle\n    clips:\n      - {start: 0s, duration: 1s, targetPos: [0, 0, 0], pole: [0, 0, 1]}\n"
+	c, err := cutscene.Parse([]byte(doc))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	scene := ikRigDoc()
+	scene.Layers[0].Objects[0].Children[0].ScaleY = f32(2)
+	built, err := scenemodel.Build(scene, scene3d.NewNode("root"), nil)
+	if err != nil {
+		t.Fatalf("scenemodel.Build: %v", err)
+	}
+	const want = `upper "hip" has non-uniform scale [1, 2, 1]`
+	for name, target := range map[string]cutscene.TimelineTarget{
+		"nodes":          {Scene3D: &cutscene.Scene3DTarget{Built: built}},
+		"scene document": {Doc: scene},
+	} {
+		if _, err := cutscene.NewTimelinePlayer(c, target); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: NewTimelinePlayer error = %v, want it to contain %q", name, err, want)
+		}
+	}
+	// A uniform scale on upper is accepted.
+	scene.Layers[0].Objects[0].Children[0].ScaleX, scene.Layers[0].Objects[0].Children[0].ScaleZ = f32(2), f32(2)
+	if _, err := cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{Doc: scene}); err != nil {
+		t.Fatalf("uniform scale: NewTimelinePlayer: %v", err)
+	}
+}
+
+func TestTimelineIKLeavesJointPositionAndScaleToTheGame(t *testing.T) {
+	const doc = `version: 2
+kind: timeline
+length: 4s
+tracks:
+  - kind: ik
+    upper: hip
+    lower: knee
+    end: ankle
+    clips:
+      - {start: 2s, duration: 1s, targetPos: [0.3, 0.3, 0.4], pole: [0, 0.5, 2]}
+`
+	built := buildIKRig(t)
+	tl := newIKPlayer(t, doc, built)
+	hip, knee := built.Objects["hip"], built.Objects["knee"]
+	hipDoc := hip.UserData.(*sceneformat.ObjectDoc)
+	tl.Play()
+	tl.Update(500 * time.Millisecond)
+
+	// The game moves and scales the joints while no ik clip is active.
+	hip.Local.Pos = math3d.Vec3{X: 0.1}
+	knee.Local.Scale = math3d.Vec3{X: 1.5, Y: 1.5, Z: 1.5}
+	hipDoc.X = 0.1
+	tl.Update(500 * time.Millisecond)
+	if hip.Local.Pos != (math3d.Vec3{X: 0.1}) || hipDoc.X != 0.1 {
+		t.Fatalf("hip position after Update = %v (object x %v), want the game's 0.1 kept", hip.Local.Pos, hipDoc.X)
+	}
+	if knee.Local.Scale != (math3d.Vec3{X: 1.5, Y: 1.5, Z: 1.5}) {
+		t.Fatalf("knee scale after Update = %v, want the game's 1.5 kept", knee.Local.Scale)
+	}
+
+	// Rotation is the solve's own output and is reset each frame, so a rotation the game sets does not survive.
+	hip.Local.Rot = math3d.QuatFromAxisAngle(math3d.Vec3{X: 1}, 0.5)
+	tl.Update(500 * time.Millisecond)
+	if hip.Local.Rot != math3d.QuatIdentity() {
+		t.Fatalf("hip rotation after Update = %v, want the construction rotation", hip.Local.Rot)
+	}
+}

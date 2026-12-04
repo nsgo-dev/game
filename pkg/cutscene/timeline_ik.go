@@ -2,6 +2,7 @@ package cutscene
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/anim3d"
@@ -15,7 +16,7 @@ type ikTrackRuntime struct {
 	resolved bool
 }
 
-// initIKTrack checks ik track ti against the scene when there is one (every object exists, upper, lower and end form a parent chain, and no clip's target is part of the chain or below it) and records it for evalIK in file order.
+// initIKTrack checks ik track ti against the scene when there is one (every object exists, upper, lower and end form a parent chain, upper scales every axis alike, and no clip's target is part of the chain or below it) and records it for evalIK in file order.
 func (p *TimelinePlayer) initIKTrack(ti int, tr *Track, hasScene3D bool) error {
 	joints := []struct{ field, id string }{{"upper", tr.Upper}, {"lower", tr.Lower}, {"end", tr.End}}
 	resolved := true
@@ -33,6 +34,9 @@ func (p *TimelinePlayer) initIKTrack(ti int, tr *Track, hasScene3D bool) error {
 		}
 		if !p.isParent3D(tr.End, tr.Lower) {
 			return fmt.Errorf("cutscene: track %d (ik): end %q is not a child of lower %q", ti, tr.End, tr.Lower)
+		}
+		if s := p.localTransform3D(tr.Upper).Scale; !uniformScale(s) {
+			return fmt.Errorf("cutscene: track %d (ik): upper %q has non-uniform scale [%g, %g, %g]; an ik chain's upper joint must scale every axis alike", ti, tr.Upper, s.X, s.Y, s.Z)
 		}
 	}
 	for ci := range tr.Clips {
@@ -87,37 +91,56 @@ func (p *TimelinePlayer) isSelfOrDescendant3D(id, ancestor string) bool {
 	return false
 }
 
-// worldTransform3D returns id's current world transform, from its scene3d node when it has one and from the scene document otherwise.
-func (p *TimelinePlayer) worldTransform3D(id string) math3d.Transform {
+// localTransform3D returns id's current transform relative to its parent, from its scene3d node when it has one and from its scene object otherwise.
+func (p *TimelinePlayer) localTransform3D(id string) math3d.Transform {
 	if n := p.nodes3D[id]; n != nil {
-		return n.WorldTransform()
-	}
-	return p.docWorldTransform3D(id)
-}
-
-// parentWorldRot3D returns the world rotation of id's parent, or identity at the root.
-func (p *TimelinePlayer) parentWorldRot3D(id string) math3d.Quat {
-	if n := p.nodes3D[id]; n != nil {
-		if parent := n.Parent(); parent != nil {
-			return parent.WorldTransform().Rot
-		}
-		return math3d.QuatIdentity()
-	}
-	if po := p.docParents[id]; po != nil {
-		return p.docWorldTransform3D(po.ID).Rot
-	}
-	return math3d.QuatIdentity()
-}
-
-// localRot3D returns id's current local rotation.
-func (p *TimelinePlayer) localRot3D(id string) math3d.Quat {
-	if n := p.nodes3D[id]; n != nil {
-		return n.Local.Rot
+		return n.Local
 	}
 	if o := p.docObjects[id]; o != nil {
-		return sceneformat.ObjectLocalTransform3D(o).Rot
+		return sceneformat.ObjectLocalTransform3D(o)
 	}
-	return math3d.QuatIdentity()
+	return math3d.TransformIdentity()
+}
+
+// worldMatrix3D returns id's current world matrix, the one the scene is drawn with (scene3d.Node.WorldMatrix, or the product of the scene document's local matrices), which keeps the shear a non-uniformly scaled ancestor gives and math3d.Transform.Mul drops.
+func (p *TimelinePlayer) worldMatrix3D(id string) math3d.Mat4 {
+	if n := p.nodes3D[id]; n != nil {
+		return n.WorldMatrix()
+	}
+	if p.docObjects[id] == nil {
+		return math3d.Mat4Identity()
+	}
+	return p.docWorldMatrix3D(id)
+}
+
+// parentWorldMatrix3D returns the world matrix of id's parent, or identity at the root.
+func (p *TimelinePlayer) parentWorldMatrix3D(id string) math3d.Mat4 {
+	if n := p.nodes3D[id]; n != nil {
+		return n.Parent().WorldMatrix()
+	}
+	if po := p.docParents[id]; po != nil {
+		return p.docWorldMatrix3D(po.ID)
+	}
+	return math3d.Mat4Identity()
+}
+
+// docWorldMatrix3D multiplies the local matrices of id's scene object and its ancestors, as scenemodel builds the drawn scene from them.
+func (p *TimelinePlayer) docWorldMatrix3D(id string) math3d.Mat4 {
+	world := math3d.Mat4Identity()
+	for cur := p.docObjects[id]; cur != nil; cur = p.docParents[cur.ID] {
+		world = sceneformat.ObjectLocalTransform3D(cur).ToMat4().Mul(world)
+	}
+	return world
+}
+
+// uniformScale reports whether s scales every axis by the same amount, within float32 rounding.
+func uniformScale(s math3d.Vec3) bool {
+	const tol = 1e-4
+	near := func(a, b float32) bool {
+		d := math.Abs(float64(a - b))
+		return d <= tol*math.Max(1, math.Max(math.Abs(float64(a)), math.Abs(float64(b))))
+	}
+	return near(s.X, s.Y) && near(s.Y, s.Z)
 }
 
 // writeLocalRot3D sets id's local rotation on its scene3d node and on its scene object, as writeActor3D writes both.
@@ -130,7 +153,7 @@ func (p *TimelinePlayer) writeLocalRot3D(id string, q math3d.Quat) {
 	}
 }
 
-// restoreIKJoints puts every ik track's upper and lower back to their transforms at construction, so each applyPose solves from the pose the other tracks give at that time and not from the previous frame's solution, which keeps Seek(t) equal to stepping to t.
+// restoreIKJoints puts the local rotation of every ik track's upper and lower back to its value at construction, so each applyPose solves from the rotation the other tracks give at that time and not from the previous frame's solution, which keeps Seek(t) equal to stepping to t. Only the rotation is restored, since the solve writes nothing else; position and scale stay whatever the other tracks or the game set.
 func (p *TimelinePlayer) restoreIKJoints() {
 	for i := range p.ikTracks {
 		rt := &p.ikTracks[i]
@@ -140,12 +163,12 @@ func (p *TimelinePlayer) restoreIKJoints() {
 		for _, id := range [2]string{rt.track.Upper, rt.track.Lower} {
 			if n := p.nodes3D[id]; n != nil {
 				if initTr, ok := p.initNodes3D[id]; ok {
-					n.Local = initTr
+					n.Local.Rot = initTr.Rot
 				}
 			}
 			if o := p.docObjects[id]; o != nil {
 				if initD, ok := p.initDoc3D[id]; ok {
-					initD.restore(o)
+					o.RotX, o.RotY, o.RotZ = initD.rotX, initD.rotY, initD.rotZ
 				}
 			}
 		}
@@ -179,32 +202,38 @@ func (p *TimelinePlayer) evalIK(at time.Duration) {
 	}
 }
 
-// solveIK turns tr's upper and lower so its end reaches cl's goal, bending towards cl's pole, blended over the current local rotations by weight. anim3d.SolveTwoBoneIK returns world-space delta rotations; each is moved into its joint's parent frame the way anim3d's TwoBoneIK modifier does it for skeleton joints.
+// solveIK turns tr's upper and lower so its end reaches cl's goal, bending towards cl's pole, blended over the current local rotations by weight.
+//
+// It solves in the space of upper's parent: the goal and pole are mapped there with the inverse of the parent's world matrix, and the chain's positions come from the joints' local transforms. The scene is drawn with world matrices, and an ancestor with non-uniform scale adds a shear that math3d.Transform.Mul (and so WorldTransform) drops, so a solve on world transforms would put the drawn end off the goal. The parent's matrix is affine and invertible, so the end that reaches the goal in its space reaches it in the world. Inside that space the chain is rigid apart from upper's own scale, which NewTimelinePlayer and game check require to be uniform, so anim3d.SolveTwoBoneIK's delta rotations apply directly: upper's delta to its local rotation, lower's delta conjugated by upper's new rotation in that space.
 func (p *TimelinePlayer) solveIK(tr *Track, cl *Clip, weight float64) {
-	var goal math3d.Vec3
-	if cl.TargetPos != nil {
-		goal = vec3FromArr(*cl.TargetPos)
-	} else {
-		goal = p.worldTransform3D(cl.Target).Pos
+	parentInv, ok := p.parentWorldMatrix3D(tr.Upper).Inverse()
+	if !ok {
+		return
 	}
-	pole := vec3Opt(cl.Pole)
-	upperW := p.worldTransform3D(tr.Upper)
-	lowerW := p.worldTransform3D(tr.Lower)
-	endW := p.worldTransform3D(tr.End)
-	_, _, upperDelta, lowerDelta := anim3d.SolveTwoBoneIK(upperW.Pos, lowerW.Pos, endW.Pos, goal, pole)
+	var goalW math3d.Vec3
+	if cl.TargetPos != nil {
+		goalW = vec3FromArr(*cl.TargetPos)
+	} else {
+		goalW = p.worldMatrix3D(cl.Target).TransformPoint(math3d.Vec3{})
+	}
+	goal := parentInv.TransformPoint(goalW)
+	pole := parentInv.TransformPoint(vec3Opt(cl.Pole))
 
-	upperParent := p.parentWorldRot3D(tr.Upper)
-	upperLocal := p.localRot3D(tr.Upper)
-	newUpper := upperParent.Inverse().Mul(upperDelta).Mul(upperParent).Mul(upperLocal).Norm()
+	upperL := p.localTransform3D(tr.Upper)
+	lowerL := p.localTransform3D(tr.Lower)
+	endL := p.localTransform3D(tr.End)
+	upperM := upperL.ToMat4()
+	lowerPos := upperM.TransformPoint(lowerL.Pos)
+	endPos := upperM.Mul(lowerL.ToMat4()).TransformPoint(endL.Pos)
+	_, _, upperDelta, lowerDelta := anim3d.SolveTwoBoneIK(upperL.Pos, lowerPos, endPos, goal, pole)
 
-	// Lower's parent is upper, whose world rotation turns by upperDelta with it.
-	lowerParent := upperDelta.Mul(upperW.Rot).Norm()
-	lowerLocal := p.localRot3D(tr.Lower)
-	newLower := lowerParent.Inverse().Mul(lowerDelta).Mul(lowerParent).Mul(lowerLocal).Norm()
+	newUpper := upperDelta.Mul(upperL.Rot).Norm()
+	// Lower's parent frame in this space is upper's new rotation.
+	newLower := newUpper.Inverse().Mul(lowerDelta).Mul(newUpper).Mul(lowerL.Rot).Norm()
 
 	if weight < 1 {
-		newUpper = upperLocal.Slerp(newUpper, float32(weight)).Norm()
-		newLower = lowerLocal.Slerp(newLower, float32(weight)).Norm()
+		newUpper = upperL.Rot.Slerp(newUpper, float32(weight)).Norm()
+		newLower = lowerL.Rot.Slerp(newLower, float32(weight)).Norm()
 	}
 	p.writeLocalRot3D(tr.Upper, newUpper)
 	p.writeLocalRot3D(tr.Lower, newLower)

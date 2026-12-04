@@ -3,6 +3,7 @@ package assetcheck
 import (
 	"fmt"
 	"io/fs"
+	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -26,6 +27,8 @@ type sceneObjInfo struct {
 	hasPath3D bool
 	// parent is the ID of the object's parent object, or "" at the top of a layer.
 	parent string
+	// scale is the object's local scale (scaleX, scaleY, scaleZ, each 1 when unset).
+	scale [3]float32
 }
 
 type sceneCutsceneInfo struct {
@@ -44,7 +47,7 @@ func cutsceneClipName(cl *cutscene.Clip, ci int) string {
 	return fmt.Sprintf("#%d", ci)
 }
 
-// checkCutscene checks the cutscene file at p: that cutscene.Parse accepts it, that its referenced video/audio files and scene file exist, that its actor, camera, useCamera, Path3D and ik object IDs exist and match the scene's 2D/3D kind, that each ik track's upper, lower and end form a parent chain, and that its dialogue line IDs exist in the project's localization string tables.
+// checkCutscene checks the cutscene file at p: that cutscene.Parse accepts it, that its referenced video/audio files and scene file exist, that its actor, camera, useCamera, Path3D and ik object IDs exist and match the scene's 2D/3D kind, that each ik track's upper, lower and end form a parent chain with a uniformly scaled upper, and that its dialogue line IDs exist in the project's localization string tables.
 func (c *checker) checkCutscene(p string) {
 	c.report.Cutscenes++
 	data, ok := c.readFile(p)
@@ -268,6 +271,9 @@ func (c *checker) checkIKTrack(p, scene string, sInfo *sceneCutsceneInfo, tr *cu
 			c.problem(p, lineAt("tracks", tIdx, "end"), "cutscene ik end %q: in scene %q it is not a child of lower %q", tr.End, scene, tr.Lower)
 			chainOK = false
 		}
+		if sc := sInfo.objects[tr.Upper].scale; !uniformScale3(sc) {
+			c.problem(p, lineAt("tracks", tIdx, "upper"), "cutscene ik upper %q: in scene %q it has non-uniform scale [%g, %g, %g]; an ik chain's upper joint must scale every axis alike", tr.Upper, scene, sc[0], sc[1], sc[2])
+		}
 	}
 	for ci := range tr.Clips {
 		cl := &tr.Clips[ci]
@@ -291,6 +297,16 @@ func (c *checker) checkIKTrack(p, scene string, sInfo *sceneCutsceneInfo, tr *cu
 			}
 		}
 	}
+}
+
+// uniformScale3 reports whether s scales every axis by the same amount, with the tolerance cutscene.NewTimelinePlayer uses for an ik track's upper joint.
+func uniformScale3(s [3]float32) bool {
+	const tol = 1e-4
+	near := func(a, b float32) bool {
+		d := math.Abs(float64(a - b))
+		return d <= tol*math.Max(1, math.Max(math.Abs(float64(a)), math.Abs(float64(b))))
+	}
+	return near(s[0], s[1]) && near(s[1], s[2])
 }
 
 // checkNestedCutsceneCycle statically checks a control track's nested cutscene chain for non-timeline targets, cycles and excessive depth.
@@ -400,6 +416,7 @@ func (c *checker) loadSceneCutsceneInfo(scenePath, proj string) *sceneCutsceneIn
 			if po != nil {
 				info.parent = po.ID
 			}
+			info.scale = [3]float32{o.EffectiveScaleX(), o.EffectiveScaleY(), o.EffectiveScaleZ()}
 			objs[o.ID] = info
 			return true
 		})

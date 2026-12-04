@@ -575,6 +575,22 @@ layers:
                   - id: ankle
                     "y": -0.5
                     mesh: box
+      - id: body
+        "y": 1
+        scaleX: 3
+        mesh: box
+        children:
+          - id: wide_hip
+            scaleX: 2
+            mesh: box
+            children:
+              - id: wide_knee
+                "y": -0.5
+                mesh: box
+                children:
+                  - id: wide_ankle
+                    "y": -0.5
+                    mesh: box
       - id: pedal
         posZ: 0.4
         mesh: sphere
@@ -640,7 +656,21 @@ tracks:
     clips:
       - {start: 0s, duration: 1s, target: pedal}
 `
+	// A non-uniformly scaled ancestor (body) is fine; a non-uniformly scaled upper (wide_hip) is not.
+	const scaled = `version: 2
+kind: timeline
+scene: scenes/rig.scene.yaml
+length: 1s
+tracks:
+  - kind: ik
+    upper: wide_hip
+    lower: wide_knee
+    end: wide_ankle
+    clips:
+      - {start: 0s, duration: 1s, target: pedal, pole: [0, 0.5, 2]}
+`
 	fsys := fstest.MapFS{
+		"cutscenes/scaled.cutscene.yaml":   {Data: []byte(scaled)},
 		"nsgo.yaml":                        {Data: []byte("name: test\n")},
 		"scenes/rig.scene.yaml":            {Data: []byte(testIKScene)},
 		"scenes/level_01.scene.yaml":       {Data: []byte(testCutsceneScene)},
@@ -664,6 +694,7 @@ tracks:
 		`cutscenes/broken.cutscene.yaml:14: cutscene ik lower "knee": in scene "scenes/rig.scene.yaml" it is not a child of upper "pelvis"`,
 		`cutscenes/broken.cutscene.yaml:23: cutscene clip "own": ik target "ankle" is part of the chain it poses (at or below upper "hip")`,
 		`cutscenes/in_2d.cutscene.yaml:6: cutscene ik track: ik tracks require a version 4+ 3D scene, but "scenes/level_01.scene.yaml" is version 2`,
+		`cutscenes/scaled.cutscene.yaml:7: cutscene ik upper "wide_hip": in scene "scenes/rig.scene.yaml" it has non-uniform scale [2, 1, 1]; an ik chain's upper joint must scale every axis alike`,
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("problems:\n%v\nwant:\n%v", got, want)
