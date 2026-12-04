@@ -921,8 +921,14 @@ func TestAccountSingleFlightCancellationPreservesOtherWaiter(t *testing.T) {
 				tok2Ch <- tok
 			}()
 
-			// Wait briefly for caller 2 to attach to the in-flight request, then cancel caller 1.
-			time.Sleep(15 * time.Millisecond)
+			// Wait until caller 2 has joined the in-flight request, then cancel caller 1.
+			deadline := time.Now().Add(5 * time.Second)
+			for liveops.TokenWaiters(acct) < 2 {
+				if time.Now().After(deadline) {
+					t.Fatalf("caller 2 never joined the in-flight request: waiters = %d", liveops.TokenWaiters(acct))
+				}
+				time.Sleep(time.Millisecond)
+			}
 			cancel1()
 			if err := <-err1Ch; !errors.Is(err, context.Canceled) {
 				t.Fatalf("caller 1 err = %v, want context.Canceled", err)
