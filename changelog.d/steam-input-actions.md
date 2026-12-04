@@ -1,5 +1,0 @@
-### Added
-
-- `game/online/steamworks`: Steam Input. `InputActionsFor` derives action sets from `game.yaml`'s input map (a `default` set for the top-level actions and one per input context, with digital actions for actions and analog stick actions for gamepad axes and stick vectors), `InputActions.VDF` writes them as Steam's in-game actions file, and `Client.OpenInput` returns an `InputBridge` whose `Poll` activates the set of the highest enabled context and presses, releases and sets the same-named actions, axes and vectors on an `input.Actions`, with `ControllerType` telling the Deck's own controls from an external pad, `Origins` giving Steam's name and glyph for each bound control, and `ShowBindingPanel`. `FakeDriver` simulates controllers, actions and origins (#1765).
-- `game steam actions -appid <id>` writes `game_actions_<id>.vdf` from `game.yaml`, and `-check` fails when the written file is stale (#1765).
-- `game/input`: `Actions.SetVector` and `ClearVector` inject a 2D value into a bound vector, as `SetAxis` does for an axis (#1765).

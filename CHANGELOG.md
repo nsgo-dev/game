@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## Unreleased
 
-## [0.4.0-rc.2] - 2026-12-04
+## [0.4.0-rc.3] - 2026-12-04
 
 ### Added
 
@@ -938,6 +938,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `game/pkg/world3d/csg`: pure-Go `float64` BSP constructive solid geometry (`OpUnion`, `OpIntersection`, `OpSubtract`) with T-junction healing, parametric shapes (`Box`, `Sphere`, `Cylinder`, `Cone`, `CylinderCone`, `Capsule`, `Torus`, `FromMesh`), `Polygon` extrusion (`PolygonDepth`, `PolygonSpin`, `PolygonPath` along `math3d.Curve3D`), per-face material IDs, `physics3d.TriMeshCollider` baking, and deterministic `.glb` export (`EncodeGLB`) (#1394).
 - `game/pkg/scenemodel`: evaluate CSG subtrees in `Build` with SHA-256 subtree-hash caching, per-shape materials, `Built.CSGColliders` / `Built.AddCSGCollidersToWorld`, and `BakeCSG` (#1394).
 - `game/cmd/game`: add `game bake csg <scene.yaml> <object>` to bake a CSG subtree to `.glb` (preserving materials and `extras.collider` metadata) and replace it with a `model:` object (#1394).
+- `pkg/modding`: version 2 `mod.yaml` takes `target: game | editor`, `ManagerOptions.Target` refuses mods for the other host with `ErrWrongTarget`, and `Manager.Run` calls a mod's callback with fault isolation (#1288).
+- `pkg/editor/scriptplugin`: editor plugins written as sandboxed TSX scripts under a project's `editor/plugins/`, registered as ordinary editor plugins, with an `"editor"` module for panels, commands, context actions and undoable scene reads and edits gated by the `editor.panel`, `editor.command`, `editor.contextAction`, `scene.read` and `scene.edit` capabilities; a script that throws turns only its plugin off and `Host.Reload` swaps in a new version (#1288).
+- `pkg/editor`: `Editor.ReplacePlugin` swaps a registered plugin's contributions in place, and `Editor.SuspendPlugin` turns a plugin off for the session after a fault without editing `game.yaml` (#1288).
+- `template/fighting2d`: a settings menu for volume, display, rebinding both players' actions and accessibility opens from the title and pause screens with O, a controller's Back button or the Settings buttons and saves each change; a first launch opens on an accessibility prompt before any sound, which turns captions on; and the round bell, fight call, combo and knockout sounds are captioned (#1783).
+- `game/pkg/particles`: `GPUEmitter3D` sorts alpha-blended and premultiplied particles back to front with a bitonic sort in compute shaders, as `Emitter3D.SortByDepth` does on the CPU, so `simulation: gpu` effects no longer draw unsorted; `Simulate` takes the camera position and forward axis, and `ValidateGPUConfig3D` names a `maxParticles` whose padded sort exceeds the device's dispatch limit (#1639).
+- `game/pkg/render3d`: `RenderStats.Particles` and `RenderStats.GPUParticles` count live 3D particles and those simulated in compute shaders, filled by `ParticleStats(emitters...)` along with the emitters' draws, triangles and vertices, shown by `Summary` and reported by the MCP perf readout as `particles` and `gpu_particles` (#1639).
+- `online/liveops`: every ad show reaches the game as an `AdShow` with a fresh `ID` to use as the idempotency key of a server grant, is tracked as a consent-gated `ad_show` event through `AdsOptions.Analytics`, and `Portal.AdHost` shows `Ads`' rewarded ads and interstitials as Poki and CrazyGames breaks (#1739).
+- `skeletal` rigs can declare weighted mesh attachments in YAML. Meshes are CPU-skinned and rendered through `Drawing.DrawVertices` with atlas UV remapping.
+- `game/online/steamworks`: Steam Input. `InputActionsFor` derives action sets from `game.yaml`'s input map (a `default` set for the top-level actions and one per input context, with digital actions for actions and analog stick actions for gamepad axes and stick vectors), `InputActions.VDF` writes them as Steam's in-game actions file, and `Client.OpenInput` returns an `InputBridge` whose `Poll` activates the set of the highest enabled context and presses, releases and sets the same-named actions, axes and vectors on an `input.Actions`, with `ControllerType` telling the Deck's own controls from an external pad, `Origins` giving Steam's name and glyph for each bound control, and `ShowBindingPanel`. `FakeDriver` simulates controllers, actions and origins (#1765).
+- `game steam actions -appid <id>` writes `game_actions_<id>.vdf` from `game.yaml`, and `-check` fails when the written file is stale (#1765).
+- `game/input`: `Actions.SetVector` and `ClearVector` inject a 2D value into a bound vector, as `SetAxis` does for an axis (#1765).
+- `game/pkg/online/storeverify/wechatpay`: SQLite (`wechatpay/sqlitestore`) and Postgres (`wechatpay/pgstore`) delivery stores keep delivered orders across restarts, the Postgres store locks each order so several server processes deliver it once, and `wechatpay/storetest` checks a store of a game's own (#1740).
 
 ### Changed
 
@@ -1120,6 +1132,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `website`: publish the latest release tag's docs, API reference and `llms.txt` at the site's root so import paths and `@latest` commands resolve against the latest release, and publish unreleased `main` under `/next/` with a localized unreleased banner across all languages (#1557).
 - `internal/apiref`: bump the `api.json` format to version 2, adding `moduleVersion` on `Reference` and per-package `status` (`stable` or `experimental`, from `docs/en/stability.md`), displayed on every API reference page and verified by `website/scripts/check-api.ts` (#1557).
 - `game/pkg/sceneformat`: extend `CSGDoc` with `torus`, `polygon` (depth/spin/path, adding slice field `Points [][2]float32` so `CSGDoc` is no longer comparable), and `mesh` shapes plus `collisionLayer` and `collisionMask`; report `csg.mesh` in `Dependencies`; `game check` reports CSG shapes placed outside a combiner with file and line and validates `csg.mesh` and `csg.path` references (#1394).
+- The `rpg2d` template's maps are now its scene files: `scenes/town.scene.yaml` and the new `scenes/field.scene.yaml` hold the tiles on a tile layer painted with the YAML tileset `tilesets/overworld.tileset.yaml` and the start, entries, exits, people, foes, patrol waypoints, items and benches as objects with a `kind` property, so the editor paints and places what the game plays; `data/world.yaml` (version 2) keeps only the foe kinds and the scene of each map, and the tiles are drawn from `tilesets/overworld.png` (#1760).
+- `online/liveops`: `Ads` suspends the game through the same `BreakHooks` composition as `Portal`, taking `Bridge`, `Actions` and `Hooks` in `AdsOptions`; replace `Pause: func(bool)`, `Mute: func(bool)` and `ResetInput` with `Hooks: liveops.BreakHooks{Pause, Resume, Mute, Unmute, ResetInput}` or pass the hostbridge `Bridge`, and change show callbacks from `func(liveops.AdResult)` to `func(liveops.AdShow)`, reading `s.Result`; `PortalHooks` and `PortalBridge` are renamed `BreakHooks` and `BreakBridge` (#1739).
 
 ### Deprecated
 
@@ -1416,6 +1430,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `game` CLI: on Windows, an extension on `PATH` is found by any extension `PATHEXT` lists, in any case, such as `game-bake.cmd` or `game-bake.EXE`, and is named `bake` rather than `bake.cmd`.
 - `game/editor`: on Windows the Build & Release screen's headless smoke playtest measures a frame time for a light main scene instead of reporting it as not measured, by stepping on until the coarse Windows clock moves.
 - `pkg/online/wsclient`: `Client.Close` no longer reports "use of closed network connection" when the server answers the close frame or drops the connection before `Close` closes the socket itself (#2729).
+- Format loader and editor MCP fix messages now point at published documentation and versioned scene schemas instead of repository-relative paths (#3101).
 
 ### Security
 
