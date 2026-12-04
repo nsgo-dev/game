@@ -1,7 +1,6 @@
 package cutscene
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
 	"math"
@@ -226,7 +225,7 @@ func newTimelinePlayer(c Cutscene, target TimelineTarget, nesting *nestingState)
 		return nil, err
 	}
 	if c.EffectiveKind() != KindTimeline {
-		return nil, errors.New("cutscene: video cutscene cannot be played with TimelinePlayer")
+		return nil, timelineFieldError("kind", "cutscene: video cutscene cannot be played with TimelinePlayer")
 	}
 	has2D, has3D := cutsceneHasDimensions(c)
 	p := &TimelinePlayer{
@@ -311,7 +310,7 @@ func newTimelinePlayer(c Cutscene, target TimelineTarget, nesting *nestingState)
 				return nil, timelineFieldError(loaderr.Path("tracks", ti, "target"), fmt.Sprintf("cutscene: track %d: scene has no actor object %q", ti, tr.Target))
 			}
 			if _, dup := p.actorTracks[tr.Target]; dup {
-				return nil, fmt.Errorf("cutscene: track %d: duplicate actor track for target %q", ti, tr.Target)
+				return nil, timelineFieldError(loaderr.Path("tracks", ti, "target"), fmt.Sprintf("cutscene: track %d: duplicate actor track for target %q", ti, tr.Target))
 			}
 			p.actorTracks[tr.Target] = tr
 			p.actorOrder = append(p.actorOrder, tr.Target)

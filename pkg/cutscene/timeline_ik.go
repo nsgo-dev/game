@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/anim3d"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 )
@@ -23,20 +24,20 @@ func (p *TimelinePlayer) initIKTrack(ti int, tr *Track, hasScene3D bool) error {
 	for _, j := range joints {
 		if !p.hasTransform3D(j.id) {
 			if hasScene3D {
-				return fmt.Errorf("cutscene: track %d (ik): 3D scene has no %s object %q", ti, j.field, j.id)
+				return timelineFieldError(loaderr.Path("tracks", ti, j.field), fmt.Sprintf("cutscene: track %d (ik): 3D scene has no %s object %q", ti, j.field, j.id))
 			}
 			resolved = false
 		}
 	}
 	if resolved {
 		if !p.isParent3D(tr.Lower, tr.Upper) {
-			return fmt.Errorf("cutscene: track %d (ik): lower %q is not a child of upper %q", ti, tr.Lower, tr.Upper)
+			return timelineFieldError(loaderr.Path("tracks", ti, "lower"), fmt.Sprintf("cutscene: track %d (ik): lower %q is not a child of upper %q", ti, tr.Lower, tr.Upper))
 		}
 		if !p.isParent3D(tr.End, tr.Lower) {
-			return fmt.Errorf("cutscene: track %d (ik): end %q is not a child of lower %q", ti, tr.End, tr.Lower)
+			return timelineFieldError(loaderr.Path("tracks", ti, "end"), fmt.Sprintf("cutscene: track %d (ik): end %q is not a child of lower %q", ti, tr.End, tr.Lower))
 		}
 		if s := p.localTransform3D(tr.Upper).Scale; !uniformScale(s) {
-			return fmt.Errorf("cutscene: track %d (ik): upper %q has non-uniform scale [%g, %g, %g]; an ik chain's upper joint must scale every axis alike", ti, tr.Upper, s.X, s.Y, s.Z)
+			return timelineFieldError(loaderr.Path("tracks", ti, "upper"), fmt.Sprintf("cutscene: track %d (ik): upper %q has non-uniform scale [%g, %g, %g]; an ik chain's upper joint must scale every axis alike", ti, tr.Upper, s.X, s.Y, s.Z))
 		}
 	}
 	for ci := range tr.Clips {
@@ -46,13 +47,13 @@ func (p *TimelinePlayer) initIKTrack(ti int, tr *Track, hasScene3D bool) error {
 		}
 		if !p.hasTransform3D(cl.Target) {
 			if hasScene3D {
-				return fmt.Errorf("cutscene: track %d clip %d (%s): 3D scene has no ik target %q", ti, ci, clipLabelForErr(cl, ci), cl.Target)
+				return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "target"), fmt.Sprintf("cutscene: track %d clip %d (%s): 3D scene has no ik target %q", ti, ci, clipLabelForErr(cl, ci), cl.Target))
 			}
 			resolved = false
 			continue
 		}
 		if resolved && p.isSelfOrDescendant3D(cl.Target, tr.Upper) {
-			return fmt.Errorf("cutscene: track %d clip %d (%s): ik target %q is part of the chain it poses (at or below upper %q)", ti, ci, clipLabelForErr(cl, ci), cl.Target, tr.Upper)
+			return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "target"), fmt.Sprintf("cutscene: track %d clip %d (%s): ik target %q is part of the chain it poses (at or below upper %q)", ti, ci, clipLabelForErr(cl, ci), cl.Target, tr.Upper))
 		}
 	}
 	p.ikTracks = append(p.ikTracks, ikTrackRuntime{track: tr, resolved: resolved})

@@ -495,7 +495,7 @@ func firstDimensionMismatchError(c Cutscene, sceneIs3D bool) error {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
 		if !sceneIs3D && tr.Kind == TrackIK {
-			return fmt.Errorf("cutscene: track %d (ik): ik tracks are not valid in a 2D scene", ti)
+			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (ik): ik tracks are not valid in a 2D scene", ti))
 		}
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
@@ -514,7 +514,7 @@ func first3DVersionError(c Cutscene, version int) error {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
 		if tr.Kind == TrackIK {
-			return fmt.Errorf("cutscene: track %d (ik): ik tracks require a version 4+ 3D scene, got scene version %d", ti, version)
+			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (ik): ik tracks require a version 4+ 3D scene, got scene version %d", ti, version))
 		}
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]

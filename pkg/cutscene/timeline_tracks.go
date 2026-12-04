@@ -342,7 +342,7 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 				cl := tr.Clips[ci]
 				anim, err := p.loadAnimationResource(cl.Animation)
 				if err != nil {
-					return fmt.Errorf("cutscene: track %d clip %d: %w", ti, ci, err)
+					return timelineFieldErrorWrap(loaderr.Path("tracks", ti, "clips", ci, "animation"), fmt.Sprintf("cutscene: track %d clip %d: %v", ti, ci, err), err)
 				}
 				for ai := range anim.Tracks {
 					atr := &anim.Tracks[ai]
@@ -381,27 +381,27 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 				if cl.Cutscene != "" {
 					norm, perr := validateRelativeAssetPath(cl.Cutscene)
 					if perr != nil {
-						return fmt.Errorf("cutscene: track %d clip %d: %w", ti, ci, perr)
+						return timelineFieldErrorWrap(loaderr.Path("tracks", ti, "clips", ci, "cutscene"), fmt.Sprintf("cutscene: track %d clip %d: %v", ti, ci, perr), perr)
 					}
 					if nesting.visited[norm] {
 						chain := append(slices.Clone(nesting.chain), norm)
-						return fmt.Errorf("cutscene: track %d clip %d: nested cutscene cycle detected (%s)", ti, ci, strings.Join(chain, " -> "))
+						return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "cutscene"), fmt.Sprintf("cutscene: track %d clip %d: nested cutscene cycle detected (%s)", ti, ci, strings.Join(chain, " -> ")))
 					}
 					if nesting.depth+1 > MaxNestingDepth {
-						return fmt.Errorf("cutscene: track %d clip %d: nested cutscene %q exceeds maximum depth %d", ti, ci, cl.Cutscene, MaxNestingDepth)
+						return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "cutscene"), fmt.Sprintf("cutscene: track %d clip %d: nested cutscene %q exceeds maximum depth %d", ti, ci, cl.Cutscene, MaxNestingDepth))
 					}
 					if nesting.totalNested != nil {
 						*nesting.totalNested++
 						if *nesting.totalNested > maxTotalNestedCutscenes {
-							return fmt.Errorf("cutscene: track %d clip %d: nested cutscene %q exceeds maximum total nested instances (%d)", ti, ci, cl.Cutscene, maxTotalNestedCutscenes)
+							return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "cutscene"), fmt.Sprintf("cutscene: track %d clip %d: nested cutscene %q exceeds maximum total nested instances (%d)", ti, ci, cl.Cutscene, maxTotalNestedCutscenes))
 						}
 					}
 					nestedDoc, err := p.loadNestedCutscene(cl.Cutscene)
 					if err != nil {
-						return fmt.Errorf("cutscene: track %d clip %d: %w", ti, ci, err)
+						return timelineFieldErrorWrap(loaderr.Path("tracks", ti, "clips", ci, "cutscene"), fmt.Sprintf("cutscene: track %d clip %d: %v", ti, ci, err), err)
 					}
 					if nestedDoc.EffectiveKind() != KindTimeline {
-						return fmt.Errorf("cutscene: track %d clip %d: nested cutscene %q must be a timeline cutscene", ti, ci, cl.Cutscene)
+						return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "cutscene"), fmt.Sprintf("cutscene: track %d clip %d: nested cutscene %q must be a timeline cutscene", ti, ci, cl.Cutscene))
 					}
 					childTarget := p.target
 					childTarget.CutscenePath = norm
@@ -419,7 +419,7 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 					childNesting.visited[norm] = true
 					childPlayer, err := newTimelinePlayer(nestedDoc, childTarget, childNesting)
 					if err != nil {
-						return fmt.Errorf("cutscene: track %d clip %d (%s): %w", ti, ci, cl.Cutscene, err)
+						return timelineFieldErrorWrap(loaderr.Path("tracks", ti, "clips", ci, "cutscene"), fmt.Sprintf("cutscene: track %d clip %d (%s): %v", ti, ci, cl.Cutscene, err), err)
 					}
 					p.nestedCutscenes = append(p.nestedCutscenes, nestedCutsceneRuntime{
 						trackIdx: ti,
@@ -439,7 +439,7 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 					}
 					cfg, err := p.loadParticleConfig(cl.Particles)
 					if err != nil {
-						return fmt.Errorf("cutscene: track %d clip %d: %w", ti, ci, err)
+						return timelineFieldErrorWrap(loaderr.Path("tracks", ti, "clips", ci, "particles"), fmt.Sprintf("cutscene: track %d clip %d: %v", ti, ci, err), err)
 					}
 					if cfg.Seed == 0 {
 						cfg.Seed = 1
@@ -464,7 +464,7 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 			if !IsBuiltinTrackKind(tr.Kind) {
 				spec, ok := LookupTrackKind(tr.Kind)
 				if !ok {
-					return fmt.Errorf("cutscene: track %d: track kind %q is not registered", ti, tr.Kind)
+					return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d: track kind %q is not registered", ti, tr.Kind))
 				}
 				if tr.Target != "" && hasScene && p.docObjects[tr.Target] == nil {
 					return timelineFieldError(loaderr.Path("tracks", ti, "target"), fmt.Sprintf("cutscene: track %d (%s): scene has no target %q", ti, tr.Kind, tr.Target))
@@ -476,11 +476,17 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 						Clip:   cloneClipForFactory(cl),
 						Target: &p.target,
 					})
+					customPath := loaderr.Path("tracks", ti, "clips", ci, "custom")
 					if err != nil {
-						return fmt.Errorf("cutscene: track %d clip %d (%s): %w", ti, ci, tr.Kind, err)
+						// Like checkCustomClip at load time, a *loaderr.Error from the factory names a field under custom.
+						field := customPath
+						if le, ok := loaderr.As(err); ok && le.Field != "" {
+							field = loaderr.Join(customPath, le.Field)
+						}
+						return timelineFieldErrorWrap(field, fmt.Sprintf("cutscene: track %d clip %d (%s): %v", ti, ci, tr.Kind, err), err)
 					}
 					if ev == nil {
-						return fmt.Errorf("cutscene: track %d clip %d (%s): factory returned nil evaluator", ti, ci, tr.Kind)
+						return timelineFieldError(customPath, fmt.Sprintf("cutscene: track %d clip %d (%s): factory returned nil evaluator", ti, ci, tr.Kind))
 					}
 					p.customClips = append(p.customClips, &customClipRuntime{
 						trackIdx: ti,
