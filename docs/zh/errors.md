@@ -92,4 +92,4 @@ if err != nil {
 5. 按排序后的键遍历映射，这样文件中有多处问题时，每次运行报告的都是同一处。
 6. 用 `internal/loaderrtest` 测试：`Expect(t, err, file, line)` 检查错误给出了文件和行号且有修复方法，`ExpectField(t, err, file, data, field)` 还会检查字段。对于 YAML 格式，`internal/formattest.Run` 会验证未知字段以及缺失、为零或未来版本都返回带对应行号和修复方法的 `*loaderr.Error`，而 `internal/repocheck` 会强制要求每个解码 YAML 的包同时运行 `formattest.Run` 和 `loaderrtest`。
 
-自定义的 `UnmarshalYAML` 知道它收到的节点：返回带有该节点 `Line` 和 `Column` 的 `*loaderr.Error`，就像 `particles` 对时长和颜色所做的那样，`Locate` 会保留它们。自定义的 `UnmarshalJSON` 无法说明在哪里失败：`nsgo build` 链接的 `encoding/json` 返回它的错误时不带字段路径，所以应保留它拒绝的值，再由校验器带着字段报告。
+自定义的 `UnmarshalYAML` 知道它收到的节点：返回带有该节点 `Line` 和 `Column` 的 `*loaderr.Error`，就像 `particles` 对时长和颜色所做的那样，`Locate` 会保留它们，并把 `Field` 填为该位置上的值或映射键的路径（`tracks[0].clips[1].duration`）。块映射或块序列与其第一个条目起始于同一位置时，给出的是该映射或序列。该位置上没有值起始时，例如位于后续文档中，`Field` 保持为空。自定义的 `UnmarshalJSON` 无法说明在哪里失败：`nsgo build` 链接的 `encoding/json` 返回它的错误时不带字段路径，所以应保留它拒绝的值，再由校验器带着字段报告。

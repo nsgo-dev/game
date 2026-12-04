@@ -26,3 +26,26 @@ func TestParseLoadErrors(t *testing.T) {
 		loaderrtest.ExpectField(t, err, "", data, "tracks[0].kind")
 	})
 }
+
+func TestParseDurationErrorsNameTheirField(t *testing.T) {
+	cases := []struct {
+		name, data, field string
+		line, column      int
+	}{
+		{"length", "version: 2\nkind: timeline\nlength: soon\n", "length", 3, 9},
+		{"length that is not a string", "version: 2\nkind: timeline\nlength: 5\n", "length", 3, 9},
+		{"skipAfter", "version: 1\nsource: intro.mp4\nskippable: true\nskipAfter: later\n", "skipAfter", 4, 12},
+		{"clip duration", "version: 2\nkind: timeline\nlength: 5s\ntracks:\n  - kind: camera\n    clips:\n      - start: 0s\n        duration: 1s\n      - start: 1s\n        duration: soon\n", "tracks[0].clips[1].duration", 10, 19},
+		{"clip duration in a flow mapping", "version: 2\nkind: timeline\nlength: 5s\ntracks:\n  - kind: camera\n    clips: [{start: 0s, duration: soon}]\n", "tracks[0].clips[0].duration", 6, 35},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte(tc.data)
+			_, err := cutscene.Parse(data)
+			e := loaderrtest.Expect(t, err, "", tc.line)
+			if e.Field != tc.field || e.Column != tc.column {
+				t.Fatalf("Parse = %+v, want field %q at %d:%d", e, tc.field, tc.line, tc.column)
+			}
+		})
+	}
+}

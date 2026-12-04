@@ -27,7 +27,7 @@ const (
 
 // Locate returns err as an *Error that names file and, when data holds the text the loader decoded, the line and column of the problem. Loaders call it once on every error their entry point returns.
 //
-//   - An *Error in err's chain is copied with File set to file when it has none, Line and Column set from where its Field is in data, and Fix set to fix when it has none. When the field itself is missing from data, the line is that of the nearest enclosing value that is there. The copy keeps that Error's Problem and Err, not the text of errors wrapping it.
+//   - An *Error in err's chain is copied with File set to file when it has none, Line and Column set from where its Field is in data, and Fix set to fix when it has none. When the field itself is missing from data, the line is that of the nearest enclosing value that is there. An *Error that has a line and column but no Field, as a format's own UnmarshalYAML returns for a value it refuses, gets the Field of the YAML value or mapping key at that position, and none when no value starts there. The copy keeps that Error's Problem and Err, not the text of errors wrapping it.
 //   - A decode error from encoding/json (syntax, unknown field, wrong type) or from YAML (syntax, unknown field, wrong type, duplicate key, an unexpected end) becomes an Error at its line and column, with the field it was in, when known, and a fix for its kind.
 //   - Any other error becomes an Error that names file, with fix as its Fix and err as its Err, at line 0.
 //
@@ -43,6 +43,8 @@ func Locate(err error, file string, data []byte, fix string) error {
 		}
 		if c.Line == 0 && data != nil {
 			c.Line, c.Column = FindField(data, c.Field)
+		} else if c.Field == "" && c.Column > 0 && data != nil {
+			c.Field = fieldAtPosition(data, c.Line, c.Column)
 		}
 		if c.Fix == "" {
 			c.Fix = fix
@@ -135,6 +137,47 @@ func fieldAt(data []byte, line int) string {
 		return l <= line
 	})
 	return formatPath(found)
+}
+
+// fieldAtPosition returns the path, as Path writes it, of the value in the first YAML document of data that starts at line and column, or of the value whose mapping key starts there. A block mapping or sequence starts where its first entry does, and a decoder may refuse either, so there it returns the path of the enclosing value, which holds the problem either way. It returns "" when no value or key starts there, which includes a position in a later document, and when data does not parse.
+func fieldAtPosition(data []byte, line, column int) string {
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil || doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return ""
+	}
+	at := func(n *yaml.Node) bool { return n.Line == line && n.Column == column }
+	var path []segment
+	// node walks n at path in document order and reports whether it found the position. An alias is not followed: the value it names is walked where its anchor is.
+	var node func(n *yaml.Node) bool
+	node = func(n *yaml.Node) bool {
+		if at(n) {
+			return true
+		}
+		switch n.Kind {
+		case yaml.MappingNode:
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				k, v := n.Content[i], n.Content[i+1]
+				path = append(path, segment{key: k.Value})
+				if at(k) || node(v) {
+					return true
+				}
+				path = path[:len(path)-1]
+			}
+		case yaml.SequenceNode:
+			for i, v := range n.Content {
+				path = append(path, segment{index: i, isIndex: true})
+				if node(v) {
+					return true
+				}
+				path = path[:len(path)-1]
+			}
+		}
+		return false
+	}
+	if !node(doc.Content[0]) {
+		return ""
+	}
+	return formatPath(path)
 }
 
 // fieldAtKey returns the path and column of a mapping value whose key is key and that starts on line. Mapping values are reported at their key's position, so this selects the key named by YAML's unknown-field and duplicate-key diagnostics instead of the deepest scalar nested in its value. With last set it returns the last such key on line, the redefinition a duplicate-key diagnostic is about when both keys share a line. It returns "" and 0 when there is none.

@@ -422,3 +422,106 @@ func TestLocateJSONColumnCountsCharacters(t *testing.T) {
 		t.Fatalf("Column = %d, want %d (%+v)", got.Column, want, got)
 	}
 }
+
+// stamp is a value whose UnmarshalYAML refuses any scalar but "ok", as a format's own decoders do: the Error it returns has a line and column but no field.
+type stamp struct{}
+
+func (*stamp) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode && n.Value == "ok" {
+		return nil
+	}
+	return &loaderr.Error{Line: n.Line, Column: n.Column, Problem: "not ok"}
+}
+
+// strictMap is a mapping whose UnmarshalYAML refuses the key "bad" at the key's position, and a value that is not a mapping at the value's.
+type strictMap struct{}
+
+func (*strictMap) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.MappingNode {
+		return &loaderr.Error{Line: n.Line, Column: n.Column, Problem: "not a mapping"}
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if k := n.Content[i]; k.Value == "bad" {
+			return &loaderr.Error{Line: k.Line, Column: k.Column, Problem: "bad key"}
+		}
+	}
+	return nil
+}
+
+func TestLocateFieldFromOwnDecoderPosition(t *testing.T) {
+	type item struct {
+		When stamp `yaml:"when"`
+	}
+	type doc struct {
+		Name   string    `yaml:"name"`
+		When   stamp     `yaml:"when"`
+		Whens  []stamp   `yaml:"whens"`
+		Items  []item    `yaml:"items"`
+		Opts   strictMap `yaml:"opts"`
+		Nested struct {
+			Opts strictMap `yaml:"opts"`
+		} `yaml:"nested"`
+		M map[string]stamp `yaml:"m"`
+	}
+	cases := []struct {
+		name, data, field string
+		line, column      int
+	}{
+		{"top-level value", "name: a\nwhen: soon\n", "when", 2, 7},
+		{"block sequence item", "whens:\n  - ok\n  - soon\n", "whens[1]", 3, 5},
+		{"value in a block sequence of mappings", "items:\n  - when: ok\n  - when: soon\n", "items[1].when", 3, 11},
+		{"value in a flow sequence", "whens: [ok, soon]\n", "whens[1]", 1, 13},
+		{"value in a flow mapping in a flow sequence", "items: [{when: ok}, {when: soon}]\n", "items[1].when", 1, 28},
+		{"refused key", "opts:\n  good: 1\n  bad: 2\n", "opts.bad", 3, 3},
+		{"refused key in a flow mapping", "opts: {good: 1, bad: 2}\n", "opts.bad", 1, 17},
+		{"refused first key reports the mapping that starts there", "nested:\n  opts:\n    bad: 1\n", "nested.opts", 3, 5},
+		{"refused value that is a block sequence", "opts:\n  - 1\n", "opts", 2, 3},
+		{"quoted map key", "m:\n  \"a.b\": soon\n", loaderr.Path("m", "a.b"), 2, 10},
+		{"json document", "{\"name\": \"a\", \"when\": \"soon\"}", "when", 1, 23},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var d doc
+			derr := yaml.Unmarshal([]byte(tc.data), &d)
+			if derr == nil {
+				t.Fatal("decode succeeded")
+			}
+			got, ok := loaderr.As(loaderr.Locate(derr, "f", []byte(tc.data), "fix"))
+			if !ok {
+				t.Fatalf("Locate(%v) is not a *loaderr.Error", derr)
+			}
+			if got.Field != tc.field || got.Line != tc.line || got.Column != tc.column {
+				t.Fatalf("Locate(%v) = %+v, want field %q at %d:%d", derr, got, tc.field, tc.line, tc.column)
+			}
+		})
+	}
+}
+
+func TestLocateFieldFromPositionMatchingNoValue(t *testing.T) {
+	data := []byte("name: a\nwhens: [ok, soon]\n---\nwhen: soon\n")
+	cases := []struct {
+		name string
+		err  *loaderr.Error
+		want string
+	}{
+		{"a later document", &loaderr.Error{Line: 4, Column: 7}, ""},
+		{"between values", &loaderr.Error{Line: 2, Column: 11}, ""},
+		{"past the end", &loaderr.Error{Line: 9, Column: 1}, ""},
+		{"line without column", &loaderr.Error{Line: 2}, ""},
+		{"document root", &loaderr.Error{Line: 1, Column: 1}, ""},
+		{"field already set", &loaderr.Error{Line: 2, Column: 13, Field: "whens"}, "whens"},
+		{"value", &loaderr.Error{Line: 2, Column: 13}, "whens[1]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _ := loaderr.As(loaderr.Locate(tc.err, "f", data, ""))
+			if got.Field != tc.want || got.Line != tc.err.Line || got.Column != tc.err.Column {
+				t.Fatalf("Locate(%+v) = %+v, want field %q at the same position", tc.err, got, tc.want)
+			}
+		})
+	}
+	got, _ := loaderr.As(loaderr.Locate(&loaderr.Error{Line: 2, Column: 13}, "f", []byte("a: [\n"), ""))
+	if got.Field != "" {
+		t.Fatalf("Locate on a document that does not parse = %+v, want no field", got)
+	}
+}
