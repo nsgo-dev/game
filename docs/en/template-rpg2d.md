@@ -2,8 +2,6 @@
 
 `rpg2d` is a small top-down RPG called Hollowbrook: a town and the meadow beyond its gate, three people to talk to, a pack of items and equipment, one quest, turn-based battles and three save slots. It is one of the [templates](templates.md), and the starting point for a game of that kind.
 
-The template includes `scenes/town.scene.yaml` as the editor-openable town entry for NPCs, items and exits. `data/world.yaml` remains the runtime map source during the scene migration.
-
 ```sh
 go run github.com/nsgo-dev/game/cmd/game@latest new -template rpg2d mygame
 cd mygame
@@ -19,7 +17,7 @@ The shrine lamp of Hollowbrook has gone out. Mira the healer needs three glowcap
 
 | Part of the genre | How the template does it | Package |
 | --- | --- | --- |
-| Maps | Two maps drawn as rows of characters in `data/world.yaml`, built into tile maps with solid tiles flagged for collision and a camera that follows the player | [tilemap](tilemap.md) |
+| Maps | Two scene files the editor opens, each a tile layer painted with a YAML tileset whose solid tiles block walking, and the people, foes, items and exits placed as objects; a camera follows the player | [tilemap](tilemap.md), [scenes](scene.md) |
 | Walking | Tile-by-tile movement on a fixed-step loop, exits between maps, items picked up by walking onto them and foes that patrol | [loop](loop.md) |
 | Dialogue | A Yarn Spinner script with branching options, conditions on what the player has, and commands that give and take items, start the quest and heal, played with portraits and a typewriter | [vn](vn.md), [dialogue](dialogue.md) |
 | Items and equipment | A bag of slots, and weapon, armor and charm slots whose bonuses come from named effects | [inventory](inventory.md), [stats](stats.md) |
@@ -44,24 +42,39 @@ When the data files do not load, the window shows a startup error screen instead
 | --- | --- |
 | `game.yaml` | The project file: the window, the 480×270 virtual resolution, the input map and the export presets |
 | `controls.touch.yaml` | The on-screen touch layout: a floating stick on `moveX`/`moveY` and A and B buttons, read by `input.TouchControls` |
-| `data/world.yaml` | The tiles, foe placement and art/boss flags, where a new game starts, and each map's rows, exits, people, foes with their patrols, and items. The format is defined in `world.go`: it has a version, refuses unknown fields and is written back unchanged |
+| `scenes/town.scene.yaml`, `scenes/field.scene.yaml` | The maps, one scene each: a `terrain` tile layer and an `actors` layer of objects whose `kind` property says what each is (see below) |
+| `tilesets/overworld.tileset.yaml`, `tilesets/overworld.png` | The map tiles, a YAML tileset whose `solid` tiles block walking, and their picture |
+| `data/world.yaml` | The kinds of foe with their picture and boss flag, and the scene file of each map. The format is defined in `world.go`: it has a version, refuses unknown fields and is written back unchanged |
 | `data/rpg.yaml` | The hero class and actor and every foe's display name, HP, attack, defense and gold reward, read by [`rpgdata`](rpgdata.md) |
 | `data/items.yaml`, `data/stats.yaml`, `data/quests.yaml` | The item catalog, the player's stats and the equipment's effects, and the quest book |
 | `data/cast.yaml`, `data/dialogue.yarn` | The people's names, colors and portraits, and what they say |
 | `data.go` | Loads the data files and checks that they agree: that every item, foe, person, dialogue node, effect and picture they name exists |
 | `game.go`, `menu.go`, `save.go` | The rules, the menus and the save slots, with no drawing or input devices, so tests drive them directly |
-| `input.go`, `draw.go`, `art.go`, `ui.go` | The input map read into one step's intent, the drawing of each screen, the pixel art painted at start-up, and the app with its HUD |
+| `input.go`, `draw.go`, `art.go`, `ui.go` | The input map read into one step's intent, the drawing of each screen, the figures and portraits painted at start-up, and the app with its HUD |
 | `notice.go`, `strings/` | The save notice and the startup error screen, with their English and Chinese text |
 | `playtest.yaml`, `playtest_test.go` | The [`topdown-explorer`](playtest.md) playtest configuration and `TestPlaytest` adapter driven by `go tool game playtest` |
 
 ## Where to change it
 
-The editor opens `scenes/town.scene.yaml` as the `town` autoloaded main scene. It has one object for each person, item and exit of the town, on the tile `data/world.yaml` gives it, and `TestTownSceneMatchesTheWorld` fails when the two disagree. The tiles, and every rule, still come from `data/world.yaml`; moving an object in the scene does not move it in the game yet.
+The editor opens `scenes/town.scene.yaml`, the `town` autoloaded main scene, and `scenes/field.scene.yaml` from the file list. Paint tiles on the `terrain` layer and move objects on the `actors` layer; the game plays what the scenes hold. Each object stands in the tile its position falls in and has a `kind` property:
 
-- **A map**: add one to `maps` in `data/world.yaml`, with an exit to it from another map. A new kind of tile or foe goes in `tiles` or `foes`, and its picture in `art.go`.
-- **A person**: add them to a map's `people`, to `data/cast.yaml` with their portraits, and give them a node in `data/dialogue.yarn`.
+| `kind` | What it is | Other properties |
+| --- | --- | --- |
+| `start` | Where a new game begins; the world has exactly one | |
+| `entry` | Where an exit from another map puts the player | |
+| `exit` | Takes the player to another map | `map`, the map's ID in `data/world.yaml`; `entry`, an entry object's ID there |
+| `person` | Someone to talk to; the object's ID names them in `data/cast.yaml` | `art`, their picture; `node`, their node in `data/dialogue.yarn` |
+| `foe` | An enemy that starts a battle when met | `foe`, a kind in `data/world.yaml`'s `foes` |
+| `waypoint` | A stop on a foe's patrol; a foe walks to its waypoints in the order the scene lists them, then back | `patrol`, the foe object's ID |
+| `item` | Something picked up by walking onto it | `item`, an item of `data/items.yaml`; `count`, optional, at least 1 |
+| `bench` | A seat the hero and the townsfolk rest on | |
+
+The game refuses maps that break the rules: an object outside the map or on a solid tile, two people on one tile, an exit to a map or entry that does not exist, a patrol that walks through a solid tile, a person or a foe that stands still, and a person, foe or item ID used twice across the maps.
+
+- **A map**: add a scene with a `terrain` tile layer over `tilesets/overworld.tileset.yaml`, list it in `maps` in `data/world.yaml`, and add an exit object leading to one of its entry objects from another map. A new kind of tile goes in the tileset and its picture in `tilesets/overworld.png`; a new kind of foe goes in `foes` in `data/world.yaml`, and its picture in `art.go`.
+- **A person**: add a `person` object to a map scene, them to `data/cast.yaml` with their portraits, and give them a node in `data/dialogue.yarn`.
 - **An item**: add it to `data/items.yaml`. A piece of equipment also needs an effect of the same name in `data/stats.yaml`.
 - **A quest**: add it to `data/quests.yaml` and start it from a conversation with `<<start id>>`. `mainQuest` in `data.go` is the quest whose completion wins the game.
 - **Balance**: the foes' stats are in `data/rpg.yaml`, the player's in `data/stats.yaml`. `TestThornhideNeedsTheIronSword` checks the fight the game is built around.
 - **Controls**: edit the `input` map in `game.yaml` for keyboard and gamepad, and `controls.touch.yaml` for the on-screen touch controls.
-- **Art**: replace `newAtlas` in `art.go` with `sprite.LoadAtlas`, keeping the frame names the data files use.
+- **Art**: replace `tilesets/overworld.png` for the tiles, and `newAtlas` in `art.go` with `sprite.LoadAtlas` for the figures, keeping the frame names the scenes and data files use. List any image you add in `CREDITS.md`.

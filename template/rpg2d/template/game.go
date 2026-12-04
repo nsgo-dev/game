@@ -15,7 +15,6 @@ import (
 	"github.com/nsgo-dev/game/pkg/random"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/stats"
-	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/game/pkg/vn"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -190,7 +189,6 @@ type Game struct {
 	saved *saveFile
 
 	level        *MapDef
-	tiles        map[string]*tilemap.Tilemap
 	foes         []*foeState
 	smartObjects *ai.SmartObjects
 	benchAgents  []*benchAgent
@@ -219,7 +217,7 @@ type Game struct {
 
 // newGame returns a game on its title screen with a new playthrough ready behind it.
 func newGame(c *content, store *save.Store, title string) *Game {
-	g := &Game{c: c, store: store, title: title, tiles: map[string]*tilemap.Tilemap{}, blockedSaves: map[string]save.LoadDiagnostic{}, blockedErrors: map[string]error{}}
+	g := &Game{c: c, store: store, title: title, blockedSaves: map[string]save.LoadDiagnostic{}, blockedErrors: map[string]error{}}
 	g.progress = g.newProgress()
 	g.enter(c.world.Start)
 	g.showMenu(modeTitle, pageTitle)
@@ -434,9 +432,6 @@ func (g *Game) enter(p Place) {
 	if p.Map == "town" && len(g.c.townSmartObjects) > 0 {
 		g.initTownSmartObjects()
 	}
-	if g.tiles[p.Map] == nil {
-		g.tiles[p.Map] = buildTilemap(g.c, g.level)
-	}
 }
 
 func (g *Game) initTownSmartObjects() {
@@ -502,40 +497,13 @@ func (g *Game) initTownSmartObjects() {
 	}
 }
 
-// buildTilemap turns a map's rows into a tilemap.Tilemap drawn with the atlas, its solid tiles flagged tilemap.TileSolid.
-func buildTilemap(c *content, m *MapDef) *tilemap.Tilemap {
-	w := c.world
-	names := make([]string, len(w.Tiles))
-	gids := map[rune]uint32{}
-	for i, t := range w.Tiles {
-		names[i] = t.Art
-		gids[[]rune(t.Key)[0]] = uint32(i + 1)
-	}
-	width, height := m.Size()
-	size := float32(w.TileSize)
-	tm := tilemap.New(width, height, size, size, tilemap.NewAtlasTileset(1, c.atlas, names...))
-	data := make([]uint32, 0, width*height)
-	for _, row := range m.Rows {
-		for _, r := range row {
-			data = append(data, gids[r])
-		}
-	}
-	tm.Layers = append(tm.Layers, tilemap.NewTileLayer("ground", width, height, data))
-	for i, t := range w.Tiles {
-		if t.Solid {
-			tm.SetFlags(uint32(i+1), tilemap.TileSolid)
-		}
-	}
-	return tm
-}
-
 // blocked reports whether nobody may walk onto c: it is outside the map, solid or where a person stands. Foes are checked apart, since walking into one starts a battle.
 func (g *Game) blocked(c Cell) bool {
 	width, height := g.level.Size()
 	if c.X() < 0 || c.Y() < 0 || c.X() >= width || c.Y() >= height {
 		return true
 	}
-	if g.tiles[g.mapID].FlagsAt(c.X(), c.Y())&tilemap.TileSolid != 0 {
+	if g.c.world.solidAt(g.level, c) {
 		return true
 	}
 	return g.personAt(c) != nil

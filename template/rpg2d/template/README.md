@@ -48,7 +48,9 @@ The desktop quit dialog protects progress that changed after the last save. **Sa
 | --- | --- |
 | `game.yaml` | The project file: name, window, the 480×270 virtual resolution, the input map and the export presets. |
 | `controls.touch.yaml` | The on-screen touch layout (a floating stick on `moveX`/`moveY` and A and B buttons) read by `input.TouchControls`. |
-| `data/world.yaml` | The maps, drawn as rows of characters, with their exits, people, foes, patrols and items. Its format is defined in `world.go`. |
+| `scenes/town.scene.yaml`, `scenes/field.scene.yaml` | The maps, one scene each, opened and edited in the editor: a tile layer painted with `tilesets/overworld.tileset.yaml`, and the start, entries, exits, people, foes, patrol waypoints, items and benches as objects with a `kind` property. `world.go` describes each kind. |
+| `tilesets/overworld.tileset.yaml`, `tilesets/overworld.png` | The map tiles and their picture; a tile marked `solid` blocks walking. |
+| `data/world.yaml` | The kinds of foe, with their picture and whether they are a boss, and the scene file of each map. Its format is defined in `world.go`. |
 | `data/rpg.yaml` | The RPG database, read by `rpgdata`: the hero class and actor, and every foe's battle stats and gold reward. |
 | `data/items.yaml` | The items, read by `inventory`: coins, potions, glowcaps and equipment. |
 | `data/stats.yaml` | The player's stats and each piece of equipment's bonuses, read by `stats`. |
@@ -58,19 +60,19 @@ The desktop quit dialog protects progress that changed after the last save. **Sa
 | `game.go` | The rules: walking, patrols, conversations, the quest, equipment and battles. |
 | `menu.go`, `save.go` | The title, pack, battle, defeat and victory menus, and the save slots. |
 | `input.go` | Turns the input map's actions into what the player asked for in one step. |
-| `art.go`, `draw.go` | The pixel art, written as text and painted at start-up, and the drawing of each screen. |
+| `art.go`, `draw.go` | The figures and portraits, written as text and painted at start-up, and the drawing of each screen. |
 | `ui.go` | The app: the fixed-step loop, the scenes and the native HUD and menus. |
 | `playtest.yaml`, `playtest_test.go` | The `topdown-explorer` playtest configuration and `TestPlaytest` adapter driven by `go tool game playtest`. |
 | `*_test.go` | Format and rules tests, and the playthroughs. |
 
 ## Where to change it
 
-- A new map: add it to `maps` in `data/world.yaml` with an exit to it from another map. A new kind of tile or foe goes in `tiles` or `foes`, with its picture in `art.go`.
-- A new person: add them to a map's `people`, to `data/cast.yaml`, and a node to `data/dialogue.yarn`.
+- A map: open its scene in the editor to paint tiles and move objects. A new map is a new scene with a `terrain` tile layer over `tilesets/overworld.tileset.yaml`, listed in `maps` in `data/world.yaml`, with an exit object leading to one of its entry objects. A new kind of tile goes in the tileset and its picture in `tilesets/overworld.png`; a new kind of foe goes in `foes` in `data/world.yaml`, with its picture in `art.go`.
+- A new person: add a `person` object to a map scene, them to `data/cast.yaml`, and a node to `data/dialogue.yarn`.
 - A new item or piece of equipment: add it to `data/items.yaml`; equipment also needs an effect of the same name in `data/stats.yaml`.
 - A new quest: add it to `data/quests.yaml` and start it from a conversation with `<<start id>>`. `mainQuest` in `data.go` names the quest that wins the game.
 - Balance: the foes' stats are in `data/rpg.yaml` and the player's in `data/stats.yaml`; `TestThornhideNeedsTheIronSword` checks the fight the game is built around.
-- Real art: replace `newAtlas` in `art.go` with `sprite.LoadAtlas`, keeping the frame names.
+- Real art: replace `tilesets/overworld.png` for the tiles, and `newAtlas` in `art.go` with `sprite.LoadAtlas` for the figures, keeping the frame names. List any image you add in `CREDITS.md`.
 
 The game's settings live in `game.yaml`. Edit its name and identifier before shipping, then write them into `nsgo.yaml` and check the project:
 

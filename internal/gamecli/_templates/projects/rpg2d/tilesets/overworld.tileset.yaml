@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/tileset.v1.json
+version: 1
+name: Overworld
+tileWidth: 16
+tileHeight: 16
+image: tilesets/overworld.png
+columns: 10
+tileCount: 10
+tiles:
+  - id: 0
+    name: grass
+  - id: 1
+    name: path
+  - id: 2
+    name: flowers
+  - id: 3
+    name: bridge
+  - id: 4
+    name: tree
+    solid: true
+  - id: 5
+    name: water
+    solid: true
+  - id: 6
+    name: wall
+    solid: true
+  - id: 7
+    name: roof
+    solid: true
+  - id: 8
+    name: door
+    solid: true
+  - id: 9
+    name: fence
+    solid: true

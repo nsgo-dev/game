@@ -1,0 +1,128 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v2.json
+version: 2
+uid: wh5yk4v3py08g
+name: Whisper Meadow
+virtualWidth: 480
+virtualHeight: 270
+layers:
+  - name: terrain
+    tilemap:
+      tileWidth: 16
+      tileHeight: 16
+      width: 44
+      height: 26
+      tilesetFile: tilesets/overworld.tileset.yaml
+      tileLayers:
+        - name: ground
+          rows:
+            - 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 5 0 0 0 0 0 0 0 0 0 0 0 0 0 4
+            - 4 0 0 0 0 4 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 5 0 0 0 0 0 0 0 0 0 0 0 0 0 4
+            - 4 0 0 0 0 4 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 5 0 0 0 0 0 0 0 0 0 0 0 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 5 0 0 0 0 0 4 4 4 0 0 0 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 5 0 0 0 0 0 4 0 0 0 0 0 0 0 4
+            - 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 3 3 1 1 1 1 1 1 1 1 1 1 0 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 5 0 0 0 0 0 0 0 0 0 1 0 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 5 0 0 0 0 0 0 0 0 0 1 0 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 5 0 0 0 0 0 0 0 0 0 1 0 0 0 4
+            - 4 0 0 0 4 4 4 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 5 0 0 0 0 0 0 0 0 0 1 0 0 0 4
+            - 4 0 0 0 4 4 4 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 5 0 0 0 0 0 0 0 0 0 1 0 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 0 0 0 5 5 0 0 0 0 0 0 0 0 0 1 0 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 5 5 0 0 0 0 0 0 0 0 0 1 0 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 0 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 1 4 4 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4
+            - 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4
+            - 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4 4
+  - name: actors
+    objects:
+      - id: exit-town
+        "y": 96
+        properties:
+          entry: from-field
+          kind: exit
+          map: town
+      - id: from-town
+        x: 16
+        "y": 96
+        properties:
+          kind: entry
+      - id: slime-road
+        x: 256
+        "y": 144
+        properties:
+          foe: slime
+          kind: foe
+      - id: slime-road-turn
+        x: 352
+        "y": 144
+        properties:
+          kind: waypoint
+          patrol: slime-road
+      - id: slime-river
+        x: 544
+        "y": 192
+        properties:
+          foe: slime
+          kind: foe
+      - id: slime-river-turn
+        x: 544
+        "y": 112
+        properties:
+          kind: waypoint
+          patrol: slime-river
+      - id: slime-south
+        x: 192
+        "y": 336
+        properties:
+          foe: slime
+          kind: foe
+      - id: slime-south-turn
+        x: 64
+        "y": 336
+        properties:
+          kind: waypoint
+          patrol: slime-south
+      - id: thornhide
+        x: 496
+        "y": 320
+        properties:
+          foe: thornhide
+          kind: foe
+      - id: glowcap-north
+        x: 320
+        "y": 48
+        properties:
+          item: glowcap
+          kind: item
+      - id: glowcap-river
+        x: 544
+        "y": 144
+        properties:
+          item: glowcap
+          kind: item
+      - id: glowcap-south
+        x: 128
+        "y": 320
+        properties:
+          item: glowcap
+          kind: item
+      - id: meadow-vest
+        x: 656
+        "y": 32
+        properties:
+          item: leather-vest
+          kind: item
+      - id: thicket-potion
+        x: 656
+        "y": 384
+        properties:
+          item: potion
+          kind: item

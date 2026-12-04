@@ -1,5 +1,11 @@
 # The stable IDs of this project's files, kept by game index, game mv and the editor. Keep it in version control.
 version: 1
 files:
+  - path: scenes/field.scene.yaml
+    uid: wh5yk4v3py08g
   - path: scenes/town.scene.yaml
     uid: z8hf2h77x4mkx
+  - path: tilesets/overworld.png
+    sha256: 551a72708b7c209ef44cda254b272eb35715a190bcfe33950a398192f8f11e16
+  - path: tilesets/overworld.tileset.yaml
+    sha256: 49aceee5b50a1de08af79d8e1267404d2faf2be7eb93673ca6322d5e7552eb87

@@ -2,8 +2,6 @@
 
 `rpg2d` 是一个名叫 Hollowbrook 的小型俯视角 RPG：一座小镇和镇门外的草地、三个可以交谈的人物、装着物品与装备的背包、一个任务、回合制战斗和三个存档槽。它是[模板](templates.md)之一，也是这类游戏的起点。
 
-模板包含可由编辑器打开的 `scenes/town.scene.yaml`，用于放置 NPC、物品和出口。在场景迁移期间，`data/world.yaml` 仍是运行时地图数据源。
-
 ```sh
 go run github.com/nsgo-dev/game/cmd/game@latest new -template rpg2d mygame
 cd mygame
@@ -19,7 +17,7 @@ Hollowbrook 神龛里的灯熄灭了。治疗师 Mira 需要从 Whisper Meadow �
 
 | 类型要素 | 模板的做法 | 包 |
 | --- | --- | --- |
-| 地图 | `data/world.yaml` 中用字符行画出的两张地图，构建成标记了实心碰撞图块的瓦片地图，镜头跟随玩家 | [tilemap](tilemap.md) |
+| 地图 | 编辑器可打开的两个场景文件，各有一个用 YAML 图块集绘制的图块层（实心图块阻挡行走），人物、敌人、物品和出口作为对象摆放；镜头跟随玩家 | [tilemap](tilemap.md)、[场景](scene.md) |
 | 行走 | 固定步长循环上逐格移动，地图之间的出口，走上去即可拾取的物品，以及巡逻的敌人 | [loop](loop.md) |
 | 对话 | Yarn Spinner 脚本：带分支选项、根据玩家所持物品的条件，以及给予和收回物品、开始任务、治疗的命令，配合立绘和打字机效果播放 | [vn](vn.md)、[dialogue](dialogue.md) |
 | 物品与装备 | 由格子组成的背包，以及武器、护甲和护符槽，其加成来自具名效果 | [inventory](inventory.md)、[stats](stats.md) |
@@ -44,24 +42,39 @@ Hollowbrook 神龛里的灯熄灭了。治疗师 Mira 需要从 Whisper Meadow �
 | --- | --- |
 | `game.yaml` | 项目文件：窗口、480×270 的虚拟分辨率、输入映射和导出预设 |
 | `controls.touch.yaml` | 屏幕触控布局：驱动 `moveX`/`moveY` 的浮动摇杆以及 A、B 按钮，由 `input.TouchControls` 读取 |
-| `data/world.yaml` | 图块、敌人的站位与美术/头目标记、新游戏的起点，以及每张地图的字符行、出口、人物、带巡逻路线的敌人和物品。格式定义在 `world.go` 中：带版本号，拒绝未知字段，读入再写回不会有任何改变 |
+| `scenes/town.scene.yaml`、`scenes/field.scene.yaml` | 地图，每张一个场景：一个 `terrain` 图块层，以及一个 `actors` 对象层，每个对象的 `kind` 属性说明它是什么（见下文） |
+| `tilesets/overworld.tileset.yaml`、`tilesets/overworld.png` | 地图图块：`solid` 图块阻挡行走的 YAML 图块集，以及它的图片 |
+| `data/world.yaml` | 敌人种类及其图片和头目标记，以及每张地图的场景文件。格式定义在 `world.go` 中：带版本号，拒绝未知字段，读入再写回不会有任何改变 |
 | `data/rpg.yaml` | 主角职业与角色，以及每种敌人的显示名称、生命、攻击、防御和金币奖励，由 [`rpgdata`](rpgdata.md) 读取 |
 | `data/items.yaml`、`data/stats.yaml`、`data/quests.yaml` | 物品目录、玩家属性与装备效果，以及任务书 |
 | `data/cast.yaml`、`data/dialogue.yarn` | 人物的名字、颜色和立绘，以及他们说的话 |
 | `data.go` | 读入数据文件并检查它们彼此一致：它们提到的每个物品、敌人、人物、对话节点、效果和图片都存在 |
 | `game.go`、`menu.go`、`save.go` | 规则、菜单和存档槽，不涉及绘制和输入设备，测试可以直接驱动 |
-| `input.go`、`draw.go`、`art.go`、`ui.go` | 把输入映射读成一步的意图、各画面的绘制、启动时绘出的像素画，以及带 HUD 的应用 |
+| `input.go`、`draw.go`、`art.go`、`ui.go` | 把输入映射读成一步的意图、各画面的绘制、启动时绘出的角色与头像，以及带 HUD 的应用 |
 | `notice.go`、`strings/` | 存档提示和启动错误画面，以及它们的英文和中文文本 |
 | `playtest.yaml`、`playtest_test.go` | [`topdown-explorer`](playtest.md) 自动化试玩配置与由 `go tool game playtest` 驱动的 `TestPlaytest` 适配器 |
 
 ## 在哪里修改
 
-编辑器会打开作为 `town` 自动加载主场景的 `scenes/town.scene.yaml`。小镇的每个人物、物品和出口在其中各有一个对象，位于 `data/world.yaml` 给出的格子上，两者不一致时 `TestTownSceneMatchesTheWorld` 会失败。图块和所有规则仍来自 `data/world.yaml`；在场景里移动对象暂时不会改变游戏中的位置。
+编辑器会打开 `town` 自动加载主场景 `scenes/town.scene.yaml`，`scenes/field.scene.yaml` 可从文件列表打开。在 `terrain` 层上绘制图块，在 `actors` 层上移动对象；游戏运行的就是场景里的内容。每个对象位于其坐标所在的格子，并带有 `kind` 属性：
 
-- **地图**：在 `data/world.yaml` 的 `maps` 中加一张，并从另一张地图加一个通往它的出口。新的图块或敌人种类放进 `tiles` 或 `foes`，图片写进 `art.go`。
-- **人物**：加到某张地图的 `people` 中，在 `data/cast.yaml` 中加上其立绘，并在 `data/dialogue.yarn` 中给他一个节点。
+| `kind` | 含义 | 其他属性 |
+| --- | --- | --- |
+| `start` | 新游戏的起点，整个世界恰好一个 | |
+| `entry` | 从其他地图的出口到达的位置 | |
+| `exit` | 把玩家带到另一张地图 | `map`，`data/world.yaml` 中的地图 ID；`entry`，那张地图上入口对象的 ID |
+| `person` | 可以交谈的人物；对象 ID 即其在 `data/cast.yaml` 中的名字 | `art`，人物图片；`node`，`data/dialogue.yarn` 中的节点 |
+| `foe` | 遇到时开始战斗的敌人 | `foe`，`data/world.yaml` 的 `foes` 中的一个种类 |
+| `waypoint` | 敌人巡逻路线上的一站；敌人按场景中列出的顺序走向各站，再走回原处 | `patrol`，敌人对象的 ID |
+| `item` | 走上去即可拾取的物品 | `item`，`data/items.yaml` 中的物品；`count`，可选，至少为 1 |
+| `bench` | 主角和镇民休息的长椅 | |
+
+游戏会拒绝违反规则的地图：对象在地图外或在实心图块上、两个人物在同一格、出口通往不存在的地图或入口、巡逻路线穿过实心图块、人物或静止的敌人，以及在各地图间重复使用的人物、敌人或物品 ID。
+
+- **地图**：新建一个场景，带一个基于 `tilesets/overworld.tileset.yaml` 的 `terrain` 图块层，在 `data/world.yaml` 的 `maps` 中列出它，并在另一张地图上加一个通往它某个入口对象的出口对象。新的图块种类放进图块集，图片画进 `tilesets/overworld.png`；新的敌人种类放进 `data/world.yaml` 的 `foes`，图片写进 `art.go`。
+- **人物**：在某张地图场景中加一个 `person` 对象，在 `data/cast.yaml` 中加上其立绘，并在 `data/dialogue.yarn` 中给他一个节点。
 - **物品**：加到 `data/items.yaml`。装备还需要在 `data/stats.yaml` 中有一个同名效果。
 - **任务**：加到 `data/quests.yaml`，并在对话中用 `<<start id>>` 开始它。`data.go` 中的 `mainQuest` 是完成即获胜的任务。
 - **平衡**：敌人的属性在 `data/rpg.yaml` 中，玩家的在 `data/stats.yaml` 中。`TestThornhideNeedsTheIronSword` 检查整个游戏围绕的那场战斗。
 - **操作**：键盘和手柄编辑 `game.yaml` 中的输入映射，屏幕触控控件编辑 `controls.touch.yaml`。
-- **美术**：把 `art.go` 中的 `newAtlas` 换成 `sprite.LoadAtlas`，保留数据文件使用的帧名。
+- **美术**：替换 `tilesets/overworld.png` 来更换图块，把 `art.go` 中的 `newAtlas` 换成 `sprite.LoadAtlas` 来更换角色，保留场景和数据文件使用的帧名。新增的图片都要写进 `CREDITS.md`。

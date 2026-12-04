@@ -9,7 +9,6 @@ import (
 	"github.com/nsgo-dev/game/pkg/inventory"
 	"github.com/nsgo-dev/game/pkg/quest"
 	"github.com/nsgo-dev/game/pkg/rpgdata"
-	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/stats"
 	"github.com/nsgo-dev/game/pkg/vn"
@@ -17,30 +16,29 @@ import (
 
 // dataFS holds the game's data files, which a designer edits without touching the code.
 //
-//go:embed data/*.yaml data/*.yarn scenes/town.scene.yaml
+//go:embed data/*.yaml data/*.yarn
 var dataFS embed.FS
 
-// sceneFS holds the project's YAML scene files loaded in the background when entering an area.
+// sceneFS holds the map scenes and the tilesets they name, by their paths from the project root as data/world.yaml and the scenes write them. The game reads the maps from them when it starts, and loads the town scene from them in the background when entering the field.
 //
-//go:embed scenes/*.scene.yaml
+//go:embed scenes tilesets
 var sceneFS embed.FS
 
 // The data files under data/.
 const (
-	worldFile     = "data/world.yaml"
-	rpgFile       = "data/rpg.yaml"
-	itemsFile     = "data/items.yaml"
-	statsFile     = "data/stats.yaml"
-	questsFile    = "data/quests.yaml"
-	castFile      = "data/cast.yaml"
-	dialogueFile  = "data/dialogue.yarn"
-	townSceneFile = "scenes/town.scene.yaml"
+	worldFile    = "data/world.yaml"
+	rpgFile      = "data/rpg.yaml"
+	itemsFile    = "data/items.yaml"
+	statsFile    = "data/stats.yaml"
+	questsFile   = "data/quests.yaml"
+	castFile     = "data/cast.yaml"
+	dialogueFile = "data/dialogue.yarn"
 )
 
 // mainQuest is the quest whose completion wins the game.
 const mainQuest = "glowcaps"
 
-// foeKind combines a foe's map presentation from data/world.yaml with its combat stats from data/rpg.yaml.
+// foeKind combines a foe's art and boss flag from data/world.yaml with its combat stats from data/rpg.yaml.
 type foeKind struct {
 	FoeDef
 	Name    string
@@ -69,7 +67,10 @@ func loadContent() (*content, error) {
 	var err error
 	var data []byte
 	if data, err = dataFS.ReadFile(worldFile); err == nil {
-		c.world, err = ParseWorld(data)
+		var file *WorldFile
+		if file, err = ParseWorld(data); err == nil {
+			c.world, err = loadWorld(file, sceneFS)
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", worldFile, err)
@@ -113,30 +114,19 @@ func loadContent() (*content, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", dialogueFile, err)
 	}
-	if data, err = dataFS.ReadFile(townSceneFile); err == nil {
-		var doc *sceneformat.SceneDoc
-		doc, err = sceneformat.ParseWith(data, sceneformat.ParseOptions{File: townSceneFile})
-		if err == nil {
-			for _, layer := range doc.Layers {
-				for _, obj := range layer.Objects {
-					if kind, _ := obj.Properties["kind"].(string); kind == "bench" {
-						c.townSmartObjects = append(c.townSmartObjects, ai.SmartObject{
-							ID:      obj.ID,
-							X:       float64(obj.X),
-							Y:       float64(obj.Y),
-							Enabled: true,
-							Slots: []ai.SmartSlot{
-								{ID: "left", X: -6, Y: 0, Tags: []string{"activity.rest.sit"}, Behavior: "sit"},
-								{ID: "right", X: 6, Y: 0, Tags: []string{"activity.rest.sit"}, Behavior: "sit"},
-							},
-						})
-					}
-				}
-			}
+	if town := c.world.Map("town"); town != nil {
+		for _, b := range town.Benches {
+			c.townSmartObjects = append(c.townSmartObjects, ai.SmartObject{
+				ID:      b.ID,
+				X:       float64(b.X),
+				Y:       float64(b.Y),
+				Enabled: true,
+				Slots: []ai.SmartSlot{
+					{ID: "left", X: -6, Y: 0, Tags: []string{"activity.rest.sit"}, Behavior: "sit"},
+					{ID: "right", X: 6, Y: 0, Tags: []string{"activity.rest.sit"}, Behavior: "sit"},
+				},
+			})
 		}
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", townSceneFile, err)
 	}
 	if err := c.check(); err != nil {
 		return nil, err
@@ -147,23 +137,18 @@ func loadContent() (*content, error) {
 // check reports the first reference from one data file to something another does not define.
 func (c *content) check() error {
 	if c.world.TileSize != 8*artScale {
-		return fmt.Errorf("%s: tileSize is %d, but art.go draws tiles %d points wide", worldFile, c.world.TileSize, 8*artScale)
+		return fmt.Errorf("%s: the maps' tiles are %d points, but art.go draws figures %d points wide", worldFile, c.world.TileSize, 8*artScale)
 	}
 	art := func(name, what string) error {
 		if _, ok := c.atlas.Frames[name]; !ok {
-			return fmt.Errorf("%s: %s names art %q, which art.go does not draw", worldFile, what, name)
+			return fmt.Errorf("%s names art %q, which art.go does not draw", what, name)
 		}
 		return nil
-	}
-	for _, t := range c.world.Tiles {
-		if err := art(t.Art, "tile "+t.Key); err != nil {
-			return err
-		}
 	}
 	foes := map[string]bool{}
 	for _, f := range c.world.Foes {
 		foes[f.ID] = true
-		if err := art(f.Art, "foe "+f.ID); err != nil {
+		if err := art(f.Art, worldFile+": foe "+f.ID); err != nil {
 			return err
 		}
 		if c.rpg.Enemy(f.ID) == nil {
@@ -174,19 +159,19 @@ func (c *content) check() error {
 	for _, m := range c.world.Maps {
 		for _, p := range m.People {
 			people[p.ID] = true
-			if err := art(p.Art, "person "+p.ID); err != nil {
+			if err := art(p.Art, m.Scene+": person "+p.ID); err != nil {
 				return err
 			}
 			if _, ok := c.cast.Character(p.ID); !ok {
-				return fmt.Errorf("%s: person %q is not in %s", worldFile, p.ID, castFile)
+				return fmt.Errorf("%s: person %q is not in %s", m.Scene, p.ID, castFile)
 			}
 			if !c.dialogue.HasNode(p.Node) {
-				return fmt.Errorf("%s: person %q starts node %q, which %s does not have", worldFile, p.ID, p.Node, dialogueFile)
+				return fmt.Errorf("%s: person %q starts node %q, which %s does not have", m.Scene, p.ID, p.Node, dialogueFile)
 			}
 		}
 		for _, it := range m.Items {
 			if !c.items.Has(it.Item) {
-				return fmt.Errorf("%s: item %q is %q, which %s does not define", worldFile, it.ID, it.Item, itemsFile)
+				return fmt.Errorf("%s: item %q is %q, which %s does not define", m.Scene, it.ID, it.Item, itemsFile)
 			}
 		}
 	}

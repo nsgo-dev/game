@@ -57,7 +57,7 @@ func (g *Game) cellPoint(from, to Cell, left float32) (float32, float32) {
 // drawMap draws the current map with its items, people, foes and the player, the camera following the player.
 func (g *Game) drawMap(d *core.Drawing) {
 	size := float32(g.c.world.TileSize)
-	tm := g.tiles[g.mapID]
+	tm := g.level.terrain
 	px, py := g.cellPoint(g.from, g.pos, float32(g.walk))
 	bounds := tm.WorldBounds()
 	cam := tilemap.Camera{X: px + size/2, Y: py + size/2, Width: float32(stageSize.Width), Height: float32(stageSize.Height), Bounds: &bounds}

@@ -1,4 +1,4 @@
-// The people of Hollowbrook. Talking to someone starts the node their entry in world.yaml names.
+// The people of Hollowbrook. Talking to someone starts the node their person object in the map scene names.
 //
 // The game sets these variables before each conversation: $coins and $potions (how many the bag holds), $quest (the state of the glowcaps quest: inactive, active or completed), $ready (the glowcaps are gathered and Thornhide is beaten), $hasSword (the iron sword is in the bag or equipped) and $hurt (HP is below its maximum).
 //

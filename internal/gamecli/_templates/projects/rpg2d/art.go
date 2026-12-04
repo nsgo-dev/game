@@ -8,9 +8,9 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// The game's pictures are pixel art written as text below and painted into one atlas when the game starts, so the template needs no image files. Each picture is 8 by 8 pixels, one letter per pixel from palette ('.' is transparent), drawn at artScale. Replace newAtlas with sprite.LoadAtlas when you add real art; the frame names stay the same.
+// The figures and portraits are pixel art written as text below and painted into one atlas when the game starts; the map tiles are tilesets/overworld.png, which the editor's tile palette shows too. Each picture is 8 by 8 pixels, one letter per pixel from palette ('.' is transparent), drawn at artScale. Replace newAtlas with sprite.LoadAtlas when you add real art; the frame names stay the same.
 
-// artScale is how many game points one pixel of the art covers, so a tile is 8*artScale points wide.
+// artScale is how many game points one pixel of the art covers, so a figure is 8*artScale points wide, the maps' tile size.
 const artScale = 2
 
 // portraitScale is how many points one pixel of a portrait covers.
@@ -29,23 +29,6 @@ var palette = map[byte]color.NRGBA{
 	'e': rgb(0xf1c79b), 'h': rgb(0x5b3a1f), 'H': rgb(0xe8e4f0),
 	'u': rgb(0x3a62c9), 'v': rgb(0x7c4dbe), 'a': rgb(0x5a4630),
 	'm': rgb(0x6fc35a), 'M': rgb(0x3f8a35), 'c': rgb(0xf28c28), 'q': rgb(0xefe6d2),
-}
-
-// tileArt are the map tiles, named as world.yaml's tiles name them.
-var tileArt = []struct {
-	name string
-	rows [8]string
-}{
-	{"grass", [8]string{"gggggggg", "gggGgggg", "gggggggg", "gGgggggg", "gggggGgg", "gggggggg", "ggGggggg", "gggggggg"}},
-	{"path", [8]string{"dddddddd", "ddDddddd", "dddddddd", "dddddDdd", "dddddddd", "dDdddddd", "ddddddDd", "dddddddd"}},
-	{"flowers", [8]string{"gggggggg", "gpggggYg", "pYpggggg", "gpgggYgg", "ggggYpYg", "gYgggYgg", "YpYggggg", "gYgggggg"}},
-	{"bridge", [8]string{"bbbbbbbb", "tttttttt", "bbbbbbbb", "bbbbbbbb", "tttttttt", "bbbbbbbb", "bbbbbbbb", "tttttttt"}},
-	{"tree", [8]string{"ggLLLLgg", "gLlllLLg", "LlllllLL", "LllLllLL", "gLLLLLLg", "gggttggg", "gggttggg", "gggggggg"}},
-	{"water", [8]string{"wwwwwwww", "wWWwwwww", "wwwwwwww", "wwwwwWWw", "wwwwwwww", "wWWwwwww", "wwwwwwww", "wwwwwwww"}},
-	{"wall", [8]string{"ssssssss", "SSSSSSSS", "ssSsssSs", "ssSsssSs", "SSSSSSSS", "sssSsssS", "sssSsssS", "SSSSSSSS"}},
-	{"roof", [8]string{"rrrrrrrr", "RRRRRRRR", "rrrrrrrr", "rRrrrRrr", "rrrrrrrr", "RRRRRRRR", "rrrrrrrr", "rrRrrrRr"}},
-	{"door", [8]string{"ssssssss", "sSooooSs", "sooooooS", "soooooos", "sooooYos", "soooooos", "soooooos", "SSSSSSSS"}},
-	{"fence", [8]string{"gggggggg", "gfggggfg", "ffffffff", "gfggggfg", "gfggggfg", "ffffffff", "gfggggfg", "gggggggg"}},
 }
 
 // figure is a character, foe or item drawn over the map; a person's figure also makes their portrait.
@@ -74,7 +57,7 @@ var figureArt = []figure{
 // portraitBackground fills a portrait behind its figure.
 var portraitBackground = rgb(0x24283b)
 
-// newAtlas paints every picture into one sheet: a row of tiles, a row of figures and a row of portraits, each person's plain and smiling ("-smile") face. Tiles and figures are named as world.yaml names them; portraits are "portrait/<name>", as data/cast.yaml names them.
+// newAtlas paints every picture into one sheet: a row of figures and a row of portraits, each person's plain and smiling ("-smile") face. Figures are named as data/world.yaml's foes and the map scenes' people name them; portraits are "portrait/<name>", as data/cast.yaml names them.
 func newAtlas() *sprite.Atlas {
 	const cell = 8 * artScale
 	const face = 8 * portraitScale
@@ -84,34 +67,29 @@ func newAtlas() *sprite.Atlas {
 			people = append(people, f)
 		}
 	}
-	width := max(len(tileArt), len(figureArt)) * cell
-	width = max(width, 2*len(people)*face)
-	sheet := image.NewRGBA(image.Rect(0, 0, width, 2*cell+face))
+	width := max(len(figureArt)*cell, 2*len(people)*face)
+	sheet := image.NewRGBA(image.Rect(0, 0, width, cell+face))
 	frames := map[string]sprite.Frame{}
 	add := func(name string, x, y, size int) {
 		s := float32(size)
 		frames[name] = sprite.Frame{Name: name, X: float32(x), Y: float32(y), W: s, H: s, Width: s, Height: s}
 	}
-	for i, t := range tileArt {
-		paint(sheet, i*cell, 0, artScale, t.rows)
-		add(t.name, i*cell, 0, cell)
-	}
 	for i, f := range figureArt {
-		paint(sheet, i*cell, cell, artScale, f.rows)
-		add(f.name, i*cell, cell, cell)
+		paint(sheet, i*cell, 0, artScale, f.rows)
+		add(f.name, i*cell, 0, cell)
 	}
 	for i, f := range people {
 		smiling := f.rows
 		smiling[f.smileRow] = f.smile
 		for j, rows := range [][8]string{f.rows, smiling} {
 			x := (2*i + j) * face
-			fill(sheet, image.Rect(x, 2*cell, x+face, 2*cell+face), portraitBackground)
-			paint(sheet, x, 2*cell, portraitScale, rows)
+			fill(sheet, image.Rect(x, cell, x+face, cell+face), portraitBackground)
+			paint(sheet, x, cell, portraitScale, rows)
 			name := "portrait/" + f.name
 			if j == 1 {
 				name += "-smile"
 			}
-			add(name, x, 2*cell, face)
+			add(name, x, cell, face)
 		}
 	}
 	return &sprite.Atlas{Image: core.ImageSource{Pixels: sheet}, Frames: frames}
