@@ -107,7 +107,7 @@ func ParseLightmapEncoding(s string) (LightmapEncoding, error) {
 	}
 }
 
-// UVTransform applies an affine scale and offset (uv * Scale + Offset) to lightmap coordinates so multiple meshes can share regions of a single baked lightmap atlas.
+// UVTransform applies an affine scale and offset (uv * Scale + Offset) to texture coordinates: lightmap coordinates, so multiple meshes can share regions of a single baked lightmap atlas, or a material's texture coordinates, so its textures tile and shift across a surface.
 type UVTransform struct {
 	Scale  [2]float32
 	Offset [2]float32

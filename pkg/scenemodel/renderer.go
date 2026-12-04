@@ -184,6 +184,7 @@ struct PBRDrawUniform {
 	pbr_params: vec4<f32>,
 	emissive: vec4<f32>,
 	visibility: vec4<u32>,
+	uv_transform: vec4<f32>,
 }
 
 @group(2) @binding(0) var<uniform> pbr_draw: PBRDrawUniform;
@@ -210,7 +211,7 @@ fn vs_main(in: VertexIn) -> VertexOut {
 	out.clip = camera.view_proj * world;
 	out.world_pos = world.xyz;
 	out.world_normal = (pbr_draw.normal_matrix * vec4<f32>(in.normal, 0.0)).xyz;
-	out.uv = in.uv;
+	out.uv = in.uv * pbr_draw.uv_transform.xy + pbr_draw.uv_transform.zw;
 	return out;
 }
 `
@@ -1018,6 +1019,8 @@ func (r *Renderer) setupHandleLightmaps(slot uint32) error {
 			Intensity:       p.Lightmap.Intensity,
 			RGBMMaxRange:    p.Lightmap.RGBMMaxRange,
 			UVTransform:     p.Lightmap.UVTransform.Normalized(),
+			// The material's own UV transform, apart from the lightmap atlas transform above.
+			TextureUVTransform: p.Material.UVTransform,
 		}
 		gpuLM, err := render3d.NewGPUPBRLightmap(nil, dev, cfg, render3d.PBRLightmapOptions{
 			Label:           fmt.Sprintf("%s.lm.draw.%d.%d", label, slot, i),
@@ -1669,6 +1672,7 @@ func drawUniform(d *Drawable, p *Part, layer uint32, fade float32) render3d.PBRD
 	}
 	u.Layer = layer
 	u.Fade = fade
+	u.UVTransform = m.UVTransform
 	return u
 }
 

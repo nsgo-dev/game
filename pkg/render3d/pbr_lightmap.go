@@ -29,8 +29,8 @@ const (
 	// PBRLightmapSamplerBinding is the @binding index of the baked lightmap sampler inside [PBRLightmapGroup].
 	PBRLightmapSamplerBinding uint32 = 2
 
-	// PBRLightmapUniformSize is the byte size of struct PBRLightmapUniform in [PBRLightmapBindingsWGSL]: model (64) + normal_matrix (64) + uv_transform (16) + lm_params (16) + ambient_fallback (16) = 176 bytes.
-	PBRLightmapUniformSize = 2*64 + 3*16
+	// PBRLightmapUniformSize is the byte size of struct PBRLightmapUniform in [PBRLightmapBindingsWGSL]: model (64) + normal_matrix (64) + uv_transform (16) + lm_params (16) + ambient_fallback (16) + tex_uv_transform (16) = 192 bytes.
+	PBRLightmapUniformSize = 2*64 + 4*16
 )
 
 // MaterialBindingsWGSLForGroup returns [MaterialBindingsWGSL] with every @group(1) binding moved to @group(group), for pipelines whose group 1 already holds another bind group such as [LightGroup].
@@ -45,6 +45,7 @@ const pbrLightmapUniformStructWGSL = `struct PBRLightmapUniform {
 	uv_transform: vec4<f32>,
 	lm_params: vec4<f32>,
 	ambient_fallback: vec4<f32>,
+	tex_uv_transform: vec4<f32>,
 }
 
 `
@@ -189,7 +190,7 @@ fn vs_main(in: PBRLightmapVertexIn) -> PBRLightmapVertexOut {
 	out.clip = camera.view_proj * world;
 	out.world_pos = world.xyz;
 	out.world_normal = (pbr_lm.normal_matrix * vec4<f32>(in.normal, 0.0)).xyz;
-	out.uv0 = in.uv0;
+	out.uv0 = in.uv0 * pbr_lm.tex_uv_transform.xy + pbr_lm.tex_uv_transform.zw;
 	out.uv1 = in.uv1;
 	return out;
 }
@@ -297,6 +298,8 @@ type PBRLightmap struct {
 	RGBMMaxRange float32
 	// UVTransform maps UV1 into a shared baked lightmap atlas (uv1 * Scale + Offset). Zero Scale defaults to {1, 1}.
 	UVTransform UVTransform
+	// TextureUVTransform scales and offsets UV0 before the material's textures are sampled (uv0 * Scale + Offset), such as a material file's uv block. Zero Scale defaults to {1, 1}.
+	TextureUVTransform UVTransform
 	// AmbientFallback overrides the scene [LightRig]'s ambient irradiance when Lightmap is nil (used whenever non-zero or UseAmbientFallback is true).
 	AmbientFallback [3]float32
 	// UseAmbientFallback forces AmbientFallback (even when zero) instead of the [LightRig]'s ambient when Lightmap is nil.
@@ -331,6 +334,9 @@ func (m PBRLightmap) Validate() error {
 		return fmt.Errorf("%w: RGBMMaxRange %v must be finite and non-negative", ErrInvalidLightmap, m.RGBMMaxRange)
 	}
 	if err := m.UVTransform.Validate(); err != nil {
+		return err
+	}
+	if err := m.TextureUVTransform.Validate(); err != nil {
 		return err
 	}
 	for i, c := range m.AmbientFallback {
@@ -415,6 +421,12 @@ func (m PBRLightmap) EncodeUniform(dst []byte) []byte {
 	put(m.AmbientFallback[1])
 	put(m.AmbientFallback[2])
 	put(useFallback)
+
+	tuv := m.TextureUVTransform.Normalized()
+	put(tuv.Scale[0])
+	put(tuv.Scale[1])
+	put(tuv.Offset[0])
+	put(tuv.Offset[1])
 	return dst
 }
 

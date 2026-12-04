@@ -32,9 +32,8 @@ const (
 	LightUniformSize = 16 + 16 + MaxDirectionalLights*32 + MaxPointLights*32 + MaxSpotLights*48 + 16 + 64 + 32
 
 	// PBRDrawUniformSize is the byte size of the per-draw PBR uniform block that [PBRDrawUniform.Encode]
-	// writes and [LitPBRWGSL] declares: model (64) + normal_matrix (64) + base_color (16) +
-	// pbr_params (16) + emissive (16) + visibility (16) = 192 bytes.
-	PBRDrawUniformSize = 64 + 64 + 16 + 16 + 16 + 16
+	// writes: model (64) + normal_matrix (64) + base_color (16) + pbr_params (16) + emissive (16) + visibility (16) + uv_transform (16) = 208 bytes. [LitPBRWGSL] declares the first 192 bytes and does not read uv_transform.
+	PBRDrawUniformSize = 64 + 64 + 16 + 16 + 16 + 16 + 16
 
 	minPerceptualRoughness = 0.045
 	dielectricF0           = 0.04
@@ -993,6 +992,8 @@ type PBRDrawUniform struct {
 	// [VisibilityRange.Evaluate]. Zero (or >= 1) disables dithering so zero-value
 	// struct literals render fully opaque.
 	Fade float32
+	// UVTransform scales and offsets the texture coordinates a shader samples the material's textures at (uv * Scale + Offset), encoded after the visibility block. A zero Scale is {1, 1}, so the zero value is the identity.
+	UVTransform UVTransform
 }
 
 // NewPBRDrawUniform constructs a [PBRDrawUniform] from an object-to-world model matrix and a [PBRMaterial],
@@ -1043,6 +1044,8 @@ func (u *PBRDrawUniform) Encode(dst []byte) []byte {
 	binary.LittleEndian.PutUint32(dst[180:], encodeDissolveU16(u.Fade))
 	binary.LittleEndian.PutUint32(dst[184:], 0)
 	binary.LittleEndian.PutUint32(dst[188:], 0)
+	uvt := u.UVTransform.Normalized()
+	putVec4(dst[192:], math3d.Vec4{X: uvt.Scale[0], Y: uvt.Scale[1], Z: uvt.Offset[0], W: uvt.Offset[1]})
 	return dst
 }
 
