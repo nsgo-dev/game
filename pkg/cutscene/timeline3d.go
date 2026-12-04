@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/anim3d"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -428,7 +429,7 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 		switch tr.Kind {
 		case TrackActor:
 			if hasScene3D && !p.hasObject3D(tr.Target) {
-				return fmt.Errorf("cutscene: track %d: 3D scene has no actor object %q", ti, tr.Target)
+				return timelineFieldError(loaderr.Path("tracks", ti, "target"), fmt.Sprintf("cutscene: track %d: 3D scene has no actor object %q", ti, tr.Target))
 			}
 			if _, ok := p.initActors3D[tr.Target]; !ok {
 				p.initActors3D[tr.Target] = untrackedActorPose3D()
@@ -460,11 +461,11 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 			for ci := range tr.Clips {
 				cl := &tr.Clips[ci]
 				if cl.Target != "" && hasScene3D && !p.hasObject3D(cl.Target) {
-					return fmt.Errorf("cutscene: track %d clip %d: 3D scene has no camera target %q", ti, ci, cl.Target)
+					return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "target"), fmt.Sprintf("cutscene: track %d clip %d: 3D scene has no camera target %q", ti, ci, cl.Target))
 				}
 				if cl.Action == ActionUseCamera {
 					if hasScene3D && !p.hasCamera3DObject(cl.Target) {
-						return fmt.Errorf("cutscene: track %d clip %d (%s): scene object %q is not a 3D camera", ti, ci, clipLabelForErr(cl, ci), cl.Target)
+						return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "target"), fmt.Sprintf("cutscene: track %d clip %d (%s): scene object %q is not a 3D camera", ti, ci, clipLabelForErr(cl, ci), cl.Target))
 					}
 				}
 				if cl.Action == ActionDolly {
@@ -484,14 +485,14 @@ func firstDimensionMismatchError(c Cutscene, sceneIs3D bool) error {
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
 			if sceneIs3D && cl.Action.Is2DOnly() {
-				return fmt.Errorf("cutscene: track %d clip %d (%s): 2D action %q is not valid in a 3D scene", ti, ci, clipLabelForErr(cl, ci), cl.Action)
+				return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "action"), fmt.Sprintf("cutscene: track %d clip %d (%s): 2D action %q is not valid in a 3D scene", ti, ci, clipLabelForErr(cl, ci), cl.Action))
 			}
 			if !sceneIs3D && cl.Action.Is3DOnly() {
-				return fmt.Errorf("cutscene: track %d clip %d (%s): 3D action %q is not valid in a 2D scene", ti, ci, clipLabelForErr(cl, ci), cl.Action)
+				return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "action"), fmt.Sprintf("cutscene: track %d clip %d (%s): 3D action %q is not valid in a 2D scene", ti, ci, clipLabelForErr(cl, ci), cl.Action))
 			}
 		}
 	}
-	return errors.New("cutscene: cutscene action dimension does not match scene")
+	return timelineFieldError("tracks", "cutscene: cutscene action dimension does not match scene")
 }
 
 func first3DVersionError(c Cutscene, version int) error {
@@ -500,11 +501,11 @@ func first3DVersionError(c Cutscene, version int) error {
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
 			if cl.Action.Is3DOnly() {
-				return fmt.Errorf("cutscene: track %d clip %d (%s): 3D action %q requires a version 4+ 3D scene, got scene version %d", ti, ci, clipLabelForErr(cl, ci), cl.Action, version)
+				return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "action"), fmt.Sprintf("cutscene: track %d clip %d (%s): 3D action %q requires a version 4+ 3D scene, got scene version %d", ti, ci, clipLabelForErr(cl, ci), cl.Action, version))
 			}
 		}
 	}
-	return fmt.Errorf("cutscene: 3D cutscene requires a version 4+ 3D scene, got version %d", version)
+	return timelineFieldError("tracks", fmt.Sprintf("cutscene: 3D cutscene requires a version 4+ 3D scene, got version %d", version))
 }
 
 func (p *TimelinePlayer) registerNode3D(id string, n *scene3d.Node) {
@@ -558,12 +559,12 @@ func (p *TimelinePlayer) ensurePath3D(ti, ci int, pathID string) error {
 		}
 	}
 	if pathDoc == nil {
-		return fmt.Errorf("cutscene: track %d clip %d: scene has no Path3D object %q", ti, ci, pathID)
+		return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "path"), fmt.Sprintf("cutscene: track %d clip %d: scene has no Path3D object %q", ti, ci, pathID))
 	}
 	xform := p.objectWorldMatrix3D(pathID)
 	curve, err := newPath3DCurve(pathDoc, xform)
 	if err != nil {
-		return fmt.Errorf("cutscene: track %d clip %d: path %q: %w", ti, ci, pathID, err)
+		return timelineFieldErrorWrap(loaderr.Path("tracks", ti, "clips", ci, "path"), fmt.Sprintf("cutscene: track %d clip %d: path %q: %v", ti, ci, pathID, err), err)
 	}
 	p.paths3D[pathID] = curve
 	return nil

@@ -272,6 +272,8 @@ err := cutscene.RegisterTrackKind(cutscene.TrackKindSpec{
 
 `NewTimelinePlayer(c, target)` runs a timeline cutscene deterministically on `game.Loop`'s fixed steps against a 2D `*sceneformat.BuiltScene` / `*sceneformat.SceneDoc` or a 3D `*cutscene.Scene3DTarget` (`scenemodel.Built`, `scenemodel.Renderer`, custom `scene3d.Node` lookup, `anim3d.StateMachine` / `anim3d.Graph`, and `GameplayCamera` for `blendOut`), resolving dialogue line IDs through an `*l10n.Catalog` and triggering sound/music cues:
 
+Scene-target mismatches return an error whose field path names the offending `tracks[i].target` or `tracks[i].clips[j]` field. Use `errors.As` to recover the path without parsing the message.
+
 ```go
 tl, err := cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{
 	Scene:   builtScene,

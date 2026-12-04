@@ -272,6 +272,8 @@ err := cutscene.RegisterTrackKind(cutscene.TrackKindSpec{
 
 `NewTimelinePlayer(c, target)` 在 `game.Loop` 的固定步长上针对 2D `*sceneformat.BuiltScene` / `*sceneformat.SceneDoc` 或 3D `*cutscene.Scene3DTarget`（`scenemodel.Built`、`scenemodel.Renderer`、自定义 `scene3d.Node` 查找、`anim3d.StateMachine` / `anim3d.Graph` 以及用于 `blendOut` 的 `GameplayCamera`）确定性地运行时间轴过场动画，通过 `*l10n.Catalog` 解析对白行 ID，并触发音效与音乐提示：
 
+场景目标不匹配时，错误中的字段路径会指出出错的 `tracks[i].target` 或 `tracks[i].clips[j]` 字段。可使用 `errors.As` 获取路径，无需解析错误消息。
+
 ```go
 tl, err := cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{
 	Scene:        builtScene,

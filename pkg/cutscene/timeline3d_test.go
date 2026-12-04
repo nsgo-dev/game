@@ -2,6 +2,7 @@ package cutscene_test
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"math"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/cutscene"
 	"github.com/nsgo-dev/game/pkg/gametest"
 	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/resource"
@@ -705,15 +707,21 @@ func TestNewTimelinePlayerRefusesDimensionAndTargetMismatches(t *testing.T) {
 	// 3D cutscene against 2D BuiltScene -> error naming clip.
 	if _, err := cutscene.NewTimelinePlayer(cut3D, cutscene.TimelineTarget{Scene: floor1Scene(t)}); err == nil || !strings.Contains(err.Error(), "shot_bad") {
 		t.Fatalf("3D on 2D BuiltScene err = %v, want error naming shot_bad", err)
+	} else {
+		assertTimelineField(t, err, "tracks[0].clips[0].action")
 	}
 	// 3D cutscene against version 2 SceneDoc -> error naming clip.
 	v2Doc := &sceneformat.SceneDoc{Version: 2, Layers: []sceneformat.LayerDoc{{Name: "world"}}}
 	if _, err := cutscene.NewTimelinePlayer(cut3D, cutscene.TimelineTarget{Doc: v2Doc}); err == nil || !strings.Contains(err.Error(), "shot_bad") {
 		t.Fatalf("3D on v2 SceneDoc err = %v, want error naming shot_bad", err)
+	} else {
+		assertTimelineField(t, err, "tracks[0].clips[0].action")
 	}
 	// 2D cutscene against 3D Scene3DTarget -> error naming clip.
 	if _, err := cutscene.NewTimelinePlayer(cut2D, cutscene.TimelineTarget{Scene3D: &cutscene.Scene3DTarget{Doc: make3DTestSceneDoc()}}); err == nil || !strings.Contains(err.Error(), "hold_bad") {
 		t.Fatalf("2D on Scene3DTarget err = %v, want error naming hold_bad", err)
+	} else {
+		assertTimelineField(t, err, "tracks[0].clips[0].action")
 	}
 	// useCamera targeting non-camera object -> error.
 	badUseCam := cutscene.Cutscene{
@@ -733,6 +741,8 @@ func TestNewTimelinePlayerRefusesDimensionAndTargetMismatches(t *testing.T) {
 	}
 	if _, err := cutscene.NewTimelinePlayer(badUseCam, cutscene.TimelineTarget{Scene3D: &cutscene.Scene3DTarget{Doc: make3DTestSceneDoc()}}); err == nil || !strings.Contains(err.Error(), "not a 3D camera") {
 		t.Fatalf("useCamera on non-camera err = %v, want camera error", err)
+	} else {
+		assertTimelineField(t, err, "tracks[0].clips[0].target")
 	}
 	// dolly targeting non-Path3D object -> error.
 	badDolly := cutscene.Cutscene{
@@ -752,6 +762,20 @@ func TestNewTimelinePlayerRefusesDimensionAndTargetMismatches(t *testing.T) {
 	}
 	if _, err := cutscene.NewTimelinePlayer(badDolly, cutscene.TimelineTarget{Scene3D: &cutscene.Scene3DTarget{Doc: make3DTestSceneDoc()}}); err == nil || !strings.Contains(err.Error(), "Path3D") {
 		t.Fatalf("dolly on non-Path3D err = %v, want Path3D error", err)
+	} else {
+		assertTimelineField(t, err, "tracks[0].clips[0].path")
+	}
+}
+
+func assertTimelineField(t *testing.T, err error, want string) {
+	t.Helper()
+	var fieldErr *cutscene.TimelineFieldError
+	if !errors.As(err, &fieldErr) || fieldErr.Field != want {
+		t.Fatalf("TimelineFieldError = %#v, want field %q", fieldErr, want)
+	}
+	var loadErr *loaderr.Error
+	if !errors.As(err, &loadErr) || loadErr.Field != want {
+		t.Fatalf("loaderr.Error = %#v, want field %q", loadErr, want)
 	}
 }
 

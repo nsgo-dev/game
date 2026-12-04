@@ -227,6 +227,8 @@ func TestTimelinePlayerValidatesMissingSceneObject(t *testing.T) {
 	emptyDoc := &sceneformat.SceneDoc{Version: sceneformat.CurrentVersion}
 	if _, err := cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{Doc: emptyDoc}); err == nil {
 		t.Fatal("expected error for missing object in scene")
+	} else {
+		assertTimelineField(t, err, "tracks[0].clips[0].target")
 	}
 }
 

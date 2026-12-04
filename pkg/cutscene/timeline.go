@@ -9,6 +9,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/camera"
 	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/resource"
@@ -174,6 +175,34 @@ type TimelinePlayer struct {
 	dirVCam        *camera.VirtualCamera
 }
 
+// TimelineFieldError identifies the timeline field that caused a scene-target
+// refusal while preserving the historical error text returned by the player.
+// It also exposes the same field through errors.As as a *loaderr.Error.
+type TimelineFieldError struct {
+	Field   string
+	Message string
+	Err     error
+}
+
+func (e *TimelineFieldError) Error() string { return e.Message }
+func (e *TimelineFieldError) Unwrap() error { return e.Err }
+
+func (e *TimelineFieldError) As(target any) bool {
+	if p, ok := target.(**loaderr.Error); ok {
+		*p = &loaderr.Error{Field: e.Field, Problem: e.Message}
+		return true
+	}
+	return false
+}
+
+func timelineFieldError(field, message string) error {
+	return &TimelineFieldError{Field: field, Message: message}
+}
+
+func timelineFieldErrorWrap(field, message string, err error) error {
+	return &TimelineFieldError{Field: field, Message: message, Err: err}
+}
+
 // NewTimelinePlayer validates c as a timeline cutscene, resolves its scene objects against target.Scene, target.Scene3D or target.Doc (when provided), snapshots initial poses and returns a player positioned at time 0.
 func NewTimelinePlayer(c Cutscene, target TimelineTarget) (*TimelinePlayer, error) {
 	nesting := &nestingState{
@@ -274,7 +303,7 @@ func newTimelinePlayer(c Cutscene, target TimelineTarget, nesting *nestingState)
 		switch tr.Kind {
 		case TrackActor:
 			if hasScene2D && p.docObjects[tr.Target] == nil {
-				return nil, fmt.Errorf("cutscene: track %d: scene has no actor object %q", ti, tr.Target)
+				return nil, timelineFieldError(loaderr.Path("tracks", ti, "target"), fmt.Sprintf("cutscene: track %d: scene has no actor object %q", ti, tr.Target))
 			}
 			if _, dup := p.actorTracks[tr.Target]; dup {
 				return nil, fmt.Errorf("cutscene: track %d: duplicate actor track for target %q", ti, tr.Target)
@@ -286,7 +315,7 @@ func newTimelinePlayer(c Cutscene, target TimelineTarget, nesting *nestingState)
 				for ci := range tr.Clips {
 					cl := &tr.Clips[ci]
 					if cl.Target != "" && p.docObjects[cl.Target] == nil {
-						return nil, fmt.Errorf("cutscene: track %d clip %d: scene has no camera target %q", ti, ci, cl.Target)
+						return nil, timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "target"), fmt.Sprintf("cutscene: track %d clip %d: scene has no camera target %q", ti, ci, cl.Target))
 					}
 				}
 			}

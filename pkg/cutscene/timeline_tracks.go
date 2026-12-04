@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -318,7 +319,7 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 				p.trackObject3D(tr.Target)
 			}
 			if hasScene && p.docObjects[tr.Target] == nil {
-				return fmt.Errorf("cutscene: track %d: scene has no activation target %q", ti, tr.Target)
+				return timelineFieldError(loaderr.Path("tracks", ti, "target"), fmt.Sprintf("cutscene: track %d: scene has no activation target %q", ti, tr.Target))
 			}
 			p.activationTracks[tr.Target] = tr
 			p.activationOrder = append(p.activationOrder, tr.Target)
@@ -332,7 +333,7 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 				p.trackObject3D(tr.Target)
 			}
 			if hasScene && p.docObjects[tr.Target] == nil {
-				return fmt.Errorf("cutscene: track %d: scene has no animation target %q", ti, tr.Target)
+				return timelineFieldError(loaderr.Path("tracks", ti, "target"), fmt.Sprintf("cutscene: track %d: scene has no animation target %q", ti, tr.Target))
 			}
 			if snap := p.initObjects[tr.Target]; snap != nil {
 				snap.touchedByAnimation = true
@@ -353,7 +354,7 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 						p.trackObject3D(objID)
 					}
 					if hasScene && p.docObjects[objID] == nil {
-						return fmt.Errorf("cutscene: track %d clip %d: animation %q targets missing scene object %q", ti, ci, cl.Animation, objID)
+						return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "animation"), fmt.Sprintf("cutscene: track %d clip %d: animation %q targets missing scene object %q", ti, ci, cl.Animation, objID))
 					}
 					if snap := p.initObjects[objID]; snap != nil {
 						snap.touchedByAnimation = true
@@ -373,7 +374,7 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 
 		case TrackControl:
 			if tr.Target != "" && hasScene && p.docObjects[tr.Target] == nil {
-				return fmt.Errorf("cutscene: track %d: scene has no control target %q", ti, tr.Target)
+				return timelineFieldError(loaderr.Path("tracks", ti, "target"), fmt.Sprintf("cutscene: track %d: scene has no control target %q", ti, tr.Target))
 			}
 			for ci := range tr.Clips {
 				cl := tr.Clips[ci]
@@ -434,7 +435,7 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 						effTarget = tr.Target
 					}
 					if effTarget != "" && hasScene && p.docObjects[effTarget] == nil {
-						return fmt.Errorf("cutscene: track %d clip %d: scene has no particle target %q", ti, ci, effTarget)
+						return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "target"), fmt.Sprintf("cutscene: track %d clip %d: scene has no particle target %q", ti, ci, effTarget))
 					}
 					cfg, err := p.loadParticleConfig(cl.Particles)
 					if err != nil {
@@ -466,7 +467,7 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 					return fmt.Errorf("cutscene: track %d: track kind %q is not registered", ti, tr.Kind)
 				}
 				if tr.Target != "" && hasScene && p.docObjects[tr.Target] == nil {
-					return fmt.Errorf("cutscene: track %d (%s): scene has no target %q", ti, tr.Kind, tr.Target)
+					return timelineFieldError(loaderr.Path("tracks", ti, "target"), fmt.Sprintf("cutscene: track %d (%s): scene has no target %q", ti, tr.Kind, tr.Target))
 				}
 				for ci := range tr.Clips {
 					cl := tr.Clips[ci]
