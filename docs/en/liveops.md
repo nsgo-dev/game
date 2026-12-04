@@ -651,7 +651,11 @@ http.Handle("/wechat/push", &wechatpay.Endpoint{
 })
 ```
 
-`MemoryStore` forgets deliveries on restart; a server without a durable store, and several processes behind one store must make `Deliver` itself idempotent on `OutTradeNo`, for example by granting in the database transaction that records the order. SQLite and Postgres stores, an order query for reconciliation, a client-side `Purchases` mode and the mapping of the minor-protection error `-15009` are not in the package yet ([#1740](https://github.com/nsgo-dev/game/issues/1740)).
+`MemoryStore` forgets deliveries on restart, so a retry that arrives after a restart delivers again. A server keeps them in a database with `wechatpay/sqlitestore` (`sqlitestore.Open(ctx, path)`, for one server process) or `wechatpay/pgstore` (`pgstore.Open(ctx, dsn)`, for several processes sharing one Postgres database); both return a `wechatpay/sqlstore.Store`, whose `wechatpay_deliveries` table keeps each order's raw `Payload` and delivery time. The Postgres store is also a `DeliveryLocker`: `Handle` holds a transaction-level advisory lock on the order while it checks, delivers and records it, so a retry another process receives waits and then finds the order delivered. With a store that is not a `DeliveryLocker`, several processes must make `Deliver` itself idempotent on `OutTradeNo`, for example by granting in the database transaction that records the order. A store of a game's own checks itself with `wechatpay/storetest`: `Run` for the `DeliveryStore` contract and `RunShared` for a store several processes share.
+
+An order is recorded after `Deliver` returns, so a crash or a failed write between the two lets the next retry deliver again; a game whose grants must never repeat keeps `Deliver` idempotent on `OutTradeNo` with any store.
+
+An order query for reconciliation, a client-side `Purchases` mode and the mapping of the minor-protection error `-15009` are not in the package yet ([#1740](https://github.com/nsgo-dev/game/issues/1740)).
 
 ## Local reminders
 

@@ -189,6 +189,10 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/antiaddiction/nppa` | Experimental | Pure-Go stdlib NPPA real-name verification (`Check`, `Query`) and batched login/logout reporting (`ReportBehavior`, `BatchReporter`) with AES-128-GCM and SHA-256 signing |
 | `game/pkg/online/storeverify` | Experimental | NSGo-free server verification of App Store StoreKit 2 JWS transactions and Server Notifications V2 (`AppStore`, `NotificationHandler`) plus ES256 promotional offer signing (`SignPromotionalOffer`) |
 | `game/pkg/online/storeverify/wechatpay` | Experimental | NSGo-free server side of WeChat mini game payments: signed orders and idempotent delivery notifications |
+| `game/pkg/online/storeverify/wechatpay/pgstore` | Experimental | PostgreSQL delivery store for `game/pkg/online/storeverify/wechatpay`, locking each order across server processes |
+| `game/pkg/online/storeverify/wechatpay/sqlitestore` | Experimental | SQLite delivery store for `game/pkg/online/storeverify/wechatpay` |
+| `game/pkg/online/storeverify/wechatpay/sqlstore` | Experimental | Shared SQL helpers for `game/pkg/online/storeverify/wechatpay` delivery stores |
+| `game/pkg/online/storeverify/wechatpay/storetest` | Experimental | Conformance test suite for `game/pkg/online/storeverify/wechatpay` delivery stores |
 | `game/pkg/online/accounts` | Experimental | Self-hosted player accounts, guest upgrades, OAuth/email, argon2id passwords |
 | `game/cmd/accountsd` | Experimental | Self-hosted accounts daemon |
 | `game/pkg/online/accounts/authtoken` | Experimental | Ed25519 account tokens verified offline by game servers |

@@ -124,7 +124,7 @@ NSGo Game 现已内置完整的服务端与客户端合规构件，无需引入�
 | `pkg/online/steam` | 不可用 | Steam 成就、统计、排行榜与丰富状态的 Steamworks 边界；需要游戏提供桌面端 Steamworks `Driver`，没有时返回 `ErrUnavailable`。无 Google 依赖（中国大陆桌面端 Steam 可用）。 |
 | `pkg/online/steamworks` | 不可用 | 仅限桌面端的 Steamworks 客户端（purego）；在 Android、iOS 与 Web 上返回 `ErrUnavailable`。无 Google 依赖（中国大陆桌面端 Steam 可用）。 |
 | `pkg/online/storeverify` | 可用 | 纯服务端的 Apple App Store StoreKit 2 JWS 交易与 Server Notifications V2 校验（内置 Apple Root CA - G3），以及 ES256 促销优惠签名（[liveops](liveops.md)），无客户端或 Google 依赖（适用于中国大陆 iOS App Store 发行）。 |
-| `pkg/online/storeverify/wechatpay` | 可用 | 纯服务端的微信小游戏虚拟支付订单签名、支持安全模式解密的推送 URL 端点，以及按 `OutTradeNo` 只发货一次的道具发货推送处理（[liveops](liveops.md)），无客户端或 Google 依赖。 |
+| `pkg/online/storeverify/wechatpay` | 可用 | 纯服务端的微信小游戏虚拟支付订单签名、支持安全模式解密的推送 URL 端点，以及按 `OutTradeNo` 只发货一次的道具发货推送处理，附内存、SQLite 与 Postgres 发货存储（[liveops](liveops.md)），无客户端或 Google 依赖。 |
 | `pkg/online/wsclient` | 可用 | 原生与浏览器 `js/wasm` 通用的纯 Go RFC 6455 WebSocket 客户端，无 Google 依赖（小程序暂不可用，见 [nsgo#1505](https://github.com/nsgo-dev/nsgo/issues/1505)）。 |
 
 ### 自部署替代组合

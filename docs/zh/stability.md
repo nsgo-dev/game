@@ -215,6 +215,10 @@
 | `game/pkg/online/steamworks` | 实验性 | [steamworks](steamworks.md) |
 | `game/pkg/online/storeverify` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/storeverify/wechatpay` | 实验性 | [liveops](liveops.md) |
+| `game/pkg/online/storeverify/wechatpay/pgstore` | 实验性 | [liveops](liveops.md) |
+| `game/pkg/online/storeverify/wechatpay/sqlitestore` | 实验性 | [liveops](liveops.md) |
+| `game/pkg/online/storeverify/wechatpay/sqlstore` | 实验性 | [liveops](liveops.md) |
+| `game/pkg/online/storeverify/wechatpay/storetest` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/wsclient` | 实验性 | [wsclient](wsclient.md) |
 | `game/pkg/particles` | 实验性 | [particles](particles.md) |
 | `game/pkg/pathfind` | 稳定 | [pathfind](pathfind.md) |

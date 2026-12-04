@@ -379,13 +379,14 @@ var formatVersions = map[string]string{
 	"worldmap.Version":                              "worldmap",
 
 	// Store schemas, versioned in the database rather than in a file.
-	"online/leaderboard/selfhost/sqlstore.SchemaVersion": "",
-	"online/liveops/analytics/pgstore.SchemaVersion":     "",
-	"online/realtime/sqlstore.SchemaVersion":             "",
-	"online/liveops/remoteconfig.ServerResponseVersion":  "",
-	"online/realtime.ProtocolVersion":                    "",
-	"online/social.ConfigVersion":                        "online/social",
-	"online/social/sqlstore.SchemaVersion":               "",
+	"online/leaderboard/selfhost/sqlstore.SchemaVersion":  "",
+	"online/liveops/analytics/pgstore.SchemaVersion":      "",
+	"online/realtime/sqlstore.SchemaVersion":              "",
+	"online/liveops/remoteconfig.ServerResponseVersion":   "",
+	"online/realtime.ProtocolVersion":                     "",
+	"online/social.ConfigVersion":                         "online/social",
+	"online/social/sqlstore.SchemaVersion":                "",
+	"online/storeverify/wechatpay/sqlstore.SchemaVersion": "",
 }
 
 // notFormatVersions are the version constants formatVersions maps to no entry, each with the reason.
@@ -420,12 +421,13 @@ var notFormatVersions = map[string]string{
 	"sceneformat.StreamStateVersion":                "the version of streamed-scene data-layer and object-override save snapshots written by Streamer.Snapshot rather than a hand-authored file format; docs/en/scene.md documents it",
 
 	// Store schemas, versioned in the database rather than in a file.
-	"online/leaderboard/selfhost/sqlstore.SchemaVersion": "the version of the leaderboard's SQLite or PostgreSQL schema, which lives in the database",
-	"online/realtime/sqlstore.SchemaVersion":             "the version of the realtime notification SQLite or PostgreSQL schema, which lives in the database",
-	"online/liveops/remoteconfig.ServerResponseVersion":  "the version of the GET /v1/config JSON response on the wire rather than a file format; docs/en/liveops.md documents it",
-	"online/realtime.ProtocolVersion":                    "the version of the realtime WebSocket JSON envelope on the wire rather than a file format; docs/en/social.md documents it",
-	"online/liveops/analytics/pgstore.SchemaVersion":     "the version of the analytics PostgreSQL schema, which lives in the database",
-	"online/social/sqlstore.SchemaVersion":               "the version of the social SQLite or PostgreSQL schema, which lives in the database",
+	"online/leaderboard/selfhost/sqlstore.SchemaVersion":  "the version of the leaderboard's SQLite or PostgreSQL schema, which lives in the database",
+	"online/realtime/sqlstore.SchemaVersion":              "the version of the realtime notification SQLite or PostgreSQL schema, which lives in the database",
+	"online/storeverify/wechatpay/sqlstore.SchemaVersion": "the version of the WeChat payment delivery SQLite or PostgreSQL schema, which lives in the database",
+	"online/liveops/remoteconfig.ServerResponseVersion":   "the version of the GET /v1/config JSON response on the wire rather than a file format; docs/en/liveops.md documents it",
+	"online/realtime.ProtocolVersion":                     "the version of the realtime WebSocket JSON envelope on the wire rather than a file format; docs/en/social.md documents it",
+	"online/liveops/analytics/pgstore.SchemaVersion":      "the version of the analytics PostgreSQL schema, which lives in the database",
+	"online/social/sqlstore.SchemaVersion":                "the version of the social SQLite or PostgreSQL schema, which lives in the database",
 }
 
 // readStrict loads data as a T, refusing unknown fields and trailing data, for a type whose own UnmarshalJSON is the format's reader or that a save slot holds as it is.

@@ -171,6 +171,12 @@ type DeliveryStore interface {
 	Put(ctx context.Context, outTradeNo string, payload []byte) error
 }
 
+// DeliveryLocker is implemented by a DeliveryStore that several server processes share and that can serialize the handling of one OutTradeNo across them, as the Postgres store does. When Handler.Store implements it, Handle holds the lock around checking, delivering and recording an order, so a retry another process receives waits for the first delivery and then finds it recorded.
+type DeliveryLocker interface {
+	// Lock blocks until no other holder has outTradeNo locked, or ctx ends, and returns the function that releases the lock.
+	Lock(ctx context.Context, outTradeNo string) (unlock func(), err error)
+}
+
 // MemoryStore is an in-process DeliveryStore for tests and single-process servers that can afford to forget deliveries on restart.
 type MemoryStore struct {
 	mu     sync.Mutex
@@ -200,7 +206,7 @@ func (s *MemoryStore) Put(_ context.Context, outTradeNo string, payload []byte) 
 
 // Handler verifies goods delivery notifications and calls Deliver once per OutTradeNo. Retries of a delivered order, including ones that arrive while the first is still being delivered in the same process, return nil without calling Deliver. A Deliver error is not recorded, so the platform's next retry delivers again.
 //
-// Several server processes sharing one durable store can still race between Get and Put; there Deliver itself must be idempotent on OutTradeNo, for example by granting in the same database transaction that records the order.
+// Several server processes sharing one durable store can race between Get and Put unless the store implements DeliveryLocker, as the Postgres store does; with a store that does not, Deliver itself must be idempotent on OutTradeNo, for example by granting in the same database transaction that records the order.
 //
 // A Handler must not be copied after first use.
 type Handler struct {
@@ -246,6 +252,13 @@ func (h *Handler) Handle(ctx context.Context, event, payload, payEventSig string
 
 	unlock := h.lock(d.OutTradeNo)
 	defer unlock()
+	if l, ok := h.Store.(DeliveryLocker); ok {
+		release, err := l.Lock(ctx, d.OutTradeNo)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	if _, ok, err := h.Store.Get(ctx, d.OutTradeNo); err != nil {
 		return err
 	} else if ok {

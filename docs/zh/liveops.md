@@ -649,7 +649,11 @@ http.Handle("/wechat/push", &wechatpay.Endpoint{
 })
 ```
 
-`MemoryStore` 在重启后会忘记已发货的订单；不使用持久存储的服务器，以及共用同一存储的多个进程，必须让 `Deliver` 自身对 `OutTradeNo` 幂等，例如在记录订单的同一个数据库事务中发放道具。SQLite 与 Postgres 存储、用于对账的订单查询、客户端的 `Purchases` 模式以及未成年人保护错误 `-15009` 的映射尚未提供（[#1740](https://github.com/nsgo-dev/game/issues/1740)）。
+`MemoryStore` 在重启后会忘记已发货的订单，因此重启后到达的重试会再次发货。服务器可以用 `wechatpay/sqlitestore`（`sqlitestore.Open(ctx, path)`，适合单个服务器进程）或 `wechatpay/pgstore`（`pgstore.Open(ctx, dsn)`，适合共用一个 Postgres 数据库的多个进程）把它们保存在数据库中；两者都返回 `wechatpay/sqlstore.Store`，其 `wechatpay_deliveries` 表保存每个订单的原始 `Payload` 和发货时间。Postgres 存储同时是 `DeliveryLocker`：`Handle` 在检查、发货和记录订单期间持有该订单的事务级咨询锁，因此另一个进程收到的重试会等待，随后发现订单已发货。使用不是 `DeliveryLocker` 的存储时，多个进程必须让 `Deliver` 自身对 `OutTradeNo` 幂等，例如在记录订单的同一个数据库事务中发放道具。游戏自己实现的存储可以用 `wechatpay/storetest` 检查：`Run` 检查 `DeliveryStore` 契约，`RunShared` 检查多个进程共用的存储。
+
+订单在 `Deliver` 返回之后才被记录，因此两者之间发生崩溃或写入失败时，下一次重试会再次发货；发放绝不能重复的游戏，无论使用哪种存储，都应让 `Deliver` 对 `OutTradeNo` 幂等。
+
+用于对账的订单查询、客户端的 `Purchases` 模式以及未成年人保护错误 `-15009` 的映射尚未提供（[#1740](https://github.com/nsgo-dev/game/issues/1740)）。
 
 ## 本地提醒
 
