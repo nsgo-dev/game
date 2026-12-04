@@ -441,6 +441,18 @@ func Perspective(fovY, aspect, near, far float32) Mat4 {
 	return PerspectiveZO(fovY, aspect, near, far)
 }
 
+// PerspectiveOffCenterZO builds a right-handed asymmetric perspective projection with zero-to-one depth.
+func PerspectiveOffCenterZO(left, right, bottom, top, near, far float32) Mat4 {
+	invW, invH := 1/(right-left), 1/(top-bottom)
+	invNF := 1 / (far - near)
+	return Mat4{2 * near * invW, 0, 0, 0, 0, 2 * near * invH, 0, 0, (right + left) * invW, (top + bottom) * invH, -far * invNF, -1, 0, 0, -far * near * invNF, 0}
+}
+
+// PerspectiveOffCenter is the default asymmetric perspective projection.
+func PerspectiveOffCenter(left, right, bottom, top, near, far float32) Mat4 {
+	return PerspectiveOffCenterZO(left, right, bottom, top, near, far)
+}
+
 // PerspectiveZO returns a right-handed perspective projection matrix for
 // zero-to-one NDC depth [0, 1] (WebGPU, Metal, Vulkan, D3D).
 func PerspectiveZO(fovY, aspect, near, far float32) Mat4 {

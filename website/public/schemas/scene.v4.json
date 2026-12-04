@@ -465,6 +465,36 @@
           "maximum": 3.4028234663852886e+38,
           "exclusiveMaximum": 180
         },
+        "focalLength": {
+          "description": "FocalLength is an authored lens in millimetres, mutually exclusive with FOV.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "sensorWidth": {
+          "description": "SensorWidth and SensorHeight are millimetres used with FocalLength.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "sensorHeight": {
+          "description": "SensorWidth and SensorHeight are millimetres used with FocalLength.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "sensorFit": {
+          "description": "SensorFit selects Blender-compatible lens fitting.",
+          "type": "string",
+          "enum": [
+            "auto",
+            "horizontal",
+            "vertical"
+          ]
+        },
         "orthoHeight": {
           "description": "OrthoHeight is an orthographic camera's full vertical world height; nil defaults to 10. Must be finite and positive; refused on perspective cameras.",
           "type": "number",
@@ -480,6 +510,18 @@
         },
         "far": {
           "description": "Far is the far clip plane distance; nil defaults to 1000. Must be finite and greater than near.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "shiftX": {
+          "description": "ShiftX and ShiftY slide the perspective or orthographic window as a fraction of the larger frame dimension.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "shiftY": {
+          "description": "ShiftX and ShiftY slide the perspective or orthographic window as a fraction of the larger frame dimension.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38

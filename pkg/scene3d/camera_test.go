@@ -120,6 +120,22 @@ func TestProjectionLerpFromDefaults(t *testing.T) {
 	}
 }
 
+func TestProjectionLensShift(t *testing.T) {
+	p := scene3d.PerspectiveProjection(math3d.DegToRad(60), 1, 0.1, 100)
+	if got, want := p.Matrix(), math3d.Perspective(p.FOVY, p.Aspect, p.Near, p.Far); got != want {
+		t.Fatalf("zero shift changed matrix")
+	}
+	p.ShiftY = 0.25
+	if got := p.Matrix(); got[9] == 0 {
+		t.Fatal("shifted perspective has no vertical offset")
+	}
+	q := scene3d.PerspectiveProjection(math3d.DegToRad(60), 1, 0.1, 100)
+	q.ShiftY = 0.5
+	if got := p.Lerp(q, 0.5).ShiftY; !math3d.ApproxEqual(got, 0.375, eps) {
+		t.Fatalf("lerp shift = %v, want 0.375", got)
+	}
+}
+
 func projApprox(a, b scene3d.Projection) bool {
 	return a.Kind == b.Kind && math3d.ApproxEqual(a.FOVY, b.FOVY, eps) && math3d.ApproxEqual(a.OrthoHeight, b.OrthoHeight, eps) &&
 		math3d.ApproxEqual(a.Aspect, b.Aspect, eps) && math3d.ApproxEqual(a.Near, b.Near, eps) && math3d.ApproxEqual(a.Far, b.Far, eps)

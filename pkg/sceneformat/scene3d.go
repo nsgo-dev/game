@@ -2,11 +2,13 @@ package sceneformat
 
 import (
 	"fmt"
+	"math"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -243,12 +245,22 @@ type Camera3DDoc struct {
 	Projection ProjectionKind `yaml:"projection,omitempty" schema:"enum=perspective|orthographic"`
 	// FOV is a perspective camera's vertical field of view in degrees, in (0, 180); nil defaults to 60. Refused on orthographic cameras.
 	FOV *float32 `yaml:"fov,omitempty" schema:"exclusiveMinimum=0,exclusiveMaximum=180"`
+	// FocalLength is an authored lens in millimetres, mutually exclusive with FOV.
+	FocalLength *float32 `yaml:"focalLength,omitempty" schema:"exclusiveMinimum=0"`
+	// SensorWidth and SensorHeight are millimetres used with FocalLength.
+	SensorWidth  *float32 `yaml:"sensorWidth,omitempty" schema:"exclusiveMinimum=0"`
+	SensorHeight *float32 `yaml:"sensorHeight,omitempty" schema:"exclusiveMinimum=0"`
+	// SensorFit selects Blender-compatible lens fitting.
+	SensorFit scene3d.SensorFit `yaml:"sensorFit,omitempty" schema:"enum=auto|horizontal|vertical"`
 	// OrthoHeight is an orthographic camera's full vertical world height; nil defaults to 10. Must be finite and positive; refused on perspective cameras.
 	OrthoHeight *float32 `yaml:"orthoHeight,omitempty" schema:"exclusiveMinimum=0"`
 	// Near is the near clip plane distance; nil defaults to 0.1. Must be finite and positive for perspective cameras, and finite for orthographic cameras.
 	Near *float32 `yaml:"near,omitempty"`
 	// Far is the far clip plane distance; nil defaults to 1000. Must be finite and greater than near.
 	Far *float32 `yaml:"far,omitempty"`
+	// ShiftX and ShiftY slide the perspective or orthographic window as a fraction of the larger frame dimension.
+	ShiftX *float32 `yaml:"shiftX,omitempty"`
+	ShiftY *float32 `yaml:"shiftY,omitempty"`
 	// Current marks this camera as the scene's active 3D camera. At most one camera in a scene may be current; when none is marked, the first 3D camera in document order is used.
 	Current bool `yaml:"current,omitempty"`
 	// DOF optionally configures depth of field for this camera; nil leaves it disabled.
@@ -269,6 +281,21 @@ func (c *Camera3DDoc) EffectiveFOV() float32 {
 		return 60
 	}
 	return *c.FOV
+}
+
+// FOVYDegrees resolves the perspective lens for a viewport aspect ratio.
+func (c *Camera3DDoc) FOVYDegrees(aspect float32) float32 {
+	if c != nil && c.FocalLength != nil {
+		width, height := float32(36), float32(24)
+		if c.SensorWidth != nil {
+			width = *c.SensorWidth
+		}
+		if c.SensorHeight != nil {
+			height = *c.SensorHeight
+		}
+		return scene3d.FOVYFromFocalLength(*c.FocalLength, width, height, aspect, c.SensorFit) * 180 / float32(math.Pi)
+	}
+	return c.EffectiveFOV()
 }
 
 // EffectiveOrthoHeight returns an orthographic camera's full vertical world height, defaulting to 10 when nil.
@@ -295,6 +322,22 @@ func (c *Camera3DDoc) EffectiveFar() float32 {
 	return *c.Far
 }
 
+// EffectiveShiftX returns the horizontal lens shift, defaulting to zero.
+func (c *Camera3DDoc) EffectiveShiftX() float32 {
+	if c == nil || c.ShiftX == nil {
+		return 0
+	}
+	return *c.ShiftX
+}
+
+// EffectiveShiftY returns the vertical lens shift, defaulting to zero.
+func (c *Camera3DDoc) EffectiveShiftY() float32 {
+	if c == nil || c.ShiftY == nil {
+		return 0
+	}
+	return *c.ShiftY
+}
+
 // Clone returns a deep copy of c, or nil when c is nil.
 func (c *Camera3DDoc) Clone() *Camera3DDoc {
 	if c == nil {
@@ -302,9 +345,14 @@ func (c *Camera3DDoc) Clone() *Camera3DDoc {
 	}
 	out := *c
 	out.FOV = clonePtr(c.FOV)
+	out.FocalLength = clonePtr(c.FocalLength)
+	out.SensorWidth = clonePtr(c.SensorWidth)
+	out.SensorHeight = clonePtr(c.SensorHeight)
 	out.OrthoHeight = clonePtr(c.OrthoHeight)
 	out.Near = clonePtr(c.Near)
 	out.Far = clonePtr(c.Far)
+	out.ShiftX = clonePtr(c.ShiftX)
+	out.ShiftY = clonePtr(c.ShiftY)
 	if c.DOF != nil {
 		dof := *c.DOF
 		out.DOF = &dof
@@ -1091,10 +1139,35 @@ func validateCamera3D(version int, p []string, where string, c *Camera3DDoc) err
 		if c.OrthoHeight != nil {
 			return fieldErr(at(cp, "orthoHeight"), "sceneformat: %s perspective camera cannot set orthoHeight", where)
 		}
+		if c.FocalLength != nil && (!isFinite(*c.FocalLength) || *c.FocalLength <= 0) {
+			return fieldErr(at(cp, "focalLength"), "sceneformat: %s camera focalLength %v must be finite and positive", where, *c.FocalLength)
+		}
+		if c.FOV != nil && c.FocalLength != nil {
+			return fieldErr(at(cp, "focalLength"), "sceneformat: %s camera cannot set focalLength together with fov", where)
+		}
+		if c.FocalLength == nil && (c.SensorWidth != nil || c.SensorHeight != nil || c.SensorFit != "") {
+			return fieldErr(at(cp, "focalLength"), "sceneformat: %s camera sensor fields require focalLength", where)
+		}
+		for _, sensor := range []struct {
+			name  string
+			value *float32
+		}{{"sensorWidth", c.SensorWidth}, {"sensorHeight", c.SensorHeight}} {
+			if sensor.value != nil && (!isFinite(*sensor.value) || *sensor.value <= 0) {
+				return fieldErr(at(cp, sensor.name), "sceneformat: %s camera %s %v must be finite and positive", where, sensor.name, *sensor.value)
+			}
+		}
+		switch c.SensorFit {
+		case "", scene3d.SensorFitAuto, scene3d.SensorFitHorizontal, scene3d.SensorFitVertical:
+		default:
+			return fieldErr(at(cp, "sensorFit"), "sceneformat: %s camera sensorFit %q is invalid", where, c.SensorFit)
+		}
 		if c.Near != nil && (!isFinite(*c.Near) || *c.Near <= 0) {
 			return fieldErr(at(cp, "near"), "sceneformat: %s perspective camera near %v must be finite and positive", where, *c.Near)
 		}
 	} else {
+		if c.FocalLength != nil || c.SensorWidth != nil || c.SensorHeight != nil || c.SensorFit != "" {
+			return fieldErr(at(cp, "focalLength"), "sceneformat: %s orthographic camera cannot set focal length or sensor fields", where)
+		}
 		if c.OrthoHeight != nil && (!isFinite(*c.OrthoHeight) || *c.OrthoHeight <= 0) {
 			return fieldErr(at(cp, "orthoHeight"), "sceneformat: %s camera orthoHeight %v must be finite and positive", where, *c.OrthoHeight)
 		}
@@ -1107,6 +1180,12 @@ func validateCamera3D(version int, p []string, where string, c *Camera3DDoc) err
 	}
 	if c.Far != nil && !isFinite(*c.Far) {
 		return fieldErr(at(cp, "far"), "sceneformat: %s camera far must be finite", where)
+	}
+	if c.ShiftX != nil && !isFinite(*c.ShiftX) {
+		return fieldErr(at(cp, "shiftX"), "sceneformat: %s camera shiftX must be finite", where)
+	}
+	if c.ShiftY != nil && !isFinite(*c.ShiftY) {
+		return fieldErr(at(cp, "shiftY"), "sceneformat: %s camera shiftY must be finite", where)
 	}
 	if c.EffectiveFar() <= c.EffectiveNear() {
 		return fieldErr(at(cp, "far"), "sceneformat: %s camera far %v must be greater than near %v", where, c.EffectiveFar(), c.EffectiveNear())
