@@ -268,10 +268,13 @@ func TestLocateYAMLFieldsOnDiagnosticLine(t *testing.T) {
 		Name   string    `yaml:"name"`
 		Target []float64 `yaml:"target"`
 		Pole   []float64 `yaml:"pole"`
+		Count  int       `yaml:"count"`
+		Pts    []int     `yaml:"pts"`
 	}
 	type doc struct {
-		Spin []spin `yaml:"spin"`
-		IK   []ik   `yaml:"ik"`
+		Spin []spin         `yaml:"spin"`
+		IK   []ik           `yaml:"ik"`
+		M    map[string]int `yaml:"m"`
 	}
 	decode := func(data string) error {
 		var got doc
@@ -286,6 +289,11 @@ func TestLocateYAMLFieldsOnDiagnosticLine(t *testing.T) {
 		{"unknown block key", "spin:\n  - axs: [0, 0, 1]\n", "spin[0].axs", 2, 5},
 		{"wrong flow value", "ik:\n  - {name: a, target: {x: 1}, pole: [0, 1, 0]}\n", "ik[0].target", 2, 15},
 		{"unknown flow key", "ik:\n  - {name: a, nam: b, pole: [0, 1, 0]}\n", "ik[0].nam", 2, 15},
+		{"wrong flow scalar", "ik:\n  - {name: a, count: abc}\n", "ik[0].count", 2, 15},
+		{"wrong flow scalar shortened", "ik:\n  - {name: abcdefghijkl, count: zyxwvutsrqpo}\n", "ik[0].count", 2, 26},
+		{"wrong flow sequence item", "ik:\n  - {name: a, pts: [1, x]}\n", "ik[0].pts[1]", 2, 24},
+		{"duplicate flow key", "ik:\n  - {name: a, name: b}\n", "ik[0].name", 2, 15},
+		{"duplicate escaped key", "m:\n  \"a\\tb\": 1\n  \"a\\tb\": 2\n", loaderr.Path("m", "a\tb"), 3, 3},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

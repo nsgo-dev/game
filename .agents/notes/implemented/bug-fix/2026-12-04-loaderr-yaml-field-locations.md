@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`fromYAMLMessage` resolves unknown-field and duplicate-key messages by matching their key name on the diagnostic line. For YAML type errors it walks the parsed node tree and selects the shallowest mapping value on that line whose YAML tag matches the reported kind, falling back to the existing deepest-value lookup when no matching key exists. Columns continue to come from `FindField`, so they point at the selected mapping key.
+`fromYAMLMessage` resolves unknown-field and duplicate-key messages by matching their key name on the diagnostic line. yaml.v3 writes a duplicate key with `%#v`, so the key is read back with `strconv.Unquote` before matching, and a duplicate whose original shares the line resolves to the last key of that name, the redefinition the message is about. For YAML type errors on a scalar, the decoder quotes the offending value (shortened to its first 7 bytes and `...` past 10 bytes), so the lookup selects the one scalar on the line with the reported tag and that value, including sequence items such as `pts[1]`. Matching the tag alone is not enough: every scalar in a flow mapping has the same tag at the same depth, and the first key would always win. For mapping and sequence kinds, which carry no value, it selects the shallowest keyed value on the line whose tag matches. Every branch falls back to the deepest-value lookup when nothing matches or several scalars do. Columns come from `FindField`, except for the matched key of an unknown-field or duplicate-key message, whose own column is used because `FindField` cannot tell two keys with the same path apart.
 
 ## Alternatives considered
 
@@ -17,4 +17,4 @@ Status: implemented
 
 ## Consequences
 
-Unknown and duplicate keys now retain their exact path in block and flow mappings. Type errors in flow mappings select the key whose value has the reported YAML kind. Existing fallback behavior remains for diagnostics without a matching AST value. Regression tests cover all three issue reproductions and existing loaderr decode cases.
+Unknown and duplicate keys now retain their exact path in block and flow mappings. Type errors in flow mappings select the key whose value has the reported YAML kind and, for scalars, the reported value. Existing fallback behavior remains for diagnostics without a matching AST value. Regression tests cover all three issue reproductions and existing loaderr decode cases.

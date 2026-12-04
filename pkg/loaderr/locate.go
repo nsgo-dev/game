@@ -137,40 +137,41 @@ func fieldAt(data []byte, line int) string {
 	return formatPath(found)
 }
 
-// fieldAtKey returns the path of a mapping value whose key is key and that
-// starts on line. Mapping values are reported at their key's position, so this
-// selects the key named by YAML's unknown-field and duplicate-key diagnostics
-// instead of the deepest scalar nested in its value.
-func fieldAtKey(data []byte, line int, key string) string {
+// fieldAtKey returns the path and column of a mapping value whose key is key and that starts on line. Mapping values are reported at their key's position, so this selects the key named by YAML's unknown-field and duplicate-key diagnostics instead of the deepest scalar nested in its value. With last set it returns the last such key on line, the redefinition a duplicate-key diagnostic is about when both keys share a line. It returns "" and 0 when there is none.
+func fieldAtKey(data []byte, line int, key string, last bool) (string, int) {
 	var found string
-	walk(data, func(path []segment, l, _ int) bool {
+	var column int
+	walk(data, func(path []segment, l, c int) bool {
 		if l == line && len(path) > 0 {
-			last := path[len(path)-1]
-			if !last.isIndex && last.key == key {
-				found = formatPath(path)
-				return false
+			if seg := path[len(path)-1]; !seg.isIndex && seg.key == key {
+				found, column = formatPath(path), c
+				return last
 			}
 		}
-		return l <= line || found == ""
+		return l <= line
 	})
-	return found
+	return found, column
 }
 
-// fieldAtYAMLKind returns the shallowest YAML value of kind that starts on
-// line. Type errors in flow mappings put every key on one line, so matching the
-// reported YAML kind avoids selecting an unrelated earlier key.
-func fieldAtYAMLKind(data []byte, line int, kind string) string {
+// fieldAtYAMLKind returns the path of the YAML value of kind that a type error on line is about. With val, the value as the decoder quotes it, it is the one scalar of kind whose own line is line and whose value matches val, or "" when none or several match. Without val (mappings and sequences) it is the shallowest keyed value of kind on line: type errors in flow mappings put every key on one line, so matching the reported kind avoids selecting an unrelated earlier key.
+func fieldAtYAMLKind(data []byte, line int, kind, val string) string {
 	var doc yaml.Node
 	if yaml.Unmarshal(data, &doc) != nil {
 		return ""
 	}
 	bestDepth := -1
 	var best string
+	matches := 0
 	var path []segment
-	var node func(*yaml.Node, int, int) bool
-	node = func(n *yaml.Node, l, c int) bool {
-		if n.Kind != yaml.DocumentNode && l == line && len(path) > 0 && !path[len(path)-1].isIndex && n.ShortTag() == kind {
-			if bestDepth < 0 || len(path) < bestDepth {
+	var node func(*yaml.Node, int)
+	node = func(n *yaml.Node, l int) {
+		if n.Kind != yaml.DocumentNode && len(path) > 0 && n.ShortTag() == kind {
+			if val != "" {
+				if n.Kind == yaml.ScalarNode && n.Line == line && yamlValueMatches(n.Value, val) {
+					matches++
+					best = formatPath(path)
+				}
+			} else if l == line && !path[len(path)-1].isIndex && (bestDepth < 0 || len(path) < bestDepth) {
 				bestDepth = len(path)
 				best = formatPath(path)
 			}
@@ -178,32 +179,37 @@ func fieldAtYAMLKind(data []byte, line int, kind string) string {
 		switch n.Kind {
 		case yaml.DocumentNode:
 			for _, child := range n.Content {
-				if !node(child, child.Line, child.Column) {
-					return false
-				}
+				node(child, child.Line)
 			}
 		case yaml.MappingNode:
 			for i := 0; i+1 < len(n.Content); i += 2 {
 				k, v := n.Content[i], n.Content[i+1]
 				path = append(path, segment{key: k.Value})
-				if !node(v, k.Line, k.Column) {
-					return false
-				}
+				node(v, k.Line)
 				path = path[:len(path)-1]
 			}
 		case yaml.SequenceNode:
 			for i, v := range n.Content {
 				path = append(path, segment{index: i, isIndex: true})
-				if !node(v, v.Line, v.Column) {
-					return false
-				}
+				node(v, v.Line)
 				path = path[:len(path)-1]
 			}
 		}
-		return true
 	}
-	node(&doc, doc.Line, doc.Column)
+	node(&doc, doc.Line)
+	if val != "" && matches != 1 {
+		return ""
+	}
 	return best
+}
+
+// yamlValueMatches reports whether value is the scalar yaml.v3 quotes as val in a type error. The decoder shortens a value longer than 10 bytes to its first 7 bytes followed by "...".
+func yamlValueMatches(value, val string) bool {
+	if len(value) > 10 {
+		prefix, ok := strings.CutSuffix(val, "...")
+		return ok && len(prefix) == 7 && strings.HasPrefix(value, prefix)
+	}
+	return value == val
 }
 
 // findKey returns the position of the mapping key named key in data when data has exactly one key of that name. When it has none, or several and so the one meant is not known, it returns 0, 0 and "".
@@ -464,10 +470,12 @@ func matchYAMLDuplicate(problem string) (string, bool) {
 	} else {
 		return "", false
 	}
-	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-		return s[1 : len(s)-1], true
+	// yaml.v3 writes the key with %#v, a Go-quoted string.
+	key, err := strconv.Unquote(s)
+	if err != nil {
+		return "", false
 	}
-	return s, s != ""
+	return key, true
 }
 
 func matchYAMLCannot(problem string) (kind, val, target string, ok bool) {
@@ -621,14 +629,22 @@ func fromYAMLMessage(msg string, data []byte, err error) *Error {
 		line = n
 	}
 	e := &Error{Line: line, Err: err}
+	// keyColumn is the column of the key a diagnostic names, which FindField cannot tell apart from an earlier key with the same path.
+	keyColumn := 0
 	if name, ok := matchYAMLNotFound(problem); ok {
 		e.Problem = fmt.Sprintf("unknown field %q", name)
 		e.Fix = FixUnknownField
-		e.Field = fieldAtKey(data, line, name)
+		e.Field, keyColumn = fieldAtKey(data, line, name, false)
+		if e.Field == "" {
+			e.Field = fieldAt(data, line)
+		}
 	} else if name, ok := matchYAMLDuplicate(problem); ok {
 		e.Problem = problem
 		e.Fix = FixDuplicateKey
-		e.Field = fieldAtKey(data, line, name)
+		e.Field, keyColumn = fieldAtKey(data, line, name, true)
+		if e.Field == "" {
+			e.Field = fieldAt(data, line)
+		}
 	} else if kind, val, target, ok := matchYAMLCannot(problem); ok {
 		if val != "" {
 			e.Problem = fmt.Sprintf("cannot use %s `%s` here", kind, val)
@@ -637,7 +653,7 @@ func fromYAMLMessage(msg string, data []byte, err error) *Error {
 		}
 		e.Expected = target
 		e.Fix = FixType
-		e.Field = fieldAtYAMLKind(data, line, kind)
+		e.Field = fieldAtYAMLKind(data, line, kind, val)
 		if e.Field == "" {
 			e.Field = fieldAt(data, line)
 		}
@@ -645,7 +661,9 @@ func fromYAMLMessage(msg string, data []byte, err error) *Error {
 		e.Problem = "invalid YAML: " + problem
 		e.Fix = FixSyntax
 	}
-	if e.Field != "" {
+	if keyColumn > 0 {
+		e.Column = keyColumn
+	} else if e.Field != "" {
 		if _, c := FindField(data, e.Field); c > 0 {
 			e.Column = c
 		}
