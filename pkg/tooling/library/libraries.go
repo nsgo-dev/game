@@ -37,6 +37,7 @@ type AmbiguousError struct {
 	Locations []string
 }
 
+// Error names the kind and name looked up and the libraries that list it.
 func (e *AmbiguousError) Error() string {
 	return fmt.Sprintf("library: %s %q is listed by %d libraries (%s); name the one to use", e.Kind, e.Name, len(e.Locations), strings.Join(e.Locations, ", "))
 }
