@@ -1,0 +1,74 @@
+version: 1
+board:
+  width: 7
+  height: 9
+energy:
+  max: 30
+  refill: 2m0s
+start:
+  - x: 2
+    "y": 4
+    chain: basket
+    tier: basket
+  - x: 4
+    "y": 4
+    chain: mill
+    tier: mill
+  - x: 1
+    "y": 3
+    chain: flower
+    tier: seed
+  - x: 2
+    "y": 3
+    chain: flower
+    tier: seed
+  - x: 4
+    "y": 3
+    chain: bread
+    tier: grain
+  - x: 5
+    "y": 5
+    chain: tea
+    tier: leaf
+levels:
+  - level: 2
+    xp: 12
+    unlock:
+      - x: 0
+        "y": 7
+        width: 7
+        height: 1
+    energy: 10
+  - level: 3
+    xp: 32
+    unlock:
+      - x: 0
+        "y": 1
+        width: 7
+        height: 1
+    energy: 10
+  - level: 4
+    xp: 60
+    unlock:
+      - x: 0
+        "y": 8
+        width: 7
+        height: 1
+    energy: 15
+    items:
+      - chain: basket
+        tier: basket
+  - level: 5
+    xp: 100
+    unlock:
+      - x: 0
+        "y": 0
+        width: 7
+        height: 1
+    energy: 15
+    items:
+      - chain: mill
+        tier: mill
+  - level: 6
+    xp: 160
+    energy: 20

@@ -42,6 +42,7 @@ var defaultTemplateTitles = map[string]bool{
 	"tap2d":            true,
 	"hearthkeeper":     true,
 	"gem garden":       true,
+	"market garden":    true,
 	"suit ladders":     true,
 	"lantern crossing": true,
 	"bramble gate":     true,

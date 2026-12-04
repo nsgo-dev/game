@@ -28,6 +28,7 @@ use (
 	./template/fps3d
 	./template/idle
 	./template/match3
+	./template/merge2d
 	./template/tap2d
 	./template/platformer2d
 	./template/puzzle2d

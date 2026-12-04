@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
+version: 1
+basis: assumption
+pitch: 'A merge game: drag equal items together up three chains, tap generators for new items with energy that refills while the game is closed, and fill orders for coins and XP that open more of the board'
+genre: [merge, puzzle, casual]
+platforms: [desktop, web, mobile]
+artDirection: Placeholder art that is easy to replace with the game's own.
+toneAndAudio: Clear, readable feedback for every action, with room for the game's own sound direction.
+feel:
+  basis: assumption
+  summary: No measured targets yet; the tests play a merge, an order and running out of energy by touch, the mouse, the keyboard and a controller.

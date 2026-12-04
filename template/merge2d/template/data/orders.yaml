@@ -1,0 +1,119 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/mergeorders.v1.json
+version: 1
+orders:
+  - id: first-sprout
+    level: 1
+    items:
+      - chain: flower
+        tier: sprout
+        count: 1
+    coins: 5
+    xp: 4
+  - id: flour-sack
+    level: 1
+    items:
+      - chain: bread
+        tier: flour
+        count: 1
+    coins: 5
+    xp: 4
+  - id: green-tea
+    level: 1
+    items:
+      - chain: tea
+        tier: sprig
+        count: 1
+    coins: 5
+    xp: 4
+  - id: little-posy
+    level: 1
+    items:
+      - chain: flower
+        tier: bud
+        count: 1
+    coins: 10
+    xp: 6
+  - id: bread-dough
+    level: 1
+    items:
+      - chain: bread
+        tier: dough
+        count: 1
+    coins: 10
+    xp: 6
+  - id: daisy-chain
+    level: 2
+    items:
+      - chain: flower
+        tier: daisy
+        count: 1
+      - chain: flower
+        tier: sprout
+        count: 2
+    coins: 25
+    xp: 10
+  - id: morning-rolls
+    level: 2
+    items:
+      - chain: bread
+        tier: roll
+        count: 1
+      - chain: tea
+        tier: sachet
+        count: 1
+    coins: 25
+    xp: 10
+  - id: cup-of-tea
+    level: 2
+    items:
+      - chain: tea
+        tier: cup
+        count: 1
+    coins: 20
+    xp: 8
+  - id: tulip-vase
+    level: 3
+    items:
+      - chain: flower
+        tier: tulip
+        count: 1
+    coins: 40
+    xp: 14
+  - id: fresh-loaf
+    level: 3
+    items:
+      - chain: bread
+        tier: loaf
+        count: 1
+    coins: 40
+    xp: 14
+  - id: afternoon-tea
+    level: 4
+    items:
+      - chain: tea
+        tier: teapot
+        count: 1
+      - chain: bread
+        tier: roll
+        count: 2
+    coins: 80
+    xp: 24
+  - id: rose-garden
+    level: 5
+    items:
+      - chain: flower
+        tier: rose
+        count: 1
+      - chain: flower
+        tier: daisy
+        count: 1
+    coins: 120
+    xp: 32
+  - id: harvest-pie
+    level: 5
+    items:
+      - chain: bread
+        tier: pie
+        count: 1
+    coins: 120
+    xp: 32

@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/mergegenerators.v1.json
+version: 1
+generators:
+  - chain: basket
+    tier: basket
+    energy: 1
+    charges: 12
+    recharge: 3m0s
+    outputs:
+      - chain: flower
+        tier: seed
+        weight: 6
+      - chain: flower
+        tier: sprout
+        weight: 1
+      - chain: tea
+        tier: leaf
+        weight: 4
+  - chain: basket
+    tier: hamper
+    energy: 1
+    charges: 18
+    recharge: 2m0s
+    outputs:
+      - chain: flower
+        tier: seed
+        weight: 4
+      - chain: flower
+        tier: sprout
+        weight: 3
+      - chain: flower
+        tier: bud
+        weight: 1
+      - chain: tea
+        tier: leaf
+        weight: 3
+      - chain: tea
+        tier: sprig
+        weight: 2
+  - chain: mill
+    tier: mill
+    energy: 1
+    charges: 12
+    recharge: 3m0s
+    outputs:
+      - chain: bread
+        tier: grain
+        weight: 6
+      - chain: bread
+        tier: flour
+        weight: 1
+  - chain: mill
+    tier: bakery
+    energy: 1
+    charges: 18
+    recharge: 2m0s
+    outputs:
+      - chain: bread
+        tier: grain
+        weight: 4
+      - chain: bread
+        tier: flour
+        weight: 3
+      - chain: bread
+        tier: dough
+        weight: 1

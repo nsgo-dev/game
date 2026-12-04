@@ -25,7 +25,7 @@ A merge game (issue #1527) is mostly data and rules: chains of tiers that two eq
 
 ## Consequences
 
-- The `merge2d` template builds on the package for its view, input, progression and saves; the template itself, a hold area, level curves and region unlock data, liveops hooks and cloud save are not part of the package.
+- The `merge2d` template builds on the package for its view, input, progression and saves (`2026-12-04-merge2d-template-1527.md`); the template itself, a hold area, level curves and region unlock data, liveops hooks and cloud save are not part of the package.
 - `Document.Validate` now returns `*loaderr.Error` values with a field path and fix, so its messages gained those parts.
 - Only the last sale is undoable, and it stays undoable across later moves until the next sale or undo, and it is saved with the board.
 - Verification: `go tool nsgo test ./pkg/mergegame/... ./internal/repocheck` covers the formats' conformance, the page examples, the board rules, refusals that spend nothing, deterministic taps and an energy run-out restored across a simulated absence.

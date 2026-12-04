@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/mergechains.v1.json
+version: 1
+chains:
+  - id: flower
+    tiers:
+      - id: seed
+        value: 1
+      - id: sprout
+        value: 2
+      - id: bud
+        value: 4
+      - id: daisy
+        value: 8
+      - id: tulip
+        value: 15
+      - id: rose
+        value: 30
+      - id: bouquet
+        value: 60
+      - id: garland
+        value: 120
+  - id: bread
+    tiers:
+      - id: grain
+        value: 1
+      - id: flour
+        value: 2
+      - id: dough
+        value: 4
+      - id: roll
+        value: 8
+      - id: loaf
+        value: 15
+      - id: pie
+        value: 30
+      - id: cake
+        value: 60
+      - id: feast
+        value: 120
+  - id: tea
+    tiers:
+      - id: leaf
+        value: 1
+      - id: sprig
+        value: 2
+      - id: sachet
+        value: 4
+      - id: cup
+        value: 8
+      - id: teapot
+        value: 15
+      - id: tray
+        value: 30
+      - id: tea-set
+        value: 60
+      - id: tea-party
+        value: 120
+  - id: basket
+    tiers:
+      - id: basket
+        value: 0
+      - id: hamper
+        value: 0
+  - id: mill
+    tiers:
+      - id: mill
+        value: 0
+      - id: bakery
+        value: 0
