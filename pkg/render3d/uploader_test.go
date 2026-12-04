@@ -1469,11 +1469,31 @@ func TestUploaderNilDeviceAndDeviceLoss(t *testing.T) {
 	}
 }
 
+// uploaderWorkerCreator starts the line that closes the stack of each goroutine NewUploader starts, all of them decode workers, in a runtime.Stack dump. It names the creator rather than workerLoop, as a worker that has not run yet shows only the wrapper of its go statement.
+const uploaderWorkerCreator = "created by github.com/nsgo-dev/game/pkg/render3d.NewUploader "
+
+// uploaderWorkers counts the live goroutines running an Uploader's decode worker. Unlike runtime.NumGoroutine, it ignores the goroutines of the runtime, the test framework, the GPU renderer and earlier tests, which come and go on their own schedule.
+func uploaderWorkers() int {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	count := 0
+	for line := range bytes.Lines(buf) {
+		if bytes.HasPrefix(line, []byte(uploaderWorkerCreator)) {
+			count++
+		}
+	}
+	return count
+}
+
 func TestUploaderScopeDisposalAndZeroGoroutineLeaks(t *testing.T) {
-	// Settle any transient runtime goroutines before measuring baseline.
-	runtime.GC()
-	time.Sleep(10 * time.Millisecond)
-	baseGoroutines := runtime.NumGoroutine()
+	baseWorkers := uploaderWorkers()
 
 	sr := gpu.NewSoftwareRenderer(16, 16, gpu.FormatUndefined)
 	t.Cleanup(sr.Close)
@@ -1484,6 +1504,9 @@ func TestUploaderScopeDisposalAndZeroGoroutineLeaks(t *testing.T) {
 		BytesPerFrame: 1024,
 		Workers:       4,
 	})
+	if got := uploaderWorkers() - baseWorkers; got != 4 {
+		t.Fatalf("NewUploader started %d workers, want 4", got)
+	}
 
 	// Queue blocked decodes to prove scope disposal cancels them and joins all workers.
 	started := make(chan struct{}, 4)
@@ -1549,16 +1572,14 @@ func TestUploaderScopeDisposalAndZeroGoroutineLeaks(t *testing.T) {
 		t.Fatalf("disposed-scope uploader err = %v, want ErrUploaderClosed", h.Err())
 	}
 
-	// Verify zero leaked goroutines.
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		runtime.GC()
-		if runtime.NumGoroutine() <= baseGoroutines+1 {
-			return
+	// Verify zero leaked workers. Close has joined them, but a worker that has run its deferred wg.Done may still be returning, so wait for the last frames to unwind.
+	deadline := time.Now().Add(5 * time.Second)
+	for uploaderWorkers() != baseWorkers {
+		if time.Now().After(deadline) {
+			t.Fatalf("goroutine leak: %d uploader workers still running after scope disposal", uploaderWorkers()-baseWorkers)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(time.Millisecond)
 	}
-	t.Fatalf("goroutine leak: baseline=%d after=%d", baseGoroutines, runtime.NumGoroutine())
 }
 
 func TestUploaderConcurrentRace(t *testing.T) {
