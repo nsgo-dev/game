@@ -30,6 +30,8 @@
 // clears the indication when startup ends. The app's host module can
 // export onProgress to replace the bar in the app's own page.
 //
+// The app's own page, nsgo build's index.html, opens on its launch screen, a .nsgo-launch element holding the bar: mount fills the bar and fades the screen out once the app draws its first frame. An onProgress takes the screen away at once, leaving the page's background, so the page draws its own.
+//
 // A release's nsgo.json names the scripts of the app's realm: mount loads
 // them into an iframe of the page's own before the app starts, so a
 // Content-Security-Policy that allows no 'unsafe-eval' runs the app
@@ -38,25 +40,107 @@
 
 let apps = 0;
 
+// Each surface needs its own node IDs and text-measuring context. The
+// op numbers and packet layout match internal/platform/web/dom.go.
+function newDOM() {
+  const els = [], inners = [];
+  const decoder = new TextDecoder();
+  let ctx = null, font = "", uses = 0;
+  return {
+    register(id, el, inner) { els[id] = el; inners[id] = inner; },
+    forget(id) { els[id] = undefined; inners[id] = undefined; },
+    apply(buf, n, bytes) {
+      const ops = new Float64Array(buf.buffer, buf.byteOffset, n);
+      for (let i = 0; i < n; ) {
+        const op = ops[i], id = ops[i + 1];
+        i += 2;
+        switch (op) {
+          case 1: frame(els[id].style, ops, i); i += 5; break;
+          case 2: frame(inners[id].style, ops, i); i += 5; break;
+          case 3: inners[id].textContent = decoder.decode(bytes.subarray(ops[i], ops[i + 1])); i += 2; break;
+          case 4: inners[id].style.whiteSpace = ops[i] ? "pre" : "pre-wrap"; i += 1; break;
+        }
+      }
+    },
+    width(f, bytes, n) {
+      // A fresh context drops the strings the last one shaped (NSH's
+      // MEASURE_ROUNDS).
+      if (ctx === null || ++uses >= 5000) {
+        uses = 0;
+        ctx = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(1, 1).getContext("2d") : document.createElement("canvas").getContext("2d");
+        if (font) ctx.font = font;
+      }
+      if (f !== null && f !== font) { font = f; ctx.font = f; }
+      return ctx.measureText(decoder.decode(bytes.subarray(0, n))).width;
+    },
+  };
+}
+
+const px = (v) => Math.round(v * 1000) / 1000 + "px";
+function frame(style, ops, i) {
+  const mask = ops[i];
+  if (mask & 1) style.left = px(ops[i + 1]);
+  if (mask & 2) style.top = px(ops[i + 2]);
+  if (mask & 4) style.width = px(ops[i + 3]);
+  if (mask & 8) style.height = px(ops[i + 4]);
+}
+
+// The test host boots its own Wasm binary and uses these same helpers.
+// The build appends drawAtlas from the source shared with mini programs.
+export const wasmHelpers = { newDOM, drawAtlas };
+
 // mount runs the app nsgo.json at url describes in element, or the whole
 // page when element is null; config, when given, is that file's content,
 // which spares fetching it, and url (the page's when null) still what its
 // names are relative to. It resolves with the player once the app runs.
 export async function mount(element, url, options = {}) {
-  const base = new URL(url ?? ".", document.baseURI);
-  const config = options.config ?? (await (await fetch(base)).json());
-  const at = (name) => new URL(name, base).href;
-  if (typeof globalThis.Go !== "function") await loadScript(at(config.exec));
-  const hostModule = options.host === undefined && config.host ? await import(at(config.host)) : null;
-  const progress = options.module ? null : loadProgress(element, options.onProgress ?? hostModule?.onProgress);
+  let launch = element == null ? document.querySelector("body > .nsgo-launch") : null;
+  let progress = null;
   try {
-    return await runApp(element, at, config, options, hostModule, progress?.report);
+    const base = new URL(url ?? ".", document.baseURI);
+    const config = options.config ?? (await (await fetch(base)).json());
+    const at = (name) => new URL(name, base).href;
+    if (typeof globalThis.Go !== "function") await loadScript(at(config.exec));
+    const hostModule = options.host === undefined && config.host ? await import(at(config.host)) : null;
+    const onProgress = options.onProgress ?? hostModule?.onProgress;
+    if (launch && onProgress) {
+      launch.remove();
+      launch = null;
+    }
+    progress = options.module ? null : loadProgress(element, onProgress, launch);
+    return await runApp(element, at, config, options, hostModule, progress?.report, () => launch && hideLaunch(launch));
+  } catch (e) {
+    launch?.remove();
+    throw e;
   } finally {
     progress?.close();
   }
 }
 
-async function runApp(element, at, config, options, hostModule, report) {
+// hideLaunch fades the page's launch screen out over the app's first frame, at once where the reader asks for reduced motion.
+function hideLaunch(launch) {
+  if (launch.classList.contains("nsgo-launched")) return;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    launch.remove();
+    return;
+  }
+  let timer = 0;
+  const done = () => {
+    clearTimeout(timer);
+    launch.removeEventListener("transitionend", onEnd);
+    launch.remove();
+  };
+  const onEnd = (e) => {
+    if (e.target !== launch || e.propertyName !== "opacity") return;
+    done();
+  };
+  launch.addEventListener("transitionend", onEnd);
+  // A page without the screen's transition never ends one.
+  timer = setTimeout(done, 1000);
+  launch.classList.add("nsgo-launched");
+}
+
+async function runApp(element, at, config, options, hostModule, report, shown) {
   const key = `nsgoHost${++apps}`;
   const environment = {
     appearance: options.appearance ?? "system",
@@ -142,8 +226,6 @@ async function runApp(element, at, config, options, hostModule, report) {
   }
   go.env = { NSGO_BASE: at(".") };
   if (config.storage) go.env.NSGO_WEB_STORAGE = config.storage;
-  if (config.release) go.env.NSGO_WEB_CONFIG = JSON.stringify(config);
-  if (config.resources) go.env.NSGO_RESOURCES = JSON.stringify(config.resources);
   if (bridged) go.env.NSGO_HOST = key;
   if (element) {
     element.dataset.nsgoMount = key;
@@ -165,25 +247,39 @@ async function runApp(element, at, config, options, hostModule, report) {
     globalThis[name] = realm;
     go.env.NSGO_REALM = name;
   }
+  // The app's loader object holds values the environment cannot carry,
+  // as well as config and resource names that can exceed its 8 KiB limit.
   const wasmKey = `nsgoWasm${++apps}`;
   globalThis[wasmKey] = {
     module: wasm.module,
     exec: at(config.exec),
     worker: config.worker ? at(config.worker) : "",
+    config: config.release ? JSON.stringify(config) : "",
+    resources: config.resources ?? null,
+    ...wasmHelpers,
+    // shown is called once the app's first frame is in the page.
+    shown,
   };
   go.env.NSGO_WASM = wasmKey;
-  go.run(wasm.instance);
+  // An app that exits before it draws leaves no launch screen over the page.
+  Promise.resolve(go.run(wasm.instance)).finally(shown);
   return player;
 }
 
-function loadProgress(element, report) {
+// loadProgress shows the download in report, or in a bar: the launch screen's, which leaves with the screen, or one of its own in element or the page.
+function loadProgress(element, report, launch) {
   if (report) return { report, close: () => report(null) };
-  const bar = document.createElement("progress");
-  bar.className = "nsgo-load-progress";
-  bar.setAttribute("aria-label", "Loading application");
-  (element ?? document.body).append(bar);
+  let bar = launch?.querySelector("progress.nsgo-load-progress");
+  if (!bar) {
+    bar = document.createElement("progress");
+    bar.className = "nsgo-load-progress";
+    bar.setAttribute("aria-label", "Loading application");
+    (launch ?? element ?? document.body).append(bar);
+  }
   return {
-    close: () => bar.remove(),
+    close: () => {
+      if (!launch) bar.remove();
+    },
     report({ loaded, total }) {
       if (total !== null) {
         bar.max = total;
@@ -269,4 +365,27 @@ function loadScript(url, win) {
   });
   if (!win) scripts.set(url, loading);
   return loading;
+}
+
+// Shared with the mini-program host. Each sprite occupies nine little-endian
+// float32s, as packed by internal/platform/canvas2d/atlas.go.
+function drawAtlas(ctx, img, bytes, density) {
+  const sprites = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const alpha = ctx.globalAlpha;
+  for (let i = 0; i < bytes.byteLength; i += 36) {
+    const sx = sprites.getFloat32(i, true) * density, sy = sprites.getFloat32(i + 4, true) * density;
+    const w = sprites.getFloat32(i + 8, true), h = sprites.getFloat32(i + 12, true);
+    const c = sprites.getFloat32(i + 16, true), s = sprites.getFloat32(i + 20, true);
+    const x = sprites.getFloat32(i + 24, true), y = sprites.getFloat32(i + 28, true);
+    ctx.globalAlpha = alpha * sprites.getFloat32(i + 32, true);
+    if (s === 0 && c > 0) {
+      ctx.drawImage(img, sx, sy, w * density, h * density, x, y, w * c, h * c);
+    } else {
+      ctx.save();
+      ctx.transform(c, s, -s, c, x, y);
+      ctx.drawImage(img, sx, sy, w * density, h * density, 0, 0, w, h);
+      ctx.restore();
+    }
+  }
+  ctx.globalAlpha = alpha;
 }

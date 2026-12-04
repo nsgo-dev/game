@@ -1006,9 +1006,12 @@ strings:
   buildRelease.mcpBridgeDevice: MCP bridge · {device}
   buildRelease.metaLine: from {commit} on {branch} · last release {lastRelease}
   buildRelease.miniAppID: AppID {appid} · {track}
-  buildRelease.miniAppIDMissing: 'No AppID: set miniprogram.appid.{provider} in nsgo.yaml'
+  buildRelease.miniAppIDMissing: 'No AppID: set {key} in nsgo.yaml'
   buildRelease.miniCheckIP: Check upload IP
-  buildRelease.miniDescription: Version description
+  buildRelease.miniDescLabel: Upload description
+  buildRelease.miniDescOneLine: The description must be one line.
+  buildRelease.miniDescPlaceholder: 'Default: nsgo <version>'
+  buildRelease.miniDescTooLong: The description is {count} characters; WeChat and Douyin take at most {max}.
   buildRelease.miniIPAllowed: '{dest} accepts uploads from this address'
   buildRelease.miniIPChecking: Checking upload IP…
   buildRelease.miniIPRefused: '{dest} refused {ip}: add it to the upload IP allowlist'

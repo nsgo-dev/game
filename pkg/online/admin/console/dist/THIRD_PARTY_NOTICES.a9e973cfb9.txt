@@ -35,7 +35,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-libexec/PATENTS
+PATENTS
 
 Additional IP Rights Grant (Patents)
 
@@ -60,7 +60,7 @@ infringement, or inducement of patent infringement, then any patent
 rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
-libexec/src/vendor/golang.org/x/crypto/LICENSE
+src/vendor/golang.org/x/crypto/LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -90,7 +90,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-libexec/src/vendor/golang.org/x/crypto/PATENTS
+src/vendor/golang.org/x/crypto/PATENTS
 
 Additional IP Rights Grant (Patents)
 
@@ -115,7 +115,7 @@ infringement, or inducement of patent infringement, then any patent
 rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
-libexec/src/vendor/golang.org/x/net/LICENSE
+src/vendor/golang.org/x/net/LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -145,7 +145,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-libexec/src/vendor/golang.org/x/net/PATENTS
+src/vendor/golang.org/x/net/PATENTS
 
 Additional IP Rights Grant (Patents)
 
@@ -170,7 +170,7 @@ infringement, or inducement of patent infringement, then any patent
 rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
-libexec/src/vendor/golang.org/x/text/LICENSE
+src/vendor/golang.org/x/text/LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -200,7 +200,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-libexec/src/vendor/golang.org/x/text/PATENTS
+src/vendor/golang.org/x/text/PATENTS
 
 Additional IP Rights Grant (Patents)
 
@@ -421,8 +421,8 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 
 END OF TERMS AND CONDITIONS
 
-github.com/nsgo-dev/nsgo v0.4.1-0.20261201083214-6e65ef6838d3
--------------------------------------------------------------
+github.com/nsgo-dev/nsgo v0.4.1-nightly.20261202.0.20261203191516-f3e862e0157e
+------------------------------------------------------------------------------
 
 LICENSE
 
@@ -727,8 +727,6 @@ The browser build also links Zig's standard library and Wuffs; their MIT
 notices are retained in base/terminal/internal/library/LICENSE.
 base/terminal/ghostty_themes.go holds iTerm2-Color-Schemes' themes as Ghostty
 ships them, under the MIT License its header gives.
-
-base/diagram/paint.go draws limu's scenes as limumygo, limu's adapter to MyGo, draws them, https://github.com/firede/limu, Copyright (c) 2026 Firede, licensed under the MIT License: what each item's parts, markers and label are painted in, and where a label's lines and spans go. limu, which base/diagram imports, ports much of Pele, https://github.com/obsidianmd/pele, Copyright (c) 2026 kepano, under the MIT License, and carries both notices in its LICENSE.
 
 core/audit.go's layout audit follows mygo-layout-audit, https://github.com/knothhe/mygo-layout-audit, Copyright (c) 2026 knothhe, licensed under the MIT License: its colors, its grid and its ruler.
 
@@ -1103,7 +1101,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-golang.org/x/net v0.62.0
+golang.org/x/net v0.63.0
 ------------------------
 
 LICENSE

@@ -1006,9 +1006,12 @@ strings:
   buildRelease.mcpBridgeDevice: MCP 桥接 · {device}
   buildRelease.metaLine: 基于 {branch} 分支的 {commit} · 上次发布 {lastRelease}
   buildRelease.miniAppID: AppID {appid} · {track}
-  buildRelease.miniAppIDMissing: 缺少 AppID：请在 nsgo.yaml 中设置 miniprogram.appid.{provider}
+  buildRelease.miniAppIDMissing: 缺少 AppID：请在 nsgo.yaml 中设置 {key}
   buildRelease.miniCheckIP: 检查上传 IP
-  buildRelease.miniDescription: 版本描述
+  buildRelease.miniDescLabel: 上传说明
+  buildRelease.miniDescOneLine: 说明只能写一行。
+  buildRelease.miniDescPlaceholder: 默认：nsgo <版本号>
+  buildRelease.miniDescTooLong: 说明有 {count} 个字，微信和抖音最多 {max} 个字。
   buildRelease.miniIPAllowed: '{dest} 接受来自当前地址的上传'
   buildRelease.miniIPChecking: 正在检查上传 IP…
   buildRelease.miniIPRefused: '{dest} 拒绝了 {ip}：请把它加入上传 IP 白名单'

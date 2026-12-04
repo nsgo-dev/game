@@ -617,6 +617,9 @@ func TestGeneratedCodeBuildsAndPassesCheck(t *testing.T) {
 		return string(out)
 	}
 	goCmd("mod", "edit", "-replace="+gameModule+"="+gameDir)
+	// Pointing the project at this checkout moves it to this checkout's NSGo, whose tool imports modules the template's go.sum and go.mod have no entries for.
+	mergeGoSum(t, filepath.Join(dir, "go.sum"), filepath.Join(gameDir, "go.sum"))
+	useCheckoutNSGo(t, dir, gameDir)
 	goCmd("vet", ".")
 	tests := []string{"TestVelocityComponent", "TestPlayerHealthComponent", "TestMovementSystem", "TestDamageSystem", "TestLoadLevelOneScene", "TestLoadTitleScene", "TestEnemyPrefab", "TestProjectFileIsValidAndCanonical", "TestAutoloadsLoad"}
 	out := goCmd("tool", "nsgo", "test", "-run", "^("+strings.Join(tests, "|")+")$", ".", "-count=1")

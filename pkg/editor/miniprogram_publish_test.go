@@ -62,7 +62,7 @@ func TestValidateMiniProgramPreflight(t *testing.T) {
 	}
 }
 
-// TestMiniProgramPresetDefaultsToItsDestination: opening Review uploads from the Build and Release screen, with no destination chosen through the API, points a miniprogram preset at the WeChat or Douyin destination its targets name (WeChat when it lists none, since NSGo then builds every mini program, WeChat first), shows that row with nsgo.yaml's AppID and its Preview on phone, Check upload IP and description controls, and keeps a web preset on itch.io.
+// TestMiniProgramPresetDefaultsToItsDestination: opening Review uploads from the Build and Release screen, with no destination chosen through the API, points a miniprogram preset at the WeChat or Douyin destination its targets name (WeChat when it lists none, since NSGo then builds every mini program, WeChat first), shows that row with nsgo.yaml's AppID and its Preview on phone, Check upload IP and the Review uploads description field, and keeps a web preset on itch.io.
 func TestMiniProgramPresetDefaultsToItsDestination(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -111,7 +111,7 @@ func TestMiniProgramPresetDefaultsToItsDestination(t *testing.T) {
 				"id:build-review-uploads-list >> text:AppID " + tc.appID,
 				"id:build-mini-preview-miniprogram",
 				"id:build-mini-ipcheck-miniprogram",
-				"id:build-mini-description-miniprogram",
+				"id:build-upload-mini-desc",
 			} {
 				if !app.Exists(sel) {
 					t.Errorf("Review uploads has no %s", sel)

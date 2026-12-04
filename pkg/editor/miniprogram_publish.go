@@ -39,16 +39,53 @@ const minMiniProgramUploadKeyLen = 16
 // maxMiniProgramAppIDLen bounds an AppID; WeChat's (wx…) and Douyin's (tt…) are 18 characters.
 const maxMiniProgramAppIDLen = 32
 
-// miniProgramProvider returns the mini program platform name dest publishes to (the name after miniprogram_ in its NSGo target and its key under nsgo.yaml's miniprogram.appid), or false when dest is not a mini program destination.
+// miniProgramProvider returns the platform name dest publishes to (the name after miniprogram_ or minigame_ in its NSGo target and its key under nsgo.yaml's miniprogram.appid or minigame.appid), or false when dest is not a mini program or mini game destination.
 func miniProgramProvider(dest PublishDestination) (string, bool) {
 	switch dest {
-	case PublishDestWeChat:
+	case PublishDestWeChat, PublishDestWeChatGame:
 		return "wechat", true
-	case PublishDestDouyin:
+	case PublishDestDouyin, PublishDestDouyinGame:
 		return "douyin", true
 	default:
 		return "", false
 	}
+}
+
+// isMiniPublishDestination reports whether dest uploads through nsgo publish miniprogram: a WeChat or Douyin mini program or mini game.
+func isMiniPublishDestination(dest PublishDestination) bool {
+	_, ok := miniProgramProvider(dest)
+	return ok
+}
+
+// isMiniGameDestination reports whether dest is a WeChat or Douyin mini game.
+func isMiniGameDestination(dest PublishDestination) bool {
+	return dest == PublishDestWeChatGame || dest == PublishDestDouyinGame
+}
+
+// miniPublishTarget returns the NSGo target nsgo publish miniprogram -target takes for dest (minigame_wechat, minigame_douyin, miniprogram_wechat or miniprogram_douyin), or false when dest is not a mini program or mini game destination.
+func miniPublishTarget(dest PublishDestination) (string, bool) {
+	provider, ok := miniProgramProvider(dest)
+	if !ok {
+		return "", false
+	}
+	if isMiniGameDestination(dest) {
+		return "minigame_" + provider, true
+	}
+	return "miniprogram_" + provider, true
+}
+
+// miniAppIDFor returns the AppID cfg, an nsgo.yaml's settings, gives dest: minigame.appid.<platform> for a mini game, falling back to miniprogram.appid.<platform> as nsgo build does, and miniprogram.appid.<platform> for a mini program; "" for other destinations or when none is set.
+func miniAppIDFor(cfg releaseplan.NSGoSettings, dest PublishDestination) string {
+	provider, ok := miniProgramProvider(dest)
+	if !ok {
+		return ""
+	}
+	if isMiniGameDestination(dest) {
+		if id := cfg.MiniGameAppID[provider]; id != "" {
+			return id
+		}
+	}
+	return cfg.MiniProgramAppID[provider]
 }
 
 // ValidateMiniProgramAppID checks that appID looks like an AppID the provider ("wechat" or "douyin") issues: its prefix (wx or tt) followed by ASCII letters and digits only. The error names nsgo.yaml's miniprogram.appid key, where the AppID is kept.
@@ -92,7 +129,7 @@ func ValidateMiniProgramDescription(description string) error {
 	return nil
 }
 
-// ValidateMiniProgramPreflight validates app identity, a major.minor.patch version, a description of at most MaxMiniProgramDescriptionLen characters, upload key, and optional source-IP restrictions before an upload reaches a provider.
+// ValidateMiniProgramPreflight validates app identity, a major.minor.patch version, a description of at most MaxMiniProgramDescriptionLen characters, the upload key when there is one, and optional source-IP restrictions before an upload reaches a provider. Without a key, nsgo publish miniprogram drives the vendor tool logged in on this machine (WeChat DevTools, tmg or tma).
 func ValidateMiniProgramPreflight(p MiniProgramPreflight) error {
 	provider := strings.ToLower(strings.TrimSpace(p.Provider))
 	if provider != "wechat" && provider != "douyin" {
@@ -111,8 +148,10 @@ func ValidateMiniProgramPreflight(p MiniProgramPreflight) error {
 	if err := ValidateMiniProgramDescription(p.Description); err != nil {
 		return err
 	}
-	if err := validateMiniProgramUploadKey(p.UploadKey); err != nil {
-		return err
+	if p.UploadKey != "" {
+		if err := validateMiniProgramUploadKey(p.UploadKey); err != nil {
+			return err
+		}
 	}
 	if strings.TrimSpace(p.RemoteIP) == "" || len(p.IPAllowlist) == 0 {
 		return nil
@@ -137,8 +176,8 @@ func validateMiniProgramUploadKey(key string) error {
 	return nil
 }
 
-// miniProgramInvalidIPPattern finds the address in WeChat's allowlist refusal, such as "invalid ip: 203.0.113.7, reference: …" (error code -10008).
-var miniProgramInvalidIPPattern = regexp.MustCompile(`(?i)invalid ip:?\s*([0-9a-f:.]+)`)
+// miniProgramInvalidIPPattern finds the address in WeChat's allowlist refusal, such as "invalid ip: 203.0.113.7, reference: …" (error code -10008), or in nsgo publish miniprogram's own wording of it, "WeChat refuses this upload key from 203.0.113.7: …".
+var miniProgramInvalidIPPattern = regexp.MustCompile(`(?i)(?:invalid ip:?|refuses this upload key from)\s*([0-9a-f:.]+)`)
 
 // ParseMiniProgramRefusedIP returns the address in a developer tool's "invalid ip: X" refusal, the address the vendor saw the upload come from and the one to add to the upload IP allowlist, or false when text holds no such refusal.
 func ParseMiniProgramRefusedIP(text string) (netip.Addr, bool) {
@@ -149,8 +188,8 @@ func ParseMiniProgramRefusedIP(text string) (netip.Addr, bool) {
 	raw := m[1]
 	addr, err := netip.ParseAddr(raw)
 	if err != nil {
-		// A refusal that ends a sentence carries a trailing period.
-		addr, err = netip.ParseAddr(strings.TrimRight(raw, "."))
+		// A refusal that ends a sentence carries a trailing period, and nsgo publish's wording a colon.
+		addr, err = netip.ParseAddr(strings.TrimRight(raw, ".:"))
 	}
 	if err != nil {
 		return netip.Addr{}, false
@@ -230,20 +269,19 @@ func isMajorMinorPatch(version string) bool {
 	return true
 }
 
-// miniProgramAppID returns the AppID nsgo.yaml beside the open project sets for dest under miniprogram.appid, or "" when dest is not a mini program destination or none is set.
+// miniProgramAppID returns the AppID nsgo.yaml beside the open project sets for dest (miniAppIDFor), or "" when dest is not a mini program or mini game destination or none is set.
 func (e *Editor) miniProgramAppID(dest PublishDestination) string {
-	provider, ok := miniProgramProvider(dest)
-	if !ok || e == nil || e.ProjectPath == "" {
+	if !isMiniPublishDestination(dest) || e == nil || e.ProjectPath == "" {
 		return ""
 	}
 	cfg, err := releaseplan.ReadNSGoSettings(filepath.Dir(e.ProjectPath))
 	if err != nil {
 		return ""
 	}
-	return cfg.MiniProgramAppID[provider]
+	return miniAppIDFor(cfg, dest)
 }
 
-// SetMiniProgramAppID validates appID and saves it as the AppID of dest (PublishDestWeChat or PublishDestDouyin) in nsgo.yaml's miniprogram.appid beside the open project, the AppID NSGo builds the mini program with, keeping every other key and comment. The AppID is not a secret, so it lives in the project; the upload key stays in the system keychain.
+// SetMiniProgramAppID validates appID and saves it as the AppID of dest in nsgo.yaml beside the open project, the AppID NSGo builds with, keeping every other key and comment: miniprogram.appid for PublishDestWeChat or PublishDestDouyin, minigame.appid for PublishDestWeChatGame or PublishDestDouyinGame, as a mini game's AppID is not its developer's mini program's. The AppID is not a secret, so it lives in the project; the upload key stays in the system keychain.
 func (e *Editor) SetMiniProgramAppID(dest PublishDestination, appID string) error {
 	if e == nil || e.ProjectPath == "" {
 		return ErrNoProject
@@ -264,7 +302,11 @@ func (e *Editor) SetMiniProgramAppID(dest PublishDestination, appID string) erro
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	updated, err := project.SetNSGoMiniProgramAppID(existing, provider, appID)
+	set := project.SetNSGoMiniProgramAppID
+	if isMiniGameDestination(dest) {
+		set = project.SetNSGoMiniGameAppID
+	}
+	updated, err := set(existing, provider, appID)
 	if err != nil {
 		return err
 	}

@@ -186,7 +186,18 @@ export function probe() { return countItem("potion"); }
 	if !reflect.DeepEqual(callers, []string{"mod.reader"}) {
 		t.Fatalf("Caller recorded %v, want [mod.reader]", callers)
 	}
-	if gotCaps, ok := obj["caps"].([]string); !ok || !reflect.DeepEqual(gotCaps, []string{"inventory.read"}) {
+	// A JS array comes back as []any since NSGo runs TSX on moejs (nsgo-dev/nsgo f6472a4b7), and as []string before it.
+	var gotCaps []string
+	switch caps := obj["caps"].(type) {
+	case []string:
+		gotCaps = caps
+	case []any:
+		for _, c := range caps {
+			s, _ := c.(string)
+			gotCaps = append(gotCaps, s)
+		}
+	}
+	if !reflect.DeepEqual(gotCaps, []string{"inventory.read"}) {
 		t.Fatalf("modInfo().capabilities = %#v, want []string{\"inventory.read\"}", obj["caps"])
 	}
 

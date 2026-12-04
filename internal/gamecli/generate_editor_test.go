@@ -279,6 +279,9 @@ func TestEditorChecksComponentFields(t *testing.T) {
 		return string(out)
 	}
 	goCmd("mod", "edit", "-replace="+gameModule+"="+gameDir)
+	// Pointing the project at this checkout moves it to this checkout's NSGo, whose tool imports modules the template's go.sum and go.mod have no entries for.
+	mergeGoSum(t, filepath.Join(dir, "go.sum"), filepath.Join(gameDir, "go.sum"))
+	useCheckoutNSGo(t, dir, gameDir)
 	// The command game editor runs builds, in place of the game, which still builds as it did.
 	exe := filepath.Join(t.TempDir(), "editor")
 	if runtime.GOOS == "windows" {

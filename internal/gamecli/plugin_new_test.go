@@ -255,12 +255,21 @@ func pluginOfflineEnv() []string {
 	return append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -mod=mod"))
 }
 
-// pointAtCheckout makes the module in dir build against this checkout of the game module, merging its go.sum and downloading the module graph, which with a warm cache only reads the cache.
+// pointAtCheckout makes the module in dir build against this checkout of the game module, merging its go.sum and downloading the module graph, which with a warm cache only reads the cache. It then records the requirements of this checkout's nsgo tool in go.mod, as go get would have, since go tool does not add them itself.
 func pointAtCheckout(t *testing.T, dir, gameDir string, edits ...string) {
 	t.Helper()
 	goIn(t, dir, pluginOfflineEnv(), append([]string{"mod", "edit", "-replace=" + gameModule + "=" + gameDir}, edits...)...)
 	mergeGoSum(t, filepath.Join(dir, "go.sum"), filepath.Join(gameDir, "go.sum"))
 	goIn(t, dir, append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=local", "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -mod=mod")), "mod", "download", "all")
+	useCheckoutNSGo(t, dir, gameDir)
+}
+
+// useCheckoutNSGo requires in dir's go.mod the NSGo this checkout of the game module builds with, as go get of that game version would, and records the requirements of its nsgo tool, so go tool nsgo, which refuses a go.mod that needs updating, runs that NSGo. It reads only the module cache.
+func useCheckoutNSGo(t *testing.T, dir, gameDir string) {
+	t.Helper()
+	version := strings.TrimSpace(goIn(t, gameDir, pluginOfflineEnv(), "list", "-m", "-f", "{{.Version}}", "github.com/nsgo-dev/nsgo"))
+	goIn(t, dir, pluginOfflineEnv(), "get", "github.com/nsgo-dev/nsgo@"+version)
+	goIn(t, dir, pluginOfflineEnv(), "list", "github.com/nsgo-dev/nsgo/cmd/nsgo")
 }
 
 // goIn runs go with args in dir and env, failing the test when it fails, and returns its output.

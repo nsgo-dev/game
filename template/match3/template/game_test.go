@@ -447,7 +447,8 @@ func TestInvalidSwapAndPressesOffTheBoardCostNothing(t *testing.T) {
 	}
 	settled(t, app, g)
 	for _, at := range []core.Point{{X: 4, Y: 30}, {X: g.viewSize.Width / 2, Y: 20}, {X: 4, Y: g.viewSize.Height - 30}} {
-		app.PressAt("board", at)
+		// A tap, not PressAt: PressAt fails where nothing under the point takes a press, and a tap there must do nothing at all.
+		app.Touch("board", at).Lift()
 		app.Advance(stepTime)
 	}
 	if b.MovesLeft() != moves || g.selected != nil {

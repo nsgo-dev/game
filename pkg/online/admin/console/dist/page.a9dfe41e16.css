@@ -1,0 +1,19 @@
+.nsgo-launch { color-scheme: light dark; }
+.nsgo-launch { position: fixed; inset: 0; z-index: 2147483646; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: var(--nsgo-launch-background, Canvas); color: var(--nsgo-launch-ink, CanvasText); font: 500 17px/1.3 system-ui, -apple-system, sans-serif; text-align: center; transition: opacity 0.3s ease-out; }
+.nsgo-launch.nsgo-launched { opacity: 0; pointer-events: none; }
+.nsgo-launch-image { display: block; width: 128px; height: 128px; object-fit: contain; }
+.nsgo-launch-icon { display: block; width: 96px; height: 96px; }
+.nsgo-launch-name { max-width: 80%; opacity: 0.85; }
+.nsgo-launch > .nsgo-load-progress { appearance: none; -webkit-appearance: none; display: block; box-sizing: border-box; width: min(12rem, 60%); height: 4px; margin-top: 16px; border: 0; border-radius: 2px; overflow: hidden; color: var(--nsgo-launch-progress, currentColor); background: rgba(128, 128, 128, 0.25); background: color-mix(in srgb, var(--nsgo-launch-progress, currentColor) 22%, transparent); }
+.nsgo-launch > .nsgo-load-progress::-webkit-progress-bar { background: transparent; }
+.nsgo-launch > .nsgo-load-progress::-webkit-progress-value { background: currentColor; border-radius: 2px; transition: width 0.2s; }
+.nsgo-launch > .nsgo-load-progress::-moz-progress-bar { background: currentColor; border-radius: 2px; }
+.nsgo-launch > .nsgo-load-progress:indeterminate { background-image: linear-gradient(90deg, transparent, currentColor, transparent); background-size: 40% 100%; background-repeat: no-repeat; animation: nsgo-launch-wait 1.4s ease-in-out infinite; }
+.nsgo-launch > .nsgo-load-progress:indeterminate::-moz-progress-bar { background: transparent; }
+@keyframes nsgo-launch-wait { from { background-position: -100% 0; } to { background-position: 200% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .nsgo-launch, .nsgo-launch > .nsgo-load-progress::-webkit-progress-value { transition: none; }
+  .nsgo-launch > .nsgo-load-progress:indeterminate { animation: none; background-position: 50% 0; }
+}
+* { touch-action: pan-x pan-y; }
+html, body { margin: 0; height: 100%; overscroll-behavior: none; }

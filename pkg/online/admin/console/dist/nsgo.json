@@ -2,12 +2,12 @@
   "version": "0.1.0",
   "release": true,
   "base": "/admin/",
-  "wasm": "app.3fbd7f6882.wasm",
-  "wasmSize": 24411202,
+  "wasm": "app.633336c961.wasm",
+  "wasmSize": 24513526,
   "exec": "wasm_exec.0c949f4996.js",
   "worker": "nsgo-worker.1ccbddb1a2.js",
-  "loader": "nsgo.455f930283.js",
+  "loader": "nsgo.e6c24819eb.js",
   "resources": {
-    "THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.253523ef87.txt"
+    "THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.a9e973cfb9.txt"
   }
 }

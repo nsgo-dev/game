@@ -73,7 +73,7 @@ contributes:
 | `dependencies` | no | Map of required mod IDs to version constraints, such as `com.example.core: ^1.0.0` |
 | `optionalDependencies` | no (v2) | Map of optional mod IDs to version constraints; loaded first and checked when present, ignored when absent |
 | `conflicts` | no (v2) | Map of incompatible mod IDs to version constraints; a matching pair is refused in either direction (`ErrConflictingMods`) |
-| `platforms` | no (v2) | Supported target platforms (`macos`, `windows`, `linux`, `ios`, `tvos`, `watchos`, `android`, `harmonyos`, `web`, `miniprogram`); omitted means all platforms |
+| `platforms` | no (v2) | Supported target platforms (`macos`, `windows`, `linux`, `ios`, `tvos`, `watchos`, `android`, `harmonyos`, `web`, `miniprogram`, `minigame`); omitted means all platforms |
 | `contributes` | no (v2) | Relative slash-separated content directories inside the mod: `assets`, `scenes`, `l10n`, and `datatables` |
 
 Constraints accept `*`, `=`, `>=`, `>`, `<=`, `<`, `^` and `~` (or a bare version, equivalent to `=`), joined by spaces or commas. Clauses accept an optional leading `v` and partial versions (`MAJOR` or `MAJOR.MINOR`): `^1.2` means `>=1.2.0 <2.0.0`, `^0.2` and `^0.0` bound the next minor version, `~1.2` and `1.2` mean `>=1.2.0 <1.3.0`, `<=1.2` means `<1.3.0`, and `>1.2` means `>=1.3.0`. Comparisons use pure SemVer 2.0.0 precedence: build metadata is ignored, pre-releases (including Go pseudo-versions) match any range whose bounds bracket them (`>=1.0.0` matches `1.1.0-beta`, while `1.0.0-beta` does not), and `<2.0.0` (including the upper bound of `^1.0.0`) matches `2.0.0-alpha` unless written `<2.0.0-0`. Quote a value that starts with `>` or `*` (`'>=0.2.0'`, `'*'`), since YAML reads those characters at the start of a value as a folded block and an alias.
@@ -190,7 +190,7 @@ hudPanels := mgr.PanelsView("hud")
 _ = hudPanels
 ```
 
-Control individual mods at runtime with `Enable`, `Disable`, `Install`, `InstallFS`, `Uninstall`, `Load`, `Unload`, `Reload`, `SetGrant`, `Emit`, `Call`, `Run`, `List`, `Info`, and `Logs`. A panicking or throwing mod transitions to `StateFailed` while the host game and sibling mods keep running. `Run(id, fn)` calls `fn` in a loaded mod's sandbox scope, as the manager calls its hooks, so a host can call a callback the mod handed to one of its host modules; a panic or uncaught throw fails that mod alone and `Run` returns it.
+Control individual mods at runtime with `Enable`, `Disable`, `Install`, `InstallFS`, `Uninstall`, `Load`, `Unload`, `Reload`, `SetGrant`, `Emit`, `Call`, `Run`, `List`, `Info`, and `Logs`. A panicking or throwing mod transitions to `StateFailed` while the host game and sibling mods keep running. `Run(id, fn)` calls `fn` in a loaded mod's sandbox scope, as the manager calls its hooks, so a host can call a callback the mod handed to one of its host modules; a panic or uncaught throw fails that mod alone and `Run` returns it. A node a mod's code returns renders under the host tree, so a host that mounts one itself, outside `PanelsView`, passes it through `BindNode(id, node)` first: the game API calls its JSX makes as it renders then still find the mod.
 
 A manager loads the mods of one host, `ManagerOptions.Target`: `TargetGame` when empty, or `TargetEditor` for the editor's script plugins, which package `pkg/editor/scriptplugin` runs. A mod whose `target` names the other host fails discovery, `Install` and `Reload` with `ErrWrongTarget`.
 
