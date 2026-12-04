@@ -324,6 +324,8 @@ func TestShaderHotReloadToleratesTruncateThenWrite(t *testing.T) {
 	t.Cleanup(sr.Close)
 	dev := sr.Device()
 
+	const debounce = 20 * time.Millisecond
+	clock := newWatchClock()
 	var (
 		reloader    *hotreload.ShaderReloader
 		mu          sync.Mutex
@@ -335,7 +337,8 @@ func TestShaderHotReloadToleratesTruncateThenWrite(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		w := hotreload.NewWatcher(cx, dir,
 			hotreload.WithPollInterval(15*time.Millisecond),
-			hotreload.WithDebounce(20*time.Millisecond),
+			hotreload.WithDebounce(debounce),
+			hotreload.WithClock(clock.now),
 		)
 		reloader = hotreload.NewShaderReloader(cx, dev,
 			hotreload.WithShaderDir(dir),
@@ -377,7 +380,9 @@ func TestShaderHotReloadToleratesTruncateThenWrite(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(pause)
+		clock.awaitPoll(app)
+		clock.advance(pause)
+		clock.awaitPoll(app)
 		if _, err := f.WriteString(content); err != nil {
 			_ = f.Close()
 			t.Fatal(err)
@@ -385,12 +390,13 @@ func TestShaderHotReloadToleratesTruncateThenWrite(t *testing.T) {
 		if err := f.Close(); err != nil {
 			t.Fatal(err)
 		}
+		clock.awaitPoll(app)
+		clock.advance(debounce)
 	}
 
-	// 1. Truncate-then-write a valid shader with a pause longer than the normal
-	// 20ms debounce so the watcher observes the 0-byte state multiple times.
+	// 1. Truncate-then-write a valid shader, with the watcher seeing the 0-byte state for longer than the normal 20ms debounce.
 	truncateThenWrite(solidColorWGSL("0.0", "1.0", "0.0"), 75*time.Millisecond)
-	app.WaitUntil(time.Second, func() bool { return reloadedCnt.Load() >= 1 })
+	app.WaitUntil(5*time.Second, func() bool { return reloadedCnt.Load() >= 1 })
 	app.Settle()
 
 	mu.Lock()
@@ -405,7 +411,7 @@ func TestShaderHotReloadToleratesTruncateThenWrite(t *testing.T) {
 	// never a transient empty-source error.
 	badWGSL := strings.Replace(solidColorWGSL("0.0", "1.0", "0.0"), "vec4<f32>(0.0, 1.0, 0.0, 1.0)", "undefined_symbol", 1)
 	truncateThenWrite(badWGSL, 75*time.Millisecond)
-	app.WaitUntil(time.Second, func() bool { return errCnt.Load() >= 1 })
+	app.WaitUntil(5*time.Second, func() bool { return errCnt.Load() >= 1 })
 	app.Settle()
 
 	re, ok := reloader.LastError("quad")
@@ -423,13 +429,14 @@ func TestShaderHotReloadToleratesTruncateThenWrite(t *testing.T) {
 		t.Fatal("broken edit replaced active pipeline")
 	}
 
-	// 3. Genuinely empty file: truncating and leaving the file empty must still
-	// report an empty-source ReloadError once settled, keeping the green pipeline.
+	// 3. Genuinely empty file: truncating and leaving the file empty must still report an empty-source ReloadError once settled, keeping the green pipeline.
 	prevErrs := errCnt.Load()
 	if err := os.Truncate(shaderFile, 0); err != nil {
 		t.Fatal(err)
 	}
-	app.WaitUntil(time.Second, func() bool { return errCnt.Load() > prevErrs })
+	clock.awaitPoll(app)
+	clock.advance(250 * time.Millisecond)
+	app.WaitUntil(5*time.Second, func() bool { return errCnt.Load() > prevErrs })
 
 	re, ok = reloader.LastError("quad")
 	if !ok || !strings.Contains(re.Message, "empty shader source") {
@@ -442,7 +449,9 @@ func TestShaderHotReloadToleratesTruncateThenWrite(t *testing.T) {
 	// 4. Writing a valid shader recovers and clears the empty-source error.
 	prevReloads := reloadedCnt.Load()
 	writeFileAtomic(t, shaderFile, solidColorWGSL("0.0", "0.0", "1.0"))
-	app.WaitUntil(time.Second, func() bool { return reloadedCnt.Load() > prevReloads })
+	clock.awaitPoll(app)
+	clock.advance(debounce)
+	app.WaitUntil(5*time.Second, func() bool { return reloadedCnt.Load() > prevReloads })
 	if _, stillErr := reloader.LastError("quad"); stillErr {
 		t.Fatal("expected error to clear after valid shader save")
 	}
