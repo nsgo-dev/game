@@ -104,6 +104,8 @@ const (
 	TrackControl TrackKind = "control"
 	// TrackIK poses a two-bone chain of 3D scene objects (upper, lower, end) so the end reaches a goal object or world point, the middle joint bending towards a pole point. 3D scenes only.
 	TrackIK TrackKind = "ik"
+	// TrackAim turns a 3D scene object to face a moving target object or world point.
+	TrackAim TrackKind = "aim"
 )
 
 // SkipBehavior controls whether an unfired signal marker still fires when the player skips the cutscene.
@@ -274,7 +276,7 @@ type Clip struct {
 	Easing Easing `yaml:"easing,omitempty" schema:"enum=linear|easeIn|easeOut|easeInOut|hold"`
 	// Action selects the operation on a camera track ("hold", "pan", "follow" in 2D; "shot", "move", "orbit", "dolly", "useCamera" in 3D) or actor track ("walk", "state", "drop", "patrol" in 2D; "move3d", "state" in 3D).
 	Action Action `yaml:"action,omitempty" schema:"enum=hold|pan|follow|shot|move|orbit|dolly|useCamera|walk|state|drop|patrol|move3d"`
-	// Target is the scene object ID a camera clip holds on, pans to, follows, looks at, orbits or activates ("useCamera"), the goal object whose world position an "ik" clip reaches for, or an optional target object ID for a particle control clip.
+	// Target is the scene object ID a camera clip holds on, pans to, follows, looks at, orbits or activates ("useCamera"), the goal object whose world position an "ik" or "aim" clip uses, or an optional target object ID for a particle control clip.
 	Target string `yaml:"target,omitempty"`
 	// FromX is the optional starting X coordinate for a 2D camera pan or a 2D actor walk, drop or patrol clip.
 	FromX *float32 `yaml:"fromX,omitempty"`
@@ -366,8 +368,10 @@ type Clip struct {
 	EaseOut Duration `yaml:"easeOut,omitempty"`
 	// Hold keeps the clip's final pose after an "animation" or custom track clip ends instead of restoring the pre-clip values.
 	Hold bool `yaml:"hold,omitempty"`
-	// TargetPos is the world point [x, y, z] an "ik" clip reaches for, instead of a target object.
+	// TargetPos is the world point [x, y, z] an "ik" or "aim" clip uses instead of a target object.
 	TargetPos *[3]float32 `yaml:"targetPos,omitempty,flow"`
+	// Axis selects full 3D aiming or yaw-only aiming. Empty means full.
+	Axis string `yaml:"axis,omitempty" schema:"enum=full|yaw"`
 	// Pole is the world point [x, y, z] the middle joint of an "ik" clip's chain bends towards (required on "ik" clips).
 	Pole *[3]float32 `yaml:"pole,omitempty,flow"`
 	// Cutscene is the project-relative path to a nested timeline cutscene file played by a "control" track clip.
@@ -678,7 +682,7 @@ func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, acto
 	var customSpec TrackKindSpec
 	isCustom := false
 	switch tr.Kind {
-	case TrackCamera, TrackActor, TrackDialogue, TrackSound, TrackMusic, TrackSignal, TrackActivation, TrackAnimation, TrackControl, TrackIK:
+	case TrackCamera, TrackActor, TrackDialogue, TrackSound, TrackMusic, TrackSignal, TrackActivation, TrackAnimation, TrackControl, TrackIK, TrackAim:
 	default:
 		if spec, ok := LookupTrackKind(tr.Kind); ok {
 			customSpec = spec
@@ -692,8 +696,8 @@ func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, acto
 		} else {
 			return loaderr.Errorf(
 				loaderr.Join(tPath, "kind"),
-				"set kind to camera, actor, dialogue, sound, music, signal, activation, animation, control, ik or a registered <namespace>.<name> kind",
-				"cutscene: track %d: unknown kind %q (want camera, actor, dialogue, sound, music, signal, activation, animation, control, ik or a registered <namespace>.<name> kind)", ti, tr.Kind,
+				"set kind to camera, actor, dialogue, sound, music, signal, activation, animation, control, ik, aim or a registered <namespace>.<name> kind",
+				"cutscene: track %d: unknown kind %q (want camera, actor, dialogue, sound, music, signal, activation, animation, control, ik, aim or a registered <namespace>.<name> kind)", ti, tr.Kind,
 			)
 		}
 	}
@@ -725,6 +729,10 @@ func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, acto
 		}
 	case TrackIK:
 		if err := checkIKTrack(ti, tr, seen2D, seen3D); err != nil {
+			return err
+		}
+	case TrackAim:
+		if err := checkAimTrack(ti, tr, seen2D, seen3D); err != nil {
 			return err
 		}
 	default:
@@ -956,6 +964,8 @@ func checkClip(ti, ci int, tr *Track, cl *Clip, length time.Duration, clipIDs ma
 		return checkControlClip(cPath, prefix, cl)
 	case TrackIK:
 		return checkIKClip(cPath, prefix, cl)
+	case TrackAim:
+		return checkAimClip(cPath, prefix, cl)
 	}
 	return nil
 }
@@ -992,6 +1002,39 @@ func hasExtendedClipFields(cl *Clip) bool {
 
 func hasIKClipFields(cl *Clip) bool {
 	return cl.TargetPos != nil || cl.Pole != nil
+}
+
+func checkAimTrack(ti int, tr *Track, seen2D, seen3D *bool) error {
+	tPath := loaderr.Path("tracks", ti)
+	if strings.TrimSpace(tr.Target) == "" {
+		return loaderr.Errorf(loaderr.Join(tPath, "target"), "set target to the scene object this aim track drives", "cutscene: track %d (aim): requires target", ti)
+	}
+	if *seen2D {
+		return loaderr.Errorf(loaderr.Join(tPath, "kind"), "use aim tracks only in a 3D cutscene", "cutscene: track %d (aim): aim tracks are 3D only", ti)
+	}
+	*seen3D = true
+	return nil
+}
+
+func hasAimOther3DFields(cl *Clip) bool {
+	return cl.Pos != nil || cl.LookAt != nil || cl.Euler != nil ||
+		cl.FromPos != nil || cl.ToPos != nil || cl.FromLookAt != nil || cl.ToLookAt != nil ||
+		cl.FromEuler != nil || cl.ToEuler != nil || cl.FOV != nil || cl.FromFOV != nil ||
+		cl.Path != "" || cl.Radius != nil || cl.Height != nil || cl.StartAngle != nil || cl.EndAngle != nil
+}
+
+func checkAimClip(cPath, prefix string, cl *Clip) error {
+	if cl.Action != "" || has2DCameraFields(cl) || hasAimOther3DFields(cl) || has3DActorFields(cl) || cl.State != "" || cl.Crossfade != 0 || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop || cl.Animation != "" || cl.Hold || cl.Cutscene != "" || cl.Particles != "" || cl.Pole != nil || len(cl.Custom) > 0 {
+		return loaderr.Errorf(cPath, "keep only target or targetPos, offset, axis, easeIn, easeOut and easing on an aim clip", "%s (aim): uses fields belonging to another track kind", prefix)
+	}
+	hasTarget := strings.TrimSpace(cl.Target) != ""
+	if hasTarget == (cl.TargetPos != nil) {
+		return loaderr.Errorf(cPath, "set exactly one of target or targetPos on the aim clip", "%s (aim): requires exactly one of target or targetPos", prefix)
+	}
+	if cl.Axis != "" && cl.Axis != "full" && cl.Axis != "yaw" {
+		return loaderr.Errorf(loaderr.Join(cPath, "axis"), "set axis to full or yaw", "%s (aim): unknown axis %q", prefix, cl.Axis)
+	}
+	return checkEaseBlend(cPath, prefix, "aim", cl)
 }
 
 func checkCameraClip(cPath, prefix string, cl *Clip) error {

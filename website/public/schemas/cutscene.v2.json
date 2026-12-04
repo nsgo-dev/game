@@ -123,7 +123,7 @@
           ]
         },
         "target": {
-          "description": "Target is the scene object ID a camera clip holds on, pans to, follows, looks at, orbits or activates (\"useCamera\"), the goal object whose world position an \"ik\" clip reaches for, or an optional target object ID for a particle control clip.",
+          "description": "Target is the scene object ID a camera clip holds on, pans to, follows, looks at, orbits or activates (\"useCamera\"), the goal object whose world position an \"ik\" or \"aim\" clip uses, or an optional target object ID for a particle control clip.",
           "type": "string"
         },
         "fromX": {
@@ -418,13 +418,21 @@
           "type": "boolean"
         },
         "targetPos": {
-          "description": "TargetPos is the world point [x, y, z] an \"ik\" clip reaches for, instead of a target object.",
+          "description": "TargetPos is the world point [x, y, z] an \"ik\" or \"aim\" clip uses instead of a target object.",
           "type": "array",
           "items": {
             "type": "number",
             "minimum": -3.4028234663852886e+38,
             "maximum": 3.4028234663852886e+38
           }
+        },
+        "axis": {
+          "description": "Axis selects full 3D aiming or yaw-only aiming. Empty means full.",
+          "type": "string",
+          "enum": [
+            "full",
+            "yaw"
+          ]
         },
         "pole": {
           "description": "Pole is the world point [x, y, z] the middle joint of an \"ik\" clip's chain bends towards (required on \"ik\" clips).",

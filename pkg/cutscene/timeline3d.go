@@ -271,7 +271,7 @@ func lerpAngleRad(from, to float32, t float64) float32 {
 func cutsceneHasDimensions(c Cutscene) (has2D, has3D bool) {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
-		if tr.Kind == TrackIK {
+		if tr.Kind == TrackIK || tr.Kind == TrackAim {
 			has3D = true
 		}
 		for ci := range tr.Clips {
@@ -381,6 +381,8 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 				resolveID(tr.Upper)
 				resolveID(tr.Lower)
 				resolveID(tr.End)
+			case TrackAim:
+				resolveID(tr.Target)
 			}
 			for ci := range tr.Clips {
 				cl := &tr.Clips[ci]
@@ -486,6 +488,10 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 			if err := p.initIKTrack(ti, tr, hasScene3D); err != nil {
 				return err
 			}
+		case TrackAim:
+			if err := p.initAimTrack(ti, tr, hasScene3D); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -513,8 +519,8 @@ func firstDimensionMismatchError(c Cutscene, sceneIs3D bool) error {
 func first3DVersionError(c Cutscene, version int) error {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
-		if tr.Kind == TrackIK {
-			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (ik): ik tracks require a version 4+ 3D scene, got scene version %d", ti, version))
+		if tr.Kind == TrackIK || tr.Kind == TrackAim {
+			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (%s): %s tracks require a version 4+ 3D scene, got scene version %d", ti, tr.Kind, tr.Kind, version))
 		}
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
@@ -705,7 +711,8 @@ func (p *TimelinePlayer) applyPose3D(at time.Duration, notify bool, gen uint64) 
 		return
 	}
 
-	// 2b. Solve ik tracks in file order over what actors, animations and activations left, so cameras see the posed chains.
+	// 2b. Aim tracks and solve ik tracks in file order over what actors, animations and activations left, so cameras see the posed objects.
+	p.evalAim(at)
 	p.evalIK(at)
 
 	// 3. Evaluate 3D camera tracks and optional BlendOut.
