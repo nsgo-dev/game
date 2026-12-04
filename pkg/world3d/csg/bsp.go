@@ -57,16 +57,21 @@ var (
 	ErrComplexityLimit = errors.New("csg: complexity limit exceeded")
 	// ErrInvalidInput is returned when a shape parameter or mesh input is invalid.
 	ErrInvalidInput = errors.New("csg: invalid input")
+
+	errDepthLimit    = fmt.Errorf("%w: BSP depth exceeded %d levels", ErrComplexityLimit, maxBSPDepth)
+	errPolygonBudget = fmt.Errorf("%w: boolean exceeded %d polygon operations; lower the segments or rings of high-resolution primitives", ErrComplexityLimit, maxPolygonBudget)
 )
 
 const (
-	planeEps         = 1e-5
-	vertexMergeEps   = 1e-7
-	minTriAreaSq     = 1e-12
-	tJunctionEps     = 1e-4
-	tJunctionParam   = 1e-4
-	maxBSPDepth      = 256
-	maxPolygonBudget = 250000
+	planeEps       = 1e-5
+	vertexMergeEps = 1e-7
+	minTriAreaSq   = 1e-12
+	tJunctionEps   = 1e-4
+	tJunctionParam = 1e-4
+	// maxBSPDepth is a finite recursion guard set above the face count of every built-in primitive (the largest, a maximum-resolution capsule, has about 33,000 faces), so a convex primitive, which builds one BSP level per face, never fails on depth; in practice maxPolygonBudget stops any input long before this depth.
+	maxBSPDepth = 1 << 16
+	// maxPolygonBudget bounds the polygon classifications of one boolean. Building and clipping a convex run of n faces charges about n*n/2, so default-resolution primitives (a 24 x 12 sphere) fit, while primitives above roughly 1,400 faces exceed it and return errPolygonBudget.
+	maxPolygonBudget = 1000000
 	maxTJunctionFix  = 50000
 	pivotSampleCount = 16
 )
@@ -373,7 +378,7 @@ func (b *budget) charge(n int) bool {
 	}
 	b.ops += n
 	if b.ops > maxPolygonBudget {
-		b.err = ErrComplexityLimit
+		b.err = errPolygonBudget
 		return false
 	}
 	return true
@@ -449,7 +454,7 @@ func (n *bspNode) build(polys []*poly, depth int, b *budget) {
 		return
 	}
 	if depth >= maxBSPDepth {
-		b.err = ErrComplexityLimit
+		b.err = errDepthLimit
 		return
 	}
 	if !b.charge(len(polys)) {
@@ -526,7 +531,7 @@ func (n *bspNode) clipPolygons(polys []*poly, depth int, b *budget) []*poly {
 		return polys
 	}
 	if depth >= maxBSPDepth {
-		b.err = ErrComplexityLimit
+		b.err = errDepthLimit
 		return nil
 	}
 	if !b.charge(len(polys)) {

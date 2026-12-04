@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -214,6 +215,71 @@ func TestBooleansWatertightVolumeAndEuler(t *testing.T) {
 	// Subtracting material 1 leaves cavity face with material 1 and outer faces with material 0.
 	if parts := sRes.SubMeshes(); len(parts) != 2 {
 		t.Errorf("subtract submeshes = %d, want 2", len(parts))
+	}
+}
+
+func TestBooleansSupportDefaultSphereResolution(t *testing.T) {
+	box, err := csg.Box(math3d.Vec3{X: 2, Y: 2, Z: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sphere, err := csg.Sphere(0.75, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	union, err := csg.Apply(csg.OpUnion, box, sphere.Transform(math3d.Translate(math3d.Vec3{X: 0.5})))
+	if err != nil {
+		t.Fatalf("default sphere union: %v", err)
+	}
+	assertValidMesh(t, union.ToMesh())
+
+	outer, err := csg.Sphere(1, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner, err := csg.Sphere(0.5, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subtract, err := csg.Apply(csg.OpSubtract, outer, inner.Transform(math3d.Translate(math3d.Vec3{X: 0.8})))
+	if err != nil {
+		t.Fatalf("default sphere subtraction: %v", err)
+	}
+	assertValidMesh(t, subtract.ToMesh())
+}
+
+// Booleans with built-in primitives at their maximum resolution either succeed or stop on the polygon budget with a message naming the fix, never on the BSP depth guard (#3098).
+func TestBooleansMaxResolutionPrimitivesStopOnlyOnPolygonBudget(t *testing.T) {
+	box, err := csg.Box(math3d.Vec3{X: 2, Y: 2, Z: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const maxSegments, maxRings = 128, 64
+	sphere, err := csg.Sphere(0.75, maxSegments, maxRings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capsule, err := csg.Capsule(0.5, 2, maxSegments, maxRings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	torus, err := csg.Torus(1, 0.3, maxSegments, maxSegments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, shape := range map[string]*csg.Solid{"sphere": sphere, "capsule": capsule, "torus": torus} {
+		res, err := csg.Apply(csg.OpUnion, box, shape.Transform(math3d.Translate(math3d.Vec3{X: 0.5})))
+		if err == nil {
+			assertValidMesh(t, res.ToMesh())
+			continue
+		}
+		if !errors.Is(err, csg.ErrComplexityLimit) {
+			t.Errorf("%s union: err = %v, want nil or ErrComplexityLimit", name, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), "polygon operations") || strings.Contains(err.Error(), "depth") {
+			t.Errorf("%s union: err = %v, want the polygon budget error", name, err)
+		}
 	}
 }
 
