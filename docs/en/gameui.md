@@ -63,7 +63,7 @@ theme.Styles = map[string]gameui.WidgetStyle{
 quit := &gameui.Button{Text: "Quit", Variation: "danger_button"}
 ```
 
-`Panel.Theme` styles a panel and its whole subtree with another theme, for layout and drawing alike; its zero fields take `DefaultTheme`'s values, and the text scale stays the inherited one. Theme resource files hold the same styles (see [resources](resources.md#theme)). Screen files cannot name a theme or a variation yet, and toggles, sliders, lists and the other widgets still draw from the flat theme fields.
+`Panel.Theme` styles a panel and its whole subtree with another theme, for layout and drawing alike; its zero fields take `DefaultTheme`'s values, and the text scale stays the inherited one. Theme resource files hold the same styles (see [resources](resources.md#theme)). Screen files name a theme and variations (see [themes and variations](#themes-and-variations)); toggles, sliders, lists and the other widgets still draw from the flat theme fields.
 
 `Slider.ValueText` optionally formats a right-aligned value readout. The layout reserves space for the wider of the formatted minimum and maximum values, so the track stays fixed while a value such as `0%` changes to `100%`. The track endpoint is inset by the knob radius and border width, keeping the knob inside the slider at its maximum.
 
@@ -554,7 +554,7 @@ Any canvas node in `*.screen.yaml` can declare named `states` sets. Each set def
           claimed_tag: {visible: true}
 ```
 
-Overridable fields are bounded to `visible`, `textKey`, `textColor`, `background`, `sprite`, `spriteFrame`, `offset`, `width`, and `height`; unknown fields, targets outside the declaring node's subtree, unsupported fields for the target node type, and two different state sets overriding the same field on one node are refused at load. Distinct state sets combine independently, and `visible` overrides never unhide a node filtered out by `SetDeviceClass`.
+Overridable fields are bounded to `visible`, `textKey`, `textColor`, `background`, `variation`, `sprite`, `spriteFrame`, `offset`, `width`, and `height`; unknown fields, targets outside the declaring node's subtree, unsupported fields for the target node type, and two different state sets overriding the same field on one node are refused at load. Distinct state sets combine independently, and `visible` overrides never unhide a node filtered out by `SetDeviceClass`.
 
 Switch states at runtime with `BuiltScreen.SetState(nodeID, set, value)` and query the active value with `BuiltScreen.State(nodeID, set)`. When a state set names a `transition` clip registered on the screen and the value changes, `SetState` plays that clip via `Play`; otherwise the switch is immediate, reverting any field omitted by the new value back to its base node definition:
 
@@ -569,6 +569,26 @@ if screen.State("mail_row", "read") == "read" {
 
 The editor's HUD & Menu Layout view shows a state picker bar whenever the active screen declares `states`, letting you preview each combination across all four reference device frames. Mail row captured in `read=unread` / `reward=unclaimed` and `read=read` / `reward=claimed`: [before](../screenshots/screen-states/before.png), [after](../screenshots/screen-states/after.png).
 
+### Themes and variations
+
+A screen names the theme it draws with in `theme`, a project-relative `*.theme.yaml` path, and a `label` or `button` node names one of that theme's variations in `variation`. Fragment `overrides` and named states can change a node's `variation` too:
+
+```yaml
+version: 1
+theme: themes/forest.theme.yaml
+nodes:
+  - id: title
+    type: label
+    textKey: pause.title
+    variation: title
+  - id: quit
+    type: button
+    textKey: pause.quit
+    variation: danger_button
+```
+
+`BuildScreen` loads the theme through `ScreenBuildOptions.Themes`, and the theme it returns replaces `ScreenBuildOptions.Theme`; `resource.ScreenThemes(lib, nil, images)` loads it from a `resource.Library` over `DefaultTheme` at `DefaultScreenFontSize`, so a screen built after the file reloads draws with the new theme. Without `Themes` the field is not loaded. Instanced fragments and list items draw with the theme of the screen that instances them. A node's own `textColor` and `background` still win over its style, as they do for widgets built in Go.
+
 ### Validation (`game check`) and safe refactoring (`tooling/refs`, `game mv`)
 
 `game check` (and `gameui.CheckScreen`) checks every `*.screen.yaml` file in a project—in its default state and in every non-default named node state—and reports the file, line, and node for:
@@ -577,7 +597,8 @@ The editor's HUD & Menu Layout view shows a state picker bar whenever the active
 - localized text that overflows its box in any project locale at the reference sizes—landscape `Phone 19.5:9 (notch)`, `Tablet 4:3`, `Desktop 16:9`, `Ultrawide 21:9` (`ReferenceDevicesFor`) and portrait `Phone 9:19.5 (portrait)`, `Phone 9:19.5 (mobile browser)` (`PortraitReferenceDevicesFor`)—accounting for full-width CJK glyphs, including overflows that appear only in a non-default state;
 - visible nodes whose laid-out bounds extend outside a device viewport's safe area (`IssueOutsideSafeArea`, reported per device, skipping full-bleed `anchor: fill` backdrops with `safeArea: false` and pass-through grouping containers); set `orientation: landscape` on landscape-only screens (or `orientation: portrait` on portrait-only screens, or override with `ScreenCheckOptions.Orientation`) to narrow which orientations are checked;
 - a `textKey`, `placeholderKey`, `titleKey`, `messageKey`, or `prompt.label` missing from any project locale string table (including `textKey` state overrides);
-- text under `4.5:1` WCAG contrast against its fill (or against its outline color when `outline` and `outlineColor` are set on the node or inherited from `Theme.TextEffects`);
+- text under `4.5:1` WCAG contrast against its fill (or against its outline color when `outline` and `outlineColor` are set on the node or inherited from `Theme.TextEffects`), taking fills and text colors from the screen's theme styles and checking a styled button's hover and pressed looks as well as its normal one;
+- a missing `theme` file, missing style box images in it, and a `variation` the theme does not define, that names a widget type, or that extends another widget type than the node's (a screen without `theme` has its variations checked where a themed screen instances it);
 - missing `sprite` images or atlas frames (including `sprite` and `spriteFrame` state overrides);
 - `image` nodes with `scale: nine_slice` whose atlas frame has no entry in `meta.slices` (or whose plain PNG lacks a valid `image.nineSlice` sidecar);
 - actions on `prompt` or `action_bar` nodes missing from `input.actions` in the project's `game.yaml`;
@@ -586,7 +607,7 @@ The editor's HUD & Menu Layout view shows a state picker bar whenever the active
 - fragment `screen:` cycles, missing fragment files, `overrides:` targeting unknown node IDs, or override fields unsupported by the target node's type;
 - generated screen binding Go files (`game generate screen`) whose `*.screen.yaml` source is missing or has changed since generation.
 
-`tooling/refs` and `game mv` follow `screen:` fragment paths, `animations` clip paths, `sprite` paths (including state overrides), `image_progress` layer paths, and localization keys (`textKey` including state overrides, `placeholderKey`, `titleKey`, `messageKey`, and `prompt.label`) in `*.screen.yaml` files—including inside `overrides:`. `game mv screens/parts/big_button.screen.yaml screens/ui/big_button.screen.yaml` rewrites `screen:` references in place, `game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` rewrites `animations:` in place, `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files (including fragment overrides) and YAML string tables.
+`tooling/refs` and `game mv` follow `screen:` fragment paths, the `theme` path and the image paths of its style boxes, `animations` clip paths, `sprite` paths (including state overrides), `image_progress` layer paths, and localization keys (`textKey` including state overrides, `placeholderKey`, `titleKey`, `messageKey`, and `prompt.label`) in `*.screen.yaml` files—including inside `overrides:`. `game mv screens/parts/big_button.screen.yaml screens/ui/big_button.screen.yaml` rewrites `screen:` references in place, `game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` rewrites `animations:` in place, `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files (including fragment overrides) and YAML string tables.
 
 ## Text effects
 

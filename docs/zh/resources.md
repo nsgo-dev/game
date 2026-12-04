@@ -179,6 +179,8 @@ variations:
 
 `flat` 边框接受 `fill`、`border`（`width` 与 `color`，`top`、`right`、`bottom`、`left` 可单独覆盖某一边的宽度）、`radius`、`corners`（`topLeft`、`topRight`、`bottomRight`、`bottomLeft` 可单独覆盖某个角的半径）与 `shadow`（`color`、`size`、`offset`）；`image` 边框接受 `image`，即项目相对路径，九宫格边距来自该图像的导入 sidecar；`line` 边框接受 `color`、`thickness` 与 `vertical`。所有类型都接受 `expand`（`top`、`right`、`bottom`、`left`）。加载时会拒绝属于其他类型的字段、指向不存在边框的 `box`、`button`、`label`、`panel` 以外的类型、与类型同名的变体，以及基础链最终不落到某个类型上的变体。`Theme.ApplyWithImages(base, images)` 通过 `images` 加载图像边框，`images` 返回该图像的 `gameui.NineSlice`；`Theme.Apply` 会略过图像边框。每个类型和变体会替换 `base` 主题 `Styles` 中的同名项。
 
+屏幕文件在 `theme` 中指定主题，在节点的 `variation` 中指定变体（见 [gameui](gameui.md#主题与变体)）。`Library.Theme(path)` 加载主题，`resource.ScreenThemes(lib, base, images)` 返回用于 `gameui.ScreenBuildOptions.Themes` 的加载函数，把主题叠加在 `base` 之上；`base` 为 nil 时叠加在屏幕的默认主题之上。
+
 ### labelStyle
 
 供多个标签共享的可复用文本外观资源：字体族、字号、字重、斜体、颜色以及文本效果（`outline`、`outlineColor`、`shadow`、`shadowColor`、`shadowBlur`、`underline`、`strike`）。

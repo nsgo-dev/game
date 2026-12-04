@@ -28,7 +28,7 @@
 | `CSGCombiner3D`、`CSGBox3D`、`CSGSphere3D`、`CSGCylinder3D`、`CSGTorus3D`、`CSGPolygon3D`、`CSGMesh3D` | `pkg/world3d/csg` 布尔运算与多边形 Depth/Spin/Path 挤出，由 `scenemodel.Build` 按子树哈希缓存并生成 `TriMeshCollider`，支持 `go tool game bake csg` 烘焙为 `.glb` | [3D 世界](world3d.md#csg-灰盒建模world3dcsg) |
 | `LightmapGI`、`LightmapGIData` | `game bake lightmaps <scene.yaml>`（`pkg/render3d/lightbake`）、`*.lightmaps.yaml` 附属文件、对象 `lightmap: {static, texelScale}`、光源 `bake: static\|dynamic\|off` 与 `scenemodel` PBR 光照贴图渲染 | [3D 渲染](render3d.md) |
 | `Control`、`TextureProgressBar` | [gameui](gameui.md) 控件；`gameui.Custom` 包装外部 `CustomWidget` 实现，`gameui.CustomContainer` 构建自定义多子控件布局，`gameui.ImageProgress` 用 under/progress/over 三层图像按方向或径向填充进度 | [gameui](gameui.md) |
-| `Theme`、主题类型变体 | `gameui.Theme.Styles`：按控件类型和状态的 `WidgetStyle`，以及由控件 `Variation` 选用的具名变体；`Panel.Theme` 作用于子树；`theme` 资源文件中的 `styleBoxes`、`types` 与 `variations` | [gameui](gameui.md#主题样式) |
+| `Theme`、主题类型变体 | `gameui.Theme.Styles`：按控件类型和状态的 `WidgetStyle`，以及由控件 `Variation` 选用的具名变体；`Panel.Theme` 作用于子树；`theme` 资源文件中的 `styleBoxes`、`types` 与 `variations`；屏幕文件的 `theme` 与节点的 `variation` | [gameui](gameui.md#主题样式) |
 | `StyleBoxFlat`、`StyleBoxTexture`、`StyleBoxLine` | `gameui.StyleBox` 的 `StyleBoxFlat`（逐边边框、逐角圆角、投影、外扩边距）、`StyleBoxImage`（一个 `NineSlice`）或 `StyleBoxLine` | [gameui](gameui.md#主题样式) |
 | `GridContainer`、`FlowContainer`、`AspectRatioContainer`、`ScrollContainer`、`TabContainer` | Go 中的 `gameui.Grid`、`gameui.Flow`、`gameui.AspectBox`、`gameui.Scroll`、`gameui.Tabs`，或 `*.screen.yaml` 中的 `grid`、`flow`、`aspect_box`、`scroll`、`tabs` 节点 | [gameui](gameui.md#网格流式宽高比滚动与选项卡容器) |
 | `OptionButton` | `gameui.Dropdown`，显示当前选中的 `MenuItem`（图标与文字），并在 `Layers` 上打开适配安全区的弹窗或手机端 `MenuSheet`，支持键盘、手柄、指针与触控 | [gameui](gameui.md#下拉与弹出菜单) |

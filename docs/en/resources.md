@@ -179,6 +179,8 @@ variations:
 
 A `flat` box takes `fill`, `border` (`width` and `color`, with `top`, `right`, `bottom` or `left` overriding the width of one side), `radius`, `corners` (`topLeft`, `topRight`, `bottomRight`, `bottomLeft` overriding the radius of one corner) and `shadow` (`color`, `size`, `offset`); an `image` box takes `image`, a project-relative path whose import sidecar gives the nine-slice insets; a `line` box takes `color`, `thickness` and `vertical`. Every kind takes `expand` (`top`, `right`, `bottom`, `left`). Loading refuses a field another kind takes, a `box` that names no style box, a type other than `button`, `label` or `panel`, a variation named after a type, and a variation whose bases do not end at a type. `Theme.ApplyWithImages(base, images)` loads image boxes through `images`, which returns the image's `gameui.NineSlice`; `Theme.Apply` leaves them out. Each type and variation replaces the `base` theme's `Styles` entry of the same name.
 
+A screen file names its theme in `theme` and a node's variation in `variation` ([gameui](gameui.md#themes-and-variations)). `Library.Theme(path)` loads a theme, and `resource.ScreenThemes(lib, base, images)` returns the `gameui.ScreenBuildOptions.Themes` loader that applies it over `base`, or over the screens' default theme when `base` is nil.
+
 ### labelStyle
 
 A reusable text appearance shared across many labels: font family, size, weight, italic, color, and text effects (`outline`, `outlineColor`, `shadow`, `shadowColor`, `shadowBlur`, `underline`, `strike`).
