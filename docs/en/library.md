@@ -2,6 +2,10 @@
 
 `github.com/nsgo-dev/game/pkg/tooling/library` finds shared asset packs, editor plugin packs and templates in a library and installs them into a game project. A library is a text index anyone can add a pack to with a pull request; installing a pack writes its files into the project and records them, and the references they add, in `game.yaml`. `go tool game library` runs it from the command line and the scene editor's library panel runs it from the editor.
 
+## Several libraries
+
+A project can list additional library indexes under `libraries` in `game.yaml`. Each entry is an https URL of an index file, or a clean relative path to an index file or a directory containing `index.yaml`. The shared library is included first unless the list names its URL or path, which places it at that position. `game library list` and `game plugin add <name>` search the merged indexes. If two indexes provide the same pack or plugin name, the command reports the ambiguity and requires an explicit `-index` to choose one.
+
 ## Mods, plugins and packs (#1268)
 
 The engine has three ways to extend a game, and they are not interchangeable:
