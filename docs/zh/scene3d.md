@@ -38,6 +38,8 @@ _, _ = hp, ok
 
 `SetParent(parent, true)` 根据世界矩阵求出新的局部变换，节点的绘制位置完全不变。若该局部变换需要切变（例如父节点带旋转且非均匀缩放、子节点不带旋转），或新父节点的缩放有零分量，则返回 `ErrNotDecomposable`，节点在层级中保持原样。
 
+将 `Reparent(parent)` 迁移为 `SetParent(parent, false)`，将 `ReparentKeepWorld(parent)` 迁移为 `SetParent(parent, true)`。将 `QueryFrustumVolume(frustum)` 迁移为 `CullFrustum(frustum)`。
+
 ## 动态胖 AABB / SAH `BVH` 与空间查询
 
 `Scene` 内置动态胖 AABB 包围体层次树（`BVH`），可在万级乃至五万级节点场景中高效执行裁剪与查询：

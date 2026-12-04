@@ -38,6 +38,8 @@ Use `SetParent(parent, keepWorld)`, `Detach`, `FindByName`, `FindByTag`, `Walk`,
 
 `SetParent(parent, true)` solves the new local transform from the world matrices, so the node stays exactly where it is drawn. When that local transform would need shear, as for an unrotated child under a rotated, non-uniformly scaled parent, or the new parent's scale has a zero component, it returns `ErrNotDecomposable` and leaves the node where it was in the hierarchy.
 
+Migrate `Reparent(parent)` to `SetParent(parent, false)` and `ReparentKeepWorld(parent)` to `SetParent(parent, true)`. Migrate `QueryFrustumVolume(frustum)` to `CullFrustum(frustum)`.
+
 ## Dynamic fat-AABB / SAH `BVH` and spatial queries
 
 `Scene` maintains a dynamic fat-AABB Bounding Volume Hierarchy (`BVH`) for fast culling and spatial queries across large scenes (10k–50k+ nodes):
