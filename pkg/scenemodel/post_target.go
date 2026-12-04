@@ -139,8 +139,11 @@ func (p *PostTarget) Resize(width, height int) error {
 
 // postTargetSize checks that width and height are positive and fit a texture dimension.
 func postTargetSize(width, height int) (uint32, uint32, error) {
-	if width <= 0 || height <= 0 || int64(width) > math.MaxUint32 || int64(height) > math.MaxUint32 {
-		return 0, 0, fmt.Errorf("scenemodel: post target: size %dx%d is out of range", width, height)
+	if width <= 0 || height <= 0 {
+		return 0, 0, fmt.Errorf("scenemodel: post target: size %dx%d is not positive", width, height)
+	}
+	if uint64(width) > math.MaxUint32 || uint64(height) > math.MaxUint32 {
+		return 0, 0, fmt.Errorf("scenemodel: post target: size %dx%d exceeds the uint32 range", width, height)
 	}
 	return uint32(width), uint32(height), nil
 }
