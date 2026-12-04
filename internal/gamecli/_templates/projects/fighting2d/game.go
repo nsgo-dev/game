@@ -6,10 +6,13 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/a11y"
+	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
 	"github.com/nsgo-dev/game/pkg/placeholder"
 	"github.com/nsgo-dev/game/pkg/quality"
+	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/nsgo/audio"
@@ -90,6 +93,17 @@ type fightingGame struct {
 	quality        *quality.Selector
 	canvasScale    *core.Signal[float32]
 	canvasSampling *core.Signal[core.ImageSampling]
+
+	// The player's settings (settings.go): one store that the settings menu, the first-launch prompt and the assists share, and the captions they drive.
+	settingsStore   *save.DefaultSettingsStore
+	settingsMenu    *gameui.SettingsMenu
+	settingsOpen    *core.Signal[bool]
+	settingsTick    *core.Signal[uint64]
+	firstLaunch     *gameui.FirstLaunchSettings
+	firstLaunchOpen *core.Signal[bool]
+	assist          *a11y.Assist
+	captions        *a11y.CaptionTrack
+	video           *screen.Video
 }
 
 // Root is the game's root NSGo component.
@@ -106,7 +120,7 @@ func rootWithHook(cx *core.Scope, hook func(*fightingGame)) core.Node {
 	if hook != nil {
 		hook(g)
 	}
-	return g.render()
+	return g.render(cx)
 }
 
 func newFightingGame(cx *core.Scope) *fightingGame {
@@ -169,6 +183,8 @@ func newFightingGame(cx *core.Scope) *fightingGame {
 			g.mixer.SetPaused(paused || g.scr == screenPaused || g.scr == screenReconnect)
 		},
 	}
+	// The settings apply to the loop's frame cap, so they load once the loop is set up and before it runs.
+	g.initSettings(cx)
 	g.loop.Run(cx)
 	return g
 }
@@ -234,6 +250,7 @@ func (g *fightingGame) startMatch(md mode) {
 		g.cpu = newCPU(&g.roster.file.CPU)
 	}
 	g.bannerLeft, g.comboLeft = 0, [2]int{}
+	g.captions.Clear()
 	g.result.Set("")
 	g.setScreen(screenFight)
 	g.controls.setDisconnectPolicy(g.disconnectPolicy(md == modeVersus))
@@ -270,6 +287,7 @@ func (g *fightingGame) pause(paused bool) {
 func (g *fightingGame) quit() {
 	g.mixer.SetPaused(false)
 	g.m, g.cpu = nil, nil
+	g.captions.Clear()
 	g.controls.setVersus(false)
 	g.setScreen(screenTitle)
 	g.controls.setDisconnectPolicy(g.disconnectPolicy(false))
@@ -278,11 +296,21 @@ func (g *fightingGame) quit() {
 	g.syncHUD()
 }
 
-// update is one fixed step.
+// update is one fixed step: it moves the current screen on, or steps the settings menu with the controllers while it is open over the title or pause screen.
 func (g *fightingGame) update(dt time.Duration) {
 	c := g.controls
 	was := g.scr
 	c.step(dt, was == screenTitle)
+	if g.settingsOpen.GetUntracked() {
+		if g.settingsMenu.StepGamepad(c.players.Gamepads()) {
+			g.bumpSettings()
+		}
+		return
+	}
+	// Captions run out on the result screen too, so one shown as the match ends does not stay there; they wait only while the fight is paused.
+	if g.scr != screenPaused && g.scr != screenReconnect {
+		g.captions.Update(dt)
+	}
 	if c.justPressed("hitboxes") {
 		g.hitboxes = !g.hitboxes
 	}
@@ -299,7 +327,10 @@ func (g *fightingGame) update(dt time.Duration) {
 		}
 		g.fightStep()
 	case screenPaused:
-		if c.justPressed("pause") || c.playerJustPressed(0, "start") || c.playerJustPressed(1, "start") {
+		switch {
+		case c.justPressed(actionSettings):
+			g.openSettings()
+		case c.justPressed("pause") || c.playerJustPressed(0, "start") || c.playerJustPressed(1, "start"):
 			g.pause(false)
 		}
 	case screenReconnect:
@@ -318,9 +349,16 @@ func (g *fightingGame) update(dt time.Duration) {
 	}
 }
 
-// titleStep lets each player pick a fighter with left and right and start: the first player's start fights the CPU, the second's starts a versus match.
+// titleStep lets each player pick a fighter with left and right and start: the first player's start fights the CPU, the second's starts a versus match, and settings opens the settings. On the first launch, it closes the accessibility prompt over the title screen instead.
 func (g *fightingGame) titleStep() {
+	if g.firstLaunchStep() {
+		return
+	}
 	c := g.controls
+	if c.justPressed(actionSettings) {
+		g.openSettings()
+		return
+	}
 	for i := range 2 {
 		switch {
 		case c.playerJustPressed(i, "left"):
@@ -360,12 +398,13 @@ func (g *fightingGame) fightStep() {
 	g.syncHUD()
 }
 
-// handle plays the sounds of a step's events and puts their banners up.
+// handle plays the sounds of a step's events, shows their captions and puts their banners up.
 func (g *fightingGame) handle(events []event) {
 	for _, e := range events {
 		if s := g.sounds[e.kind]; s != nil {
 			s.Play(audio.Voice{Volume: 0.8})
 		}
+		g.showCaption(e.kind)
 		switch e.kind {
 		case evRound:
 			g.showBanner(fmt.Sprintf("Round %d", g.m.round), g.roster.file.Rules.IntroSteps)

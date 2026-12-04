@@ -9,6 +9,7 @@ It shows:
 - Two players on one keyboard, on two game controllers, or on one touch screen (`input.TouchControls`), from one input map in `game.yaml`.
 - A CPU opponent that plays through the same input pipeline as a person.
 - Sound effects from the CC0 placeholder pack (`placeholder`, `sound`), a fixed-step `game.Loop`, a virtual resolution (`screen`) and a native HUD.
+- A `gameui.SettingsMenu` for volume, display, rebinding both players' actions and accessibility, opened from the title and pause screens and saved as it changes, a first-launch accessibility prompt before the first sound, and captions of the sounds that matter, all reading one settings file through `a11y.Assist`.
 - Headless `nsgotest` playthroughs that win and lose a match.
 
 ## Controls
@@ -19,6 +20,7 @@ It shows:
 | Light | J | . | X / Square, A / Cross | L |
 | Heavy | K | / | Y / Triangle, B / Circle | H |
 | Start, pause | Enter | Right Shift | Start | Pause |
+| Settings, on the title and pause screens | O | O | Back (View) | Settings |
 
 Hold back, away from the opponent, to guard; hold down-back to guard low. A low (a crouching attack, Basalt's quake) must be guarded crouching and an overhead (a jumping attack) standing. Against the CPU, player 1 may use either side of the keyboard. On the title screen, each player's left and right pick a fighter, player 1's Start fights the CPU and player 2's starts a versus match; with two controllers connected, the first goes to player 1 and the second to player 2, and each player keeps its assigned controller throughout the match. If an assigned controller disconnects during a versus match, the fight pauses and prompts that player to reconnect it, press a button on a free controller, or continue on the keyboard. F1 shows the hitboxes and hurtboxes in debug builds.
 
@@ -69,6 +71,7 @@ go run github.com/nsgo-dev/game/cmd/game project check
 - `cpu.go`: the CPU opponent.
 - `controls.go`: the input devices of both players.
 - `game.go`, `hud.go`, `draw.go`: the loop, the screens, the native HUD and the Canvas drawing.
+- `settings.go`: the player's settings in one store under `fighting2d.settings`: the settings menu and where its values go, the first-launch accessibility prompt, and the captions of the sounds that matter; `settings_test.go` opens the menu from the title and pause screens with the keyboard, a controller and touch, and checks that settings and bindings survive a relaunch.
 - `*_test.go`: data checks, rules tests and `nsgotest` playthroughs.
 
 ## Where to change it
@@ -77,7 +80,8 @@ go run github.com/nsgo-dev/game/cmd/game project check
 - A move's input: `data/<fighter>.moves.yaml`. A move named there plays the frame data move of the same name, or `crouch_<name>` while crouching and `air_<name>` in the air.
 - A new fighter: two data files and an entry in `data/match.yaml`'s `fighters`; the title screen lists it.
 - The rules or the CPU's difficulty: `data/match.yaml`.
-- Keys and buttons: `game.yaml`'s `input`, whose actions start with `p1_` or `p2_`.
+- Keys and buttons: `game.yaml`'s `input`, whose actions start with `p1_` or `p2_`. `rebindable` in `settings.go` lists the actions the settings menu's Controls tab rebinds.
+- Captions: `captions` in `settings.go` says what each sound that matters is; give a new one a caption. The first-launch prompt shows once per install, before the title screen.
 - Art: replace `draw.go`'s shapes with sprites, keyed by the move and frame each fighter plays.
 
 The sounds are the placeholder pack's, dedicated to the public domain (CC0 1.0); its `CREDITS.md` lists them.

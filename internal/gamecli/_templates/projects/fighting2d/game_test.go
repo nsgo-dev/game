@@ -22,15 +22,28 @@ const frame = time.Second / stepRate
 // matchLimit is the longest a whole match can take: every round to its timer, with the announcements between them.
 const matchLimit = 5 * 70 * time.Second
 
-func startGame(t *testing.T, opts ...nsgotest.Option) (*nsgotest.App, *fightingGame) {
+// launch starts the game as a player opens it, with opts such as the storage a past session kept, and returns the app and the game.
+func launch(t *testing.T, opts ...nsgotest.Option) (*nsgotest.App, *fightingGame) {
 	t.Helper()
 	var g *fightingGame
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		return rootWithHook(cx, func(x *fightingGame) { g = x })
 	}, append([]nsgotest.Option{nsgotest.Size(960, 540)}, opts...)...)
 	app.Advance(3 * frame)
-	if g == nil || !app.Exists("id:title-menu") {
-		t.Fatal("the game did not start on its title screen")
+	if g == nil {
+		t.Fatal("the game did not start")
+	}
+	return app, g
+}
+
+// startGame starts the game with opts, continues past the first-launch accessibility prompt, and returns the app and the game on the title screen.
+func startGame(t *testing.T, opts ...nsgotest.Option) (*nsgotest.App, *fightingGame) {
+	t.Helper()
+	app, g := launch(t, opts...)
+	app.Press("id:first-launch-continue")
+	app.Advance(3 * frame)
+	if !app.Exists("id:title-menu") {
+		t.Fatal("the game did not reach its title screen")
 	}
 	return app, g
 }

@@ -109,6 +109,12 @@ input:
           key: escape
         - kind: key
           key: p
+    - name: settings
+      bindings:
+        - kind: key
+          key: o
+        - kind: gamepadButton
+          button: back
     - name: hitboxes
       bindings:
         - kind: key

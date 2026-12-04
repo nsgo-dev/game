@@ -17,8 +17,8 @@ var (
 // firstFrameBackground is the color behind the arena, which nsgo.yaml's launch screen matches so a cold start does not flash a different color.
 const firstFrameBackground = 0x05060a
 
-// render is the game's view: the arena Canvas, which hears touch, the mouse and focused keys for the first player, under the native HUD and menus.
-func (g *fightingGame) render() core.Node {
+// render is the game's view: the arena Canvas, which hears touch, the mouse and focused keys for the first player, under the native HUD, captions and menus, and the settings menu and first-launch prompt over everything.
+func (g *fightingGame) render(cx *core.Scope) core.Node {
 	arena := core.View{
 		TestID:    "arena",
 		Focusable: func() bool { return true },
@@ -44,10 +44,13 @@ func (g *fightingGame) render() core.Node {
 		Children: []core.Node{
 			arena,
 			core.Show{When: func() bool { s := g.screen.Get(); return s == screenFight || s == screenPaused || s == screenReconnect }, Then: func(*core.Scope) core.Node { return g.fightHUD() }},
-			core.Show{When: func() bool { return g.screen.Get() == screenTitle }, Then: func(*core.Scope) core.Node { return g.titleMenu() }},
+			g.captionsView(cx),
+			core.Show{When: func() bool { return g.screen.Get() == screenTitle && !g.firstLaunchOpen.Get() }, Then: func(*core.Scope) core.Node { return g.titleMenu() }},
 			core.Show{When: func() bool { return g.screen.Get() == screenPaused }, Then: func(*core.Scope) core.Node { return g.pauseMenu() }},
 			core.Show{When: func() bool { return g.screen.Get() == screenReconnect }, Then: func(*core.Scope) core.Node { return g.reconnectMenu() }},
 			core.Show{When: func() bool { return g.screen.Get() == screenResult }, Then: func(*core.Scope) core.Node { return g.resultMenu() }},
+			g.settingsView(),
+			g.firstLaunch.View(cx),
 		},
 	}
 }
@@ -173,7 +176,7 @@ func pips(won, need int) string {
 	return s
 }
 
-// titleMenu picks the fighters and the opponent.
+// titleMenu picks the fighters and the opponent, and opens the settings.
 func (g *fightingGame) titleMenu() core.Node {
 	pick := func(i int, who string) core.Node {
 		return button(fmt.Sprintf("pick-p%d", i+1), who+" fighter", false, func() { g.cycle(i, 1) }, core.Text{
@@ -188,6 +191,7 @@ func (g *fightingGame) titleMenu() core.Node {
 			core.View{Style: core.Style{Direction: core.Row, Gap: 10}, Children: []core.Node{
 				button("vs-cpu", "Versus CPU", true, func() { g.startMatch(modeCPU) }),
 				button("vs-player", "Versus player", true, func() { g.startMatch(modeVersus) }),
+				button("title-settings", "Settings", false, g.openSettings),
 			}},
 			core.Text{
 				Content: "P1  WASD · J light · K heavy · Enter     P2  Arrows · . light · / heavy · Right Shift",
@@ -197,12 +201,13 @@ func (g *fightingGame) titleMenu() core.Node {
 	)
 }
 
-// pauseMenu resumes or quits the fight.
+// pauseMenu resumes the fight, opens the settings or quits.
 func (g *fightingGame) pauseMenu() core.Node {
 	return overlay("pause-menu", core.JustifyCenter, panel(
 		core.Text{Content: "Paused", Style: core.Style{Color: textColor, FontSize: 24, FontWeight: core.FontWeightBold}},
 		core.View{Style: core.Style{Direction: core.Row, Gap: 10}, Children: []core.Node{
 			button("resume-btn", "Resume", true, func() { g.pause(false) }),
+			button("pause-settings", "Settings", false, g.openSettings),
 			button("quit-btn", "Quit", false, g.quit),
 		}},
 	))
