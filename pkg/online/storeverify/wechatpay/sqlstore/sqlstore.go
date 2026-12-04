@@ -145,7 +145,7 @@ func (s *Store) Put(ctx context.Context, outTradeNo string, payload []byte) erro
 	return s.wrap("put", err)
 }
 
-// Lock implements wechatpay.DeliveryLocker. With the dialect's LockOrder it opens a transaction holding the order's lock, which unlock rolls back; the transaction holds one of the database's connections until then, and ends by itself when ctx does. Without LockOrder it returns at once.
+// Lock implements wechatpay.DeliveryLocker. With the dialect's LockOrder it opens a transaction holding the order's lock, which unlock rolls back; the transaction holds one of the database's connections until then, and ends by itself when ctx does. Get and Put take a second connection meanwhile, so a pool capped with SetMaxOpenConns must allow two connections for each order handled at once: with every connection holding a lock, Get waits until ctx ends. Without LockOrder it returns at once.
 func (s *Store) Lock(ctx context.Context, outTradeNo string) (func(), error) {
 	if s.d.LockOrder == "" {
 		return func() {}, nil
