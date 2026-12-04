@@ -1,5 +1,0 @@
-### Added
-
-- `game/pkg/flow`: add the resumable `Commands` command-list interpreter (`say`, `choose`, `if`/`else` with `pkg/expr` expressions, `set`/`self` wired to `flow.Vars`, `give`/`take`, `move` routes, `transfer`, `sound`, `run`, `call` via `CommandRegistry` with load-time `CommandParam` validation), `EventConditions.Items`/`Expr`, `CommandListDoc`, `EventRunner.SavePart()`, and JSON Schema `mapevent.v1.json` (#1755).
-- `game/pkg/dialogue`: add `Options.Commands`, `Options.CommandLists`, `UpdateCommands`, `Ended`, and `DialogueStep` so Yarn scripts and `flow.Commands` lists invoke each other cleanly (#1755).
-- `game/pkg/sceneformat`, `game/pkg/editor`, `game/pkg/tooling/assetcheck`: add the built-in `map_event` scene component (`action`, `touch`, `autorun`, `parallel` triggers, `tile_movement` route execution, `map_event.*` signals/handlers, `BuiltScene.Snapshot`/`Restore`, editor inspector registration, and `assetcheck` validation for `*.event.yaml` and `map_event` variables) (#1755).

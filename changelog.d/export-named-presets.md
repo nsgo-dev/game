@@ -1,5 +1,0 @@
-### Added
-
-- `pkg/project`: allow multiple named export presets per platform (requiring unique `name` once two presets share a platform), add top-level `overrides` keyed by built-in or preset feature tags with deterministic `File.For(features)` merging, lossless `Encode` round-trip, recursive `**` glob matching (`MatchAssetPattern`, `Preset.MatchAsset`), and runtime feature queries (`project.Features()`, `project.HasFeature`) (#1428).
-- `cmd/game release`, `cmd/game assets`, and `pkg/tooling/assetbuild`: add `-preset <name>` to build a single named preset into its own output directory with per-preset Go build tags (`GOFLAGS`), generated `internal/buildfeatures/features.go` plus `-ldflags` feature injection, and `include`/`exclude` asset filtering across asset targets, manifests, and packaged `resources/` (#1428).
-- `pkg/editor`: list export presets by name on the Export page with inline editing for preset name, feature tags, Go build tags, and include/exclude asset filters, and show override source badges and a feature/preset override preview on the Project page (#1428).

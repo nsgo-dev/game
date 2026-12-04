@@ -1,4 +1,0 @@
-### Added
-
-- `game/render3d`: depth-tested instanced GPU drawing for billboards (`GPUBillboardBatch`, `NewBillboardPipeline`, `BillboardWGSL`, `BillboardLitWGSL`, `BillboardFixed` mode, `BillboardCutout` / two-pass `OpaquePrePass` / `BillboardHash` / `BillboardBlend`, `LightRig` shading, `NoDepthTest` opt-out, `FixedSize`, `Queue` routing), `Sprite3D`, `AnimatedSprite3D` (driven by `animclip` flipbook clips), `Label3D` / `GPUSDFTextAtlas` / `GPUSDFTextBatch` / `NewSDFTextPipeline`, and depth-tested GPU ribbon trails (`TrailRenderer` with `TrailBlendAlpha`, `TrailBlendAdditive`, and optional texture) (#1392).
-- `game/text`: `SDFFont.AppendWorldQuads`, `WorldQuad`, and atlas page accessors (`PageCount`, `PageSize`, `PageImage`) for depth-tested GPU SDF world text while keeping `DrawWorld` for 2D overlays (#1392).

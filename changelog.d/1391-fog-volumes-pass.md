@@ -1,4 +1,0 @@
-### Added
-
-- `game/pkg/render3d`: added fragment-only analytic local fog volume rendering (`FogVolumePass`, `FogVolumeWGSL`) and pure-Go CPU reference (`FogVolume.IntersectRay`, `EvaluateRay`, `EvaluateRayShadowed`, `EvaluateRayWithShadowGrid`, `FogVolumePhaseHG`) supporting box, ellipsoid and cylinder shapes with density, color, emission, closed-form exponential height falloff, surface-distance edge fade, Henyey-Greenstein directional scattering, optional directional shadow light shafts, scene-depth clipping and back-to-front `Queue` sorting on both full and WebGL 2 / GLES 3.0 (`NoGPUCompute`) profiles (#1391).
-- `game/pkg/sceneformat`, `game/pkg/scenemodel`: added version 4 scene object `fogVolume` component (`FogVolumeDoc`, `FogVolumeShape`, JSON schema `scene.v4.json`, 3-way merge and override support) and integrated local fog volume rendering interleaved with transparent geometry in `scenemodel.Renderer` (#1391).

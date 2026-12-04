@@ -1,3 +1,0 @@
-### Added
-
-- `game/pkg/tooling/templatemeta`, `game new`, `game/pkg/editor`, `game/pkg/editor/editormcp`: every project template ships a versioned `template.yaml` manifest (title and summary per locale, genre, dimension, orientation, players, inputs, platforms, controls and tags, schema `template.v1.json`) that `templatemeta.Parse` and `templatemeta.Encode` read and write canonically; `game new -list` prints its summaries, `game new -list -json` prints the manifests, the editor Start Screen takes each card's title, summary and dimension from it instead of guessing 3D from the name, and the new read-only editor MCP tool `templates_list` returns the templates filtered by genre, dimension, orientation, input and player count (#1955).

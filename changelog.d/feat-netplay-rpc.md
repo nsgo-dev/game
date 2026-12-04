@@ -1,3 +1,0 @@
-### Added
-
-- `game/online/netplay`: add non-blocking request/response RPC (`Serve`, `ServeRaw`, `Call`, `CallRaw`, `CallOptions`, `Code`, `Status`, `StatusError`, `StatusCode`, `RPCStats`) on top of `Router` (`KindRPCRequest = 6`, `KindRPCResponse = 7`) over `ChannelReliableOrdered`, with per-peer monotonic request IDs, deterministic router-clock deadlines (`Router.SetClock`, defaulting to `LoopbackHub.Now()` on loopback), configurable per-peer response deduplication (`Router.SetRPCCacheSize`, default 64, cleared on `PeerLeft` via `Router.NextEvent` or `Router.HandlePeerEvent`), automatic resend with original IDs after session resume, and internal-error hiding (#1317).

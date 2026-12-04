@@ -1,4 +1,0 @@
-### Added
-
-- Added adaptive music runtime `sound.Mixer.Interactive` / `sound.InteractiveMusic` (`pkg/sound`) with bar-synced, beat-synced, immediate and clip-end transitions, single-shot `via` stingers, lockstep layered stems (`SetStemVolume`, `FadeStemVolume`), deterministic linear/sequential/seeded-shuffle playlists (`PlayPlaylist`, `SetPlaylistSeed`), `OnBeat`/`OnBar` callbacks, `*rhythm.Timing` integration (`sound.BeatTiming`), audio-clock scheduling via `audio.Now` + `audio.Voice.StartAt` (with automatic `audio.Player` fallback and `Mixer.Unblock` support), and bus ducking/pause integration.
-- Connected `resource.Music` (`*.music.yaml`) to `sound.Mixer.Interactive` via `Music.MusicPiece()` (`sound.MusicPieceSource`) and `Library.Music`, added `game check` validation and `game mv`/`game index` reference tracking for clip `source` and `stems` paths, and added `examples/adaptivemusic` demonstrating exploration/combat bar-synced switching and stem fading.

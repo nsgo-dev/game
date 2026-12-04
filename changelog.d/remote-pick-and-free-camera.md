@@ -1,4 +1,0 @@
-### Added
-
-- `pkg/mcp`: added `game_entity_at` (window/viewport picking through `screen.Viewport` across 2D screen-space HUD and world-space scene layers, 2D physics bodies and triggers, and 3D scenes via `scene3d.Pick`) and `game_camera_override` (detached 2D `tilemap.Camera` and 3D `scene3d.Camera` draw-camera override via `Config.CameraFunc`/`Camera3DFunc`, `Bridge.Camera()`, `Bridge.Camera3D()`, and `Bridge.WithDrawCamera`, leaving game state and simulation steps untouched and compiling out under `-tags release`) (#1436).
-- `pkg/editor`: added **Select** and **Free camera** toggles to the remote Play bar so clicking the running game view picks entities into the Remote tab and live inspector (with `Alt`-click cycling overlapping hits) and Free camera drives the detached debug camera with 2D viewport pan/zoom and 3D fly controls (#1436).

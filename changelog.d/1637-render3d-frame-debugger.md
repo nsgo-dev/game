@@ -1,5 +1,0 @@
-### Added
-
-- `game/pkg/render3d`: label every 3D render pass and draw group with NSGo GPU debug groups (`PushDebugGroup`/`PopDebugGroup` and debug markers) for Xcode/RenderDoc captures, add `render3d.FrameCapture` (dev-only, stripped to zero-cost no-ops under `-tags release`) for pass-by-pass and draw-by-draw frame recording with bounded `Device.ReadTexture` pass target PNG thumbnails and `MaxDraws` "draw up to here" scrubbing, and add `render3d.Resources()` (`GPUResource` list sorted by size whose texture and buffer byte totals match `RenderStats.TextureBytes` and `RenderStats.BufferBytes`) (#1637).
-- `game/pkg/scenemodel`: add `Renderer.SetFrameCapture` and `Renderer.CaptureFrame` with GPU debug groups and per-pass target thumbnail readback across shadows, sky, opaque, and transparent passes (#1637).
-- `game/pkg/editor`, `game/pkg/editor/editormcp`: add the **Frame Debug** tab to the Editor Profiler panel (pass & draw tree, selected pass target image, "draw up to here" scrubber, draw state strip, and live GPU resources sorted by size) and the `game_frame_capture` MCP tool returning capture JSON plus pass target PNG images (#1637).

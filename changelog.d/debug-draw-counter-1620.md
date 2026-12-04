@@ -1,3 +1,0 @@
-### Added
-
-- `pkg/sprite`, `pkg/tilemap`, `pkg/particles`, `pkg/scene`, `pkg/tooling/gamedebug`, `pkg/mcp`: count draw calls and batch-break reasons automatically with zero steady-state allocations via `sprite.DrawCounter` (aliased as `gamedebug.DrawCounter`, compiled to no-ops under `-tags release`). Attach to `Batch.Stats`, `Tilemap.Stats`, `YSortDrawer.Stats`, `Emitter.Stats`, `Scene.Stats`, `gamedebug.Options.DrawCounter`, and `mcp.Config.DrawCounter`; `gamedebug.Overlay` displays a sorted `breaks: ...` line and `game_perf_readout` returns `draw_breaks`. Starburst and Cave Run enable automatic draw counting in development builds (#1620).

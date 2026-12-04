@@ -1,3 +1,0 @@
-### Added
-
-- `pkg/editor`, `pkg/editor/editormcp`: add `New Rig…` (`file.newRig`), `New GridMap…` (`file.newGridMap`), and `New Tileset…` (`file.newTileset`) commands across **File > New**, the header File menu, Command Palette, file browser context menu, and editor MCP tools (`rig_create`, `gridmap_create`, `tileset_create`), offer **Place in scene** right after saving a new rig or GridMap (`PlaceOpenGridMap`, `PlaceGridMap`), and allow the layer tilemap setup UI to attach a layered `*.tileset.yaml` grid or convert an atlas-backed grid to one while keeping painted tiles in a single undo step (`AddLayerLayeredTilemap`, `SetLayerTilemapTilesetFile`) (#1504).

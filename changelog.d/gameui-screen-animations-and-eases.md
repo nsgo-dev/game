@@ -1,5 +1,0 @@
-### Added
-
-- `pkg/resource`, `pkg/animclip`, `pkg/editor`: added 21 snake-case named eases to `resource.Interp` (`sine`, `quad`, `cubic`, `expo`, `back`, `bounce`, and `elastic` with `_in`, `_out`, and `_in_out`), evaluated by `Interp.Eval` and `animclip.Player`, and selectable in the editor's animation keyframe picker (#1342).
-- `pkg/gameui`: added per-node `Transform` (`X`, `Y`, `ScaleX`, `ScaleY`, `Rotation`, `Alpha`, `Pivot`) applied across drawing (with nested alpha multiplication) and pointer hit testing on all widgets, plus optional `alpha`, `scaleX`, `scaleY`, `rotation`, `pivot`, and top-level `animations` map on `*.screen.yaml` documents with `BuiltScreen.Play`, `Update`, `Stop`, and `OnEvent` playback (#1342).
-- `pkg/animclip`, `pkg/tooling/assetcheck`, `pkg/tooling/refs`: added `animclip.NewPlayerProps`, `CheckProps`, `LookupProp`, `ScreenProperties`, `BindScreen`, `ScreenAnimations`, and `BindScreenAnimations` to drive UI screen nodes from `*.animation.yaml` clips; `game check` validates screen animation targets, properties, and key ranges with file and line numbers, and `refs` / `game mv` track screen `animations` paths (#1342).

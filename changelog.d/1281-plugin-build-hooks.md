@@ -1,3 +1,0 @@
-### Added
-
-- `pkg/editor`, `pkg/editor/editorcmd`, `game release`: editor plugins can run code around release builds with `Plugin.BuildHooks` (`Before`, `After`, `BuildInfo`, `BuildArtifact`), in `plugins:` order, as the Build and Release screen's `Plugins before build` and `Plugins after build` steps and, through the project's editor command's new `-build-hook before|after -build-info <file.json>` headless mode, before and after each `nsgo build` of `game release`, including `-dry-run`; hooks write only text or media files under the project or the output directory (`BuildInfo.WriteFile`), and a failing hook fails the build naming its plugin (#1281).

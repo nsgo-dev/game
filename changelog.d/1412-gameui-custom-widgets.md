@@ -1,4 +1,0 @@
-### Added
-
-- **gameui**: Extended external custom widgets (`Custom`, `CustomWidget`) with `PointerHandler` (`PointerEvent`, local-coordinate `PointerDown`/`PointerMove`/`PointerUp`/`PointerCancel` and pointer capture), `NavHandler` (`NavAction` interception), exported `Focusable`/`HitTester` interfaces, `Disabled`, and `Nav` (`NavOverrides`), plus `CustomContainer` (with `SetWidgetBounds` and `MeasureWidget`/`MeasureChild`) for custom multi-child layouts such as radial menus and hex grids. (#1412)
-- **gameui / tooling**: Added `custom` (`NodeCustom`) screen nodes with required `kind`, `ScreenBuildOptions.Custom` constructors (`*loaderr.Error` on unregistered kinds), `game generate screen` bindings (`*gameui.Custom`), JSON schema validation, and `CheckScreen` / `assetcheck` / `editorcmd` `IssueUnknownCustomKind` diagnostics. (#1412)

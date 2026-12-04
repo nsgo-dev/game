@@ -1,4 +1,0 @@
-### Added
-
-- `game/pkg/online/netplay`: add `NewListenHost` (`ListenHost`, `ListenServerTransport`, `ListenLocalTransport`) to wrap any server `Transport` (`UDPServer`, `WebSocketServer`, `WebTransportServer`, or loopback) with an in-process local player peer that reserves a non-colliding `PeerID`, emits `PeerJoined`/`PeerLeft`, honors channel configs and inbox limits, and kicks remote peers with `"host left"` on close (#1445).
-- `game/pkg/online/lan`: add DNS-SD LAN discovery (`Advertise`, `AdvertiseWith`, `Advertisement.Update`/`SetPlayers`/`SetLobby`/`Stop`, `Browse`, `Event`, `Transport`, `Addr`, `WebSocketURL`, `EncodeTXT`, `DecodeTXT`, `ParseTXT`, `FromService`, `LocalService`) wrapping NSGo's `core.Scope.AdvertiseService`/`BrowseServices` with RFC 6763 TXT limits, untrusted TXT hardening, and `ErrDiscoveryUnavailable` on web targets (#1445).
