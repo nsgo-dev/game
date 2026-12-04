@@ -1,0 +1,6 @@
+version: 1
+groups:
+  - name: shared
+    include: [ui/**/*.png, sounds/click.wav]
+    exclude: [ui/debug/**]
+    labels: [common, menu]

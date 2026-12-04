@@ -5973,3 +5973,19 @@ Each entry starts with a line `<!-- format: <package>[#<name>] -->`. Each YAML f
 `assets.plan.yaml` asset items may carry `status` (`planned`, `placeholder`, `generating`, `picked`, or `imported`), `generator`, non-negative `maxRetries` and `reuse` counts, and a `fallbackReason`. These fields describe planning state. Editor approvals and generator submission remain dependent on #1939 and #1748.
 
 Image import settings accept the KTX2 formats supported by the tooling, including BC7, ETC2 RGBA, ASTC 4x4 and UASTC, plus optional `maxSize` and per-target format overrides.
+
+<!-- format: assets#groups -->
+### Asset groups manifest
+
+| File | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `assets/groups.yaml` | `version: 1` | `assets.ParseGroups`, `assets.EncodeGroups` | Named groups with relative include and exclude globs and optional labels |
+
+```yaml
+version: 1
+groups:
+  - name: shared
+    include: [ui/**/*.png, sounds/click.wav]
+    exclude: [ui/debug/**]
+    labels: [common, menu]
+```

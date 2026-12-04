@@ -5974,3 +5974,19 @@ Ren: The sky is the same size. #line:obs_06
 `assets.plan.yaml` 资源条目可包含 `status`（`planned`、`placeholder`、`generating`、`picked` 或 `imported`）、`generator`、非负的 `maxRetries` 与 `reuse` 计数，以及 `fallbackReason`。这些字段描述规划状态。编辑器审批与生成器提交仍依赖 #1939 和 #1748。
 
 图像导入设置支持工具链提供的 KTX2 格式，包括 BC7、ETC2 RGBA、ASTC 4x4 与 UASTC，并支持可选 `maxSize` 与按目标覆盖格式。
+
+<!-- format: assets#groups -->
+### 资源组清单
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `assets/groups.yaml` | `version: 1` | `assets.ParseGroups`、`assets.EncodeGroups` | 带相对 include 和 exclude glob 及可选标签的资源组 |
+
+```yaml
+version: 1
+groups:
+  - name: shared
+    include: [ui/**/*.png, sounds/click.wav]
+    exclude: [ui/debug/**]
+    labels: [common, menu]
+```
