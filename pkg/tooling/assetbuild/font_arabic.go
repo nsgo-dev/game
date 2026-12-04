@@ -45,7 +45,7 @@ func newArabicShaper(data []byte, sf *sfnt.Font, buf *sfnt.Buffer, size, ascent 
 	return s, nil
 }
 
-// glyph shapes form's letters with a zero width joiner on each side the form joins and draws the glyphs they give as one, positioned as shaping places them. It reports false when shaping gives no glyph for them, such as for a font without the letters.
+// glyph shapes form's letters with a zero width joiner on each side the form joins and draws the glyphs they give as one, positioned as shaping places them. It reports false when shaping gives no glyph for them, such as for a font without the letters, or gives a joined form or a ligature only the letters' own glyphs (unshaped).
 func (s *arabicShaper) glyph(form text.ArabicForm) (fontGlyph, bool) {
 	var in []rune
 	start := 0
@@ -97,7 +97,7 @@ func (s *arabicShaper) glyph(form text.ArabicForm) (fontGlyph, bool) {
 		}
 		pen += g.Advance
 	}
-	if len(gids) == 0 {
+	if len(gids) == 0 || s.unshaped(form, gids) {
 		return fontGlyph{}, false
 	}
 	for i := range segs {
@@ -115,6 +115,26 @@ func (s *arabicShaper) glyph(form text.ArabicForm) (fontGlyph, bool) {
 	dr, img := rasterizeSegments(segs, fixed.P(0, s.ascent))
 	g.xoffset, g.yoffset, g.img = dr.Min.X, dr.Min.Y, img
 	return g, true
+}
+
+// unshaped reports whether gids, the glyphs shaping gave form, are only the font's own glyphs for form's letters although form joins a neighbor or is a ligature: a font without substitutions for those letters, such as one with no GSUB, shapes every form to the isolated letter, and baking that as a joined form would have its neighbors connect toward a letter that does not connect back.
+func (s *arabicShaper) unshaped(form text.ArabicForm, gids []gtfont.GID) bool {
+	letters := []rune(form.Letters)
+	if !form.JoinsBefore && !form.JoinsAfter && len(letters) == 1 {
+		return false // an isolated form is the letter's own glyph
+	}
+	nominal := map[gtfont.GID]bool{}
+	for _, r := range letters {
+		if gid, ok := s.face.NominalGlyph(r); ok {
+			nominal[gid] = true
+		}
+	}
+	for _, gid := range gids {
+		if !nominal[gid] {
+			return false
+		}
+	}
+	return true
 }
 
 // rasterizeSegments draws segs with their origin at dot as golang.org/x/image/font/opentype's Face.Glyph draws one glyph (v0.48.0 font/opentype/opentype.go:153), as white ink with the coverage as alpha, and returns the pixel rectangle it covers relative to dot's pixel grid.
