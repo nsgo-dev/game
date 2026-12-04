@@ -313,6 +313,29 @@ func (a *Actions) VectorNames() []string {
 	return slices.Sorted(maps.Keys(seen))
 }
 
+// SetVector sets an injected 2D contribution to vector name, added to its other sources on each subsequent Step until ClearVector or Reset is called, as SetAxis does for an axis. It only reaches a vector bound with BindVector or BindVectorSpec. Each component is clamped to [-1, 1]; a NaN component is ignored.
+func (a *Actions) SetVector(name string, x, y float64) {
+	if a == nil || name == "" || math.IsNaN(x) || math.IsNaN(y) {
+		return
+	}
+	if a.injectedVectors == nil {
+		a.injectedVectors = make(map[string][2]float64)
+	}
+	a.injectedVectors[name] = [2]float64{clampAxis(x), clampAxis(y)}
+	a.wake()
+}
+
+// ClearVector removes an injected contribution previously set with SetVector for vector name.
+func (a *Actions) ClearVector(name string) {
+	if a == nil {
+		return
+	}
+	if _, ok := a.injectedVectors[name]; ok {
+		delete(a.injectedVectors, name)
+		a.wake()
+	}
+}
+
 // Vector returns the value of vector name for the current step, as VectorBinding or VectorSpec describes, or the zero vector if name is unbound.
 func (a *Actions) Vector(name string) math2d.Vec2 {
 	if a == nil || name == "" {
@@ -328,6 +351,10 @@ func (a *Actions) Vector(name string) math2d.Vec2 {
 		}
 		if b.Y != "" {
 			y = a.Axis(b.Y)
+		}
+		if iv, ok := a.injectedVectorSnap[name]; ok {
+			x = clampUnit(x + iv[0])
+			y = clampUnit(y + iv[1])
 		}
 		if !b.Raw {
 			if l := math.Hypot(x, y); l > 1 {
@@ -371,6 +398,10 @@ func (a *Actions) evalVectorSpec(name string, spec VectorSpec) math2d.Vec2 {
 		snap := a.vectorStickSnap[name]
 		x += snap[0]
 		y += snap[1]
+	}
+	if iv, ok := a.injectedVectorSnap[name]; ok {
+		x += iv[0]
+		y += iv[1]
 	}
 	x = clampUnit(x)
 	y = clampUnit(y)

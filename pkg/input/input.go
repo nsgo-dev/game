@@ -174,6 +174,9 @@ type Actions struct {
 	injectedHeld     map[string]bool
 	injectedAxes     map[string]float64
 	injectedAxisSnap map[string]float64
+	// injectedVectors are 2D contributions set with SetVector, snapshotted into injectedVectorSnap on each Step.
+	injectedVectors    map[string][2]float64
+	injectedVectorSnap map[string][2]float64
 
 	// Motor accessibility assists evaluated inside Step.
 	stepRate      int
@@ -538,6 +541,7 @@ func (a *Actions) Step() {
 	clear(a.stepLatched)
 	clear(a.padAxes)
 	clear(a.injectedAxisSnap)
+	clear(a.injectedVectorSnap)
 
 	if a.hasAssists() || len(a.assistState) > 0 {
 		a.stepWithAssists()
@@ -603,6 +607,14 @@ func (a *Actions) Step() {
 		}
 		for name, v := range a.injectedAxes {
 			a.injectedAxisSnap[name] = v
+		}
+	}
+	if len(a.injectedVectors) > 0 {
+		if a.injectedVectorSnap == nil {
+			a.injectedVectorSnap = make(map[string][2]float64, len(a.injectedVectors))
+		}
+		for name, v := range a.injectedVectors {
+			a.injectedVectorSnap[name] = v
 		}
 	}
 	a.stepMotion()
@@ -753,6 +765,8 @@ func (a *Actions) Reset() {
 	clear(a.injectedHeld)
 	clear(a.injectedAxes)
 	clear(a.injectedAxisSnap)
+	clear(a.injectedVectors)
+	clear(a.injectedVectorSnap)
 	clear(a.assistState)
 	a.resetTriggerState()
 	clear(a.actionDirectLatched)

@@ -108,6 +108,8 @@ type desktopDriver struct {
 	uploadLeaderboardScore        func(self uintptr, board uint64, method, score int32, details *int32, detailsCount int32) uint64
 	downloadLeaderboardEntries    func(self uintptr, board uint64, request, rangeStart, rangeEnd int32) uint64
 	getDownloadedLeaderboardEntry func(self uintptr, entries uint64, index int32, entry *byte, details *int32, detailsMax int32) bool
+
+	steamInput desktopInput
 }
 
 func openPlatformDriver(opts Options) (Driver, error) {
@@ -223,6 +225,7 @@ func (d *desktopDriver) bindCoreSymbols() error {
 	d.bindOptional(&d.uploadLeaderboardScore, "SteamAPI_ISteamUserStats_UploadLeaderboardScore")
 	d.bindOptional(&d.downloadLeaderboardEntries, "SteamAPI_ISteamUserStats_DownloadLeaderboardEntries")
 	d.bindOptional(&d.getDownloadedLeaderboardEntry, "SteamAPI_ISteamUserStats_GetDownloadedLeaderboardEntry")
+	d.bindInputSymbols()
 	return nil
 }
 
@@ -268,6 +271,8 @@ func (d *desktopDriver) Init() (InitResult, string, error) {
 }
 
 func (d *desktopDriver) Shutdown() error {
+	// ISteamInput is shut down before the API it belongs to.
+	d.InputShutdown()
 	if d.initialized && d.shutdown != nil {
 		d.shutdown()
 		d.initialized = false

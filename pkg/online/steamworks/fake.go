@@ -37,6 +37,12 @@ type FakeDriver struct {
 	// GamepadKeyboardUnavailable makes ShowGamepadTextInput fail, as Steam does outside Big Picture and the Steam Deck.
 	GamepadKeyboardUnavailable bool
 
+	// SteamInputUnavailable makes InputInit fail.
+	SteamInputUnavailable bool
+	// OriginNames and OriginGlyphs are what InputOriginName and InputOriginGlyph return for each EInputActionOrigin.
+	OriginNames  map[int32]string
+	OriginGlyphs map[int32]string
+
 	// Optional symbol resolver for tests that exercise ResolveSymbol.
 	Symbols map[string]uintptr
 
@@ -70,6 +76,7 @@ type FakeDriver struct {
 	textInputs      []FakeGamepadTextInput
 
 	userStats fakeUserStatsState
+	input     fakeInputState
 
 	queue       []RawCallback
 	apiResults  map[uint64]fakeCallResult
