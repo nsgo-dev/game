@@ -632,6 +632,9 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 				case reflect.Uint32:
 					e.SetUint(2)
 				case reflect.Bool:
+					if key == "modelLights" && look["model"] == "" {
+						continue
+					}
 					if look[key] == "false" {
 						continue
 					}

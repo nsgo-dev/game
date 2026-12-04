@@ -1361,6 +1361,8 @@ func (m *sceneMerger) mergeObjectOverrideFields(st *sideTracker, ctx conflictCtx
 		Model:            mergePtr(m, st, ctx, fn("model"), b.Model, o.Model, t.Model),
 		ModelNode:        mergePtr(m, st, ctx, fn("modelNode"), b.ModelNode, o.ModelNode, t.ModelNode),
 		ModelMesh:        mergePtr(m, st, ctx, fn("modelMesh"), b.ModelMesh, o.ModelMesh, t.ModelMesh),
+		ModelLights:      mergePtr(m, st, ctx, fn("modelLights"), b.ModelLights, o.ModelLights, t.ModelLights),
+		ModelLightIntensity: mergePtr(m, st, ctx, fn("modelLightIntensity"), b.ModelLightIntensity, o.ModelLightIntensity, t.ModelLightIntensity),
 		GridMap:          mergePtr(m, st, ctx, fn("gridMap"), b.GridMap, o.GridMap, t.GridMap),
 		Terrain:          mergePtr(m, st, ctx, fn("terrain"), b.Terrain, o.Terrain, t.Terrain),
 		Occluder:         m.mergeOccluder(st, ctx, fn("occluder"), b.Occluder, o.Occluder, t.Occluder),
@@ -2571,6 +2573,8 @@ func (m *sceneMerger) mergeObjectFields(st *sideTracker, ctx conflictCtx, b, o, 
 		Model:            mergeScalar(m, st, ctx, "model", b.Model, o.Model, t.Model),
 		ModelNode:        mergeScalar(m, st, ctx, "modelNode", b.ModelNode, o.ModelNode, t.ModelNode),
 		ModelMesh:        mergeScalar(m, st, ctx, "modelMesh", b.ModelMesh, o.ModelMesh, t.ModelMesh),
+		ModelLights:      mergeScalar(m, st, ctx, "modelLights", b.ModelLights, o.ModelLights, t.ModelLights),
+		ModelLightIntensity: mergePtr(m, st, ctx, "modelLightIntensity", b.ModelLightIntensity, o.ModelLightIntensity, t.ModelLightIntensity),
 		GridMap:          mergeScalar(m, st, ctx, "gridMap", b.GridMap, o.GridMap, t.GridMap),
 		Terrain:          mergeScalar(m, st, ctx, "terrain", b.Terrain, o.Terrain, t.Terrain),
 		Occluder:         m.mergeOccluder(st, ctx, "occluder", b.Occluder, o.Occluder, t.Occluder),
@@ -3198,6 +3202,8 @@ func objectOverrideEqual(a, b ObjectOverride) bool {
 		ptrEqual(a.Model, b.Model) &&
 		ptrEqual(a.ModelNode, b.ModelNode) &&
 		ptrEqual(a.ModelMesh, b.ModelMesh) &&
+		ptrEqual(a.ModelLights, b.ModelLights) &&
+		ptrEqual(a.ModelLightIntensity, b.ModelLightIntensity) &&
 		ptrEqual(a.GridMap, b.GridMap) &&
 		ptrEqual(a.Terrain, b.Terrain) &&
 		occluderEqual(a.Occluder, b.Occluder) &&
@@ -3267,6 +3273,8 @@ func objectOwnEqual(a, b *ObjectDoc) bool {
 		a.Model == b.Model &&
 		a.ModelNode == b.ModelNode &&
 		a.ModelMesh == b.ModelMesh &&
+		a.ModelLights == b.ModelLights &&
+		ptrEqual(a.ModelLightIntensity, b.ModelLightIntensity) &&
 		a.GridMap == b.GridMap &&
 		a.Terrain == b.Terrain &&
 		occluderEqual(a.Occluder, b.Occluder) &&
@@ -3446,6 +3454,8 @@ func cloneObjectOverride(o ObjectOverride) ObjectOverride {
 		Model:            clonePtr(o.Model),
 		ModelNode:        clonePtr(o.ModelNode),
 		ModelMesh:        clonePtr(o.ModelMesh),
+		ModelLights:      clonePtr(o.ModelLights),
+		ModelLightIntensity: clonePtr(o.ModelLightIntensity),
 		GridMap:          clonePtr(o.GridMap),
 		Terrain:          clonePtr(o.Terrain),
 		Occluder:         cloneOccluder(o.Occluder),
