@@ -10,8 +10,8 @@ import cover14 from "../../../template/roguelike2d/template/store/media/gallery-
 import cover15 from "../../../template/rpg2d/template/store/media/gallery-1280x720.png"
 import cover16 from "../../../template/rts2d/template/store/media/gallery-1280x720.png"
 import cover17 from "../../../template/shmup2d/template/store/media/gallery-720x1280.png"
-import cover18 from "../../../template/tap2d/template/store/media/gallery-720x1280.png"
-import cover19 from "../../../template/towerdefense2d/template/store/media/gallery-1280x720.png"
+import cover19 from "../../../template/tap2d/template/store/media/gallery-720x1280.png"
+import cover20 from "../../../template/towerdefense2d/template/store/media/gallery-1280x720.png"
 
 export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
   {
@@ -679,7 +679,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Arcade", "Endless", "One-Touch", "Portrait"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/tap2d/template"),
-    cover: cover18,
+    cover: cover19,
     license: "Apache-2.0",
   },
   {
@@ -713,7 +713,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Tower Defense"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/towerdefense2d/template"),
-    cover: cover19,
+    cover: cover20,
     license: "Apache-2.0",
   },
   {
