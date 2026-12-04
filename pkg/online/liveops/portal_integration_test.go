@@ -281,3 +281,81 @@ func TestPortalWithHostBridgeActionsAndCrazyGamesMuteAudio(t *testing.T) {
 		t.Fatalf("RewardedAsync error = %v, %v; want false, non-nil", rewGranted, rewErr)
 	}
 }
+
+func TestAdsOverPortalWithHostBridgeAndActions(t *testing.T) {
+	sdk := &cgFakeSDK{reward: true}
+	provider := &funnelProvider{}
+	an := liveops.NewMemoryAnalytics(provider)
+	if err := an.SetConsent(liveops.ConsentGranted); err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		loop    *game.Loop
+		mixer   *sound.Mixer
+		actions *input.Actions
+		ads     *liveops.Ads
+		portal  *liveops.Portal
+		initErr error
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		loop = &game.Loop{}
+		mixer = sound.NewMixer(cx, "liveops.ads.test")
+		actions = input.NewActions()
+		actions.Bind("jump", input.Key("Space"))
+		bridge := hostbridge.Attach(cx, loop, mixer)
+		portal, initErr = liveops.NewPortal(cx, liveops.PortalOptions{Provider: liveops.PortalPoki, SDK: sdk, Timeout: time.Second})
+		if initErr == nil {
+			ads = liveops.NewAds(liveops.AdsOptions{Host: portal.AdHost(cx), Bridge: bridge, Actions: actions, Analytics: an, NewShowID: func() string { return "show-1" }})
+		}
+		return core.View{}
+	})
+	if initErr != nil {
+		t.Fatalf("NewPortal: %v", initErr)
+	}
+
+	gate := make(chan struct{})
+	sdk.gate = gate
+	var (
+		show      liveops.AdShow
+		showDone  bool
+		busyErr   error
+		pausedMid bool
+		mutedMid  bool
+		heldMid   bool
+	)
+	app.Post(func() {
+		actions.Press("jump")
+		if err := ads.ShowRewarded("revive", func(s liveops.AdShow) { show, showDone = s, true }); err != nil {
+			t.Errorf("ShowRewarded: %v", err)
+		}
+		busyErr = portal.Break(context.Background())
+		pausedMid = loop.Paused
+		mutedMid = mixer.Suspended()
+		heldMid = actions.Pressed("jump")
+	})
+	app.Settle()
+	if !pausedMid || !mutedMid || heldMid {
+		t.Fatalf("during the ad: paused=%v muted=%v held=%v, want true/true/false", pausedMid, mutedMid, heldMid)
+	}
+	if !errors.Is(busyErr, liveops.ErrPortalBusy) {
+		t.Fatalf("portal break during the ad = %v, want ErrPortalBusy", busyErr)
+	}
+
+	close(gate)
+	app.WaitUntil(time.Second, func() bool { return showDone })
+	var pausedEnd, mutedEnd bool
+	app.Post(func() {
+		pausedEnd = loop.Paused
+		mutedEnd = mixer.Suspended()
+	})
+	app.Settle()
+	want := liveops.AdShow{ID: "show-1", Kind: liveops.Rewarded, Placement: "revive", Result: liveops.AdRewarded}
+	if show != want || pausedEnd || mutedEnd {
+		t.Fatalf("after the ad: show=%+v paused=%v muted=%v; want %+v, unpaused, unmuted", show, pausedEnd, mutedEnd, want)
+	}
+	events := provider.snapshot()
+	if len(events) != 1 || events[0].Name != liveops.AdShowEvent || events[0].Properties["id"] != "show-1" || events[0].Properties["result"] != "rewarded" {
+		t.Fatalf("analytics events = %+v", events)
+	}
+}

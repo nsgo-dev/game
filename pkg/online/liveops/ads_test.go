@@ -1,7 +1,10 @@
 package liveops
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -37,11 +40,11 @@ func TestRewardedOnlyCompletesOnEndedAndOnce(t *testing.T) {
 	f := &fakeAdHost{end: false, twice: true}
 	var got []AdResult
 	a := &Ads{Host: f}
-	if err := a.ShowRewarded("coin", func(r AdResult) { got = append(got, r) }); err != nil {
+	if err := a.ShowRewarded("coin", func(s AdShow) { got = append(got, s.Result) }); err != nil {
 		t.Fatal(err)
 	}
 	f.end = true
-	if err := a.ShowRewarded("coin", func(r AdResult) { got = append(got, r) }); err != nil {
+	if err := a.ShowRewarded("coin", func(s AdShow) { got = append(got, s.Result) }); err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0] != AdSkipped || got[1] != AdRewarded {
@@ -63,7 +66,7 @@ func TestRewardedNoFillAndFailure(t *testing.T) {
 		f := &fakeAdHost{end: true, err: tc.err}
 		var got AdResult
 		a := &Ads{Host: f}
-		_ = a.ShowRewarded("coin", func(r AdResult) { got = r })
+		_ = a.ShowRewarded("coin", func(s AdShow) { got = s.Result })
 		if got != tc.want {
 			t.Fatalf("err %v: result = %q, want %q", tc.err, got, tc.want)
 		}
@@ -75,16 +78,16 @@ func TestAdsPausesResetsInputAndRefusesOverlap(t *testing.T) {
 	var pauses []bool
 	var mutes []bool
 	resets := 0
-	a := &Ads{Host: f, Pause: func(p bool) { pauses = append(pauses, p) }, Mute: func(m bool) { mutes = append(mutes, m) }, ResetInput: func() { resets++ }}
+	a := &Ads{Host: f, Hooks: BreakHooks{Pause: func() { pauses = append(pauses, true) }, Resume: func() { pauses = append(pauses, false) }, Mute: func() { mutes = append(mutes, true) }, Unmute: func() { mutes = append(mutes, false) }, ResetInput: func() { resets++ }}}
 	var got AdResult
-	if err := a.ShowRewarded("coin", func(r AdResult) { got = r }); err != nil {
+	if err := a.ShowRewarded("coin", func(s AdShow) { got = s.Result }); err != nil {
 		t.Fatal(err)
 	}
 	if len(pauses) != 1 || !pauses[0] || len(mutes) != 1 || !mutes[0] || resets != 1 {
 		t.Fatalf("while showing: pauses = %v, mutes = %v, resets = %d", pauses, mutes, resets)
 	}
 	var second AdResult
-	if err := a.ShowInterstitial("i", func(r AdResult) { second = r }); !errors.Is(err, ErrAdBusy) || second != AdFailed {
+	if err := a.ShowInterstitial("i", func(s AdShow) { second = s.Result }); !errors.Is(err, ErrAdBusy) || second != AdFailed {
 		t.Fatalf("overlapping show: err = %v, result = %q", err, second)
 	}
 	if f.calls != 1 || len(pauses) != 1 {
@@ -95,7 +98,7 @@ func TestAdsPausesResetsInputAndRefusesOverlap(t *testing.T) {
 		t.Fatalf("after close: result = %q, pauses = %v, mutes = %v", got, pauses, mutes)
 	}
 	f.hold = false
-	if err := a.ShowInterstitial("i", func(r AdResult) { second = r }); err != nil || second != AdShown {
+	if err := a.ShowInterstitial("i", func(s AdShow) { second = s.Result }); err != nil || second != AdShown {
 		t.Fatalf("show after close: err = %v, result = %q", err, second)
 	}
 }
@@ -126,7 +129,7 @@ func TestInterstitialCapsAndInterval(t *testing.T) {
 	f := &fakeAdHost{}
 	a := &Ads{Host: f, InterstitialCap: 2, InterstitialInterval: time.Minute, Now: func() time.Time { return now }}
 	var got []AdResult
-	record := func(r AdResult) { got = append(got, r) }
+	record := func(s AdShow) { got = append(got, s.Result) }
 	_ = a.ShowInterstitial("i", record)
 	_ = a.ShowInterstitial("i", record)
 	now = now.Add(time.Minute)
@@ -148,8 +151,8 @@ func TestDisabledStopsInterstitialsButNotRewarded(t *testing.T) {
 	f := &fakeAdHost{end: true}
 	a := &Ads{Host: f, Disabled: func() bool { return true }}
 	var inter, reward AdResult
-	_ = a.ShowInterstitial("i", func(r AdResult) { inter = r })
-	_ = a.ShowRewarded("coin", func(r AdResult) { reward = r })
+	_ = a.ShowInterstitial("i", func(s AdShow) { inter = s.Result })
+	_ = a.ShowRewarded("coin", func(s AdShow) { reward = s.Result })
 	if inter != AdCapped || reward != AdRewarded || f.calls != 1 {
 		t.Fatalf("interstitial = %q, rewarded = %q, calls = %d", inter, reward, f.calls)
 	}
@@ -158,16 +161,16 @@ func TestDisabledStopsInterstitialsButNotRewarded(t *testing.T) {
 func TestBannerUsesLifecycleAndDisabledPredicate(t *testing.T) {
 	f := &fakeAdHost{}
 	var paused, muted []bool
-	a := NewAds(AdsOptions{Host: f, Pause: func(v bool) { paused = append(paused, v) }, Mute: func(v bool) { muted = append(muted, v) }})
+	a := NewAds(AdsOptions{Host: f, Hooks: BreakHooks{Pause: func() { paused = append(paused, true) }, Resume: func() { paused = append(paused, false) }, Mute: func() { muted = append(muted, true) }, Unmute: func() { muted = append(muted, false) }}})
 	var result AdResult
-	if err := a.ShowBanner("top", func(r AdResult) { result = r }); err != nil || result != AdShown {
+	if err := a.ShowBanner("top", func(s AdShow) { result = s.Result }); err != nil || result != AdShown {
 		t.Fatalf("banner = %v, %q", err, result)
 	}
 	if len(paused) != 2 || !paused[0] || paused[1] || len(muted) != 2 || !muted[0] || muted[1] {
 		t.Fatalf("lifecycle pauses=%v mutes=%v", paused, muted)
 	}
 	a.Disabled = func() bool { return true }
-	if err := a.ShowBanner("top", func(r AdResult) { result = r }); err != nil || result != AdCapped {
+	if err := a.ShowBanner("top", func(s AdShow) { result = s.Result }); err != nil || result != AdCapped {
 		t.Fatalf("disabled banner = %v, %q", err, result)
 	}
 }
@@ -180,7 +183,7 @@ func TestNewAdsShowsDeclaredUnitIDs(t *testing.T) {
 	f := &fakeAdHost{end: true}
 	a := NewAds(AdsOptions{Host: f, Config: cfg})
 	var got []AdResult
-	record := func(r AdResult) { got = append(got, r) }
+	record := func(s AdShow) { got = append(got, s.Result) }
 	if err := a.ShowRewarded("revive", record); err != nil {
 		t.Fatal(err)
 	}
@@ -212,5 +215,188 @@ func TestEncodeAdsWritesCanonicalIntervals(t *testing.T) {
 	cfg, err := ParseAds(out)
 	if err != nil || cfg.InterstitialInterval != 90*time.Second {
 		t.Fatalf("ParseAds(%q) = %+v, %v", out, cfg, err)
+	}
+}
+
+// adsEventProvider records the analytics events Ads tracks.
+type adsEventProvider struct{ events []Event }
+
+func (p *adsEventProvider) Send(e Event) error { p.events = append(p.events, e); return nil }
+func (p *adsEventProvider) Flush() error       { return nil }
+
+func TestAdShowsCarryIDsAndTrackOnlyWithConsent(t *testing.T) {
+	provider := &adsEventProvider{}
+	an := NewMemoryAnalytics(provider)
+	next := 0
+	f := &fakeAdHost{end: true}
+	a := NewAds(AdsOptions{Host: f, Analytics: an, Disabled: func() bool { return true }, NewShowID: func() string { next++; return fmt.Sprintf("show-%d", next) }})
+	var got []AdShow
+	record := func(s AdShow) { got = append(got, s) }
+	_ = a.ShowRewarded("revive", record)
+	if len(provider.events) != 0 {
+		t.Fatalf("tracked %d events before consent", len(provider.events))
+	}
+	if err := an.SetConsent(ConsentGranted); err != nil {
+		t.Fatal(err)
+	}
+	_ = a.ShowRewarded("revive", record)
+	_ = a.ShowInterstitial("level-end", record)
+	want := []AdShow{
+		{ID: "show-1", Kind: Rewarded, Placement: "revive", Result: AdRewarded},
+		{ID: "show-2", Kind: Rewarded, Placement: "revive", Result: AdRewarded},
+		{ID: "show-3", Kind: Interstitial, Placement: "level-end", Result: AdCapped},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("shows = %+v, want %+v", got, want)
+	}
+	if len(provider.events) != 2 {
+		t.Fatalf("events = %+v, want two after consent", provider.events)
+	}
+	for i, e := range provider.events {
+		s := want[i+1]
+		wantProps := map[string]any{"id": s.ID, "kind": string(s.Kind), "placement": s.Placement, "result": string(s.Result)}
+		if e.Name != AdShowEvent || !reflect.DeepEqual(e.Properties, wantProps) {
+			t.Fatalf("event %d = %s %v, want %s %v", i, e.Name, e.Properties, AdShowEvent, wantProps)
+		}
+	}
+}
+
+func TestDefaultAdShowIDsAreUnique(t *testing.T) {
+	a := &Ads{Host: &fakeAdHost{end: true}}
+	seen := map[string]bool{}
+	for range 100 {
+		_ = a.ShowRewarded("coin", func(s AdShow) {
+			if s.ID == "" || seen[s.ID] {
+				t.Fatalf("show ID %q is empty or repeated", s.ID)
+			}
+			seen[s.ID] = true
+		})
+	}
+}
+
+// adsBridge records the holds Ads takes through a BreakBridge.
+type adsBridge struct{ timeline *[]string }
+
+func (b adsBridge) HoldPause() func() {
+	*b.timeline = append(*b.timeline, "hold pause")
+	return func() { *b.timeline = append(*b.timeline, "release pause") }
+}
+
+func (b adsBridge) SuspendAudio() func() {
+	*b.timeline = append(*b.timeline, "hold audio")
+	return func() { *b.timeline = append(*b.timeline, "release audio") }
+}
+
+func (adsBridge) OnEvent(func(string)) func() { return func() {} }
+
+func TestAdsSuspendTheGameAsPortalBreaksDo(t *testing.T) {
+	var timeline []string
+	rec := func(s string) func() { return func() { timeline = append(timeline, s) } }
+	f := &fakeAdHost{hold: true}
+	a := NewAds(AdsOptions{Host: f, Bridge: adsBridge{&timeline}, Hooks: BreakHooks{Pause: rec("pause"), Mute: rec("mute"), ResetInput: rec("reset"), Unmute: rec("unmute"), Resume: rec("resume")}})
+	var got AdShow
+	if err := a.ShowRewarded("coin", func(s AdShow) { got = s; timeline = append(timeline, "done") }); err != nil {
+		t.Fatal(err)
+	}
+	f.pending(true, nil)
+	want := []string{"hold pause", "pause", "hold audio", "mute", "reset", "unmute", "release audio", "resume", "release pause", "done"}
+	if !reflect.DeepEqual(timeline, want) || got.Result != AdRewarded {
+		t.Fatalf("timeline = %v, result = %q; want %v, rewarded", timeline, got.Result, want)
+	}
+}
+
+// adsPortalSDK answers portal breaks with reward, err and block for Portal.AdHost tests.
+type adsPortalSDK struct {
+	reward bool
+	err    error
+	block  chan struct{}
+}
+
+func (*adsPortalSDK) LoadingFinished(context.Context) error { return nil }
+func (*adsPortalSDK) GameplayStart(context.Context) error   { return nil }
+func (*adsPortalSDK) GameplayStop(context.Context) error    { return nil }
+
+func (s *adsPortalSDK) CommercialBreak(ctx context.Context) error {
+	if s.block != nil {
+		select {
+		case <-s.block:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return s.err
+}
+
+func (s *adsPortalSDK) RewardedBreak(ctx context.Context) (bool, error) {
+	if err := s.CommercialBreak(ctx); err != nil {
+		return false, err
+	}
+	return s.reward, nil
+}
+
+// showAndWait runs show and waits for its AdShow, which Portal.AdHost reports from another goroutine when it has no scope.
+func showAndWait(t *testing.T, show func(string, func(AdShow)) error, placement string) (AdShow, error) {
+	t.Helper()
+	ch := make(chan AdShow, 1)
+	err := show(placement, func(s AdShow) { ch <- s })
+	select {
+	case s := <-ch:
+		return s, err
+	case <-time.After(5 * time.Second):
+		t.Fatalf("show %q never reported", placement)
+		return AdShow{}, err
+	}
+}
+
+func TestPortalAdHostShowsBreaksThroughAds(t *testing.T) {
+	sdk := &adsPortalSDK{reward: true}
+	p := &Portal{Provider: PortalPoki, SDK: sdk, Timeout: time.Second}
+	var paused []bool
+	a := NewAds(AdsOptions{Host: p.AdHost(nil), Hooks: BreakHooks{Pause: func() { paused = append(paused, true) }, Resume: func() { paused = append(paused, false) }}})
+
+	if s, err := showAndWait(t, a.ShowRewarded, "revive"); err != nil || s.Result != AdRewarded {
+		t.Fatalf("granted rewarded break = %q, %v", s.Result, err)
+	}
+	sdk.reward = false
+	if s, _ := showAndWait(t, a.ShowRewarded, "revive"); s.Result != AdSkipped {
+		t.Fatalf("ungranted rewarded break = %q, want skipped", s.Result)
+	}
+	if s, err := showAndWait(t, a.ShowInterstitial, "level-end"); err != nil || s.Result != AdShown {
+		t.Fatalf("commercial break = %q, %v", s.Result, err)
+	}
+	sdk.err = errors.New("adError")
+	if s, _ := showAndWait(t, a.ShowInterstitial, "level-end"); s.Result != AdFailed {
+		t.Fatalf("failed commercial break = %q, want failed", s.Result)
+	}
+	if s, err := showAndWait(t, a.ShowBanner, "menu"); !errors.Is(err, ErrAdUnavailable) || s.Result != AdFailed {
+		t.Fatalf("banner = %q, %v; want failed, ErrAdUnavailable", s.Result, err)
+	}
+	if !reflect.DeepEqual(paused, []bool{true, false, true, false, true, false, true, false, true, false}) {
+		t.Fatalf("pauses = %v", paused)
+	}
+
+	sdk.err, sdk.block = nil, make(chan struct{})
+	ch := make(chan AdShow, 1)
+	if err := a.ShowRewarded("revive", func(s AdShow) { ch <- s }); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Break(context.Background()); !errors.Is(err, ErrPortalBusy) {
+		t.Fatalf("portal break during an ad = %v, want ErrPortalBusy", err)
+	}
+	close(sdk.block)
+	if s := <-ch; s.Result != AdSkipped {
+		t.Fatalf("blocked rewarded break = %q, want skipped", s.Result)
+	}
+
+	sdk.block = make(chan struct{})
+	p.Timeout = 20 * time.Millisecond
+	if s, _ := showAndWait(t, a.ShowRewarded, "revive"); s.Result != AdFailed {
+		t.Fatalf("timed-out rewarded break = %q, want failed", s.Result)
+	}
+	close(sdk.block)
+
+	none := NewAds(AdsOptions{Host: (&Portal{}).AdHost(nil)})
+	if s, err := showAndWait(t, none.ShowRewarded, "revive"); !errors.Is(err, ErrAdUnavailable) || s.Result != AdFailed {
+		t.Fatalf("no portal = %q, %v; want failed, ErrAdUnavailable", s.Result, err)
 	}
 }

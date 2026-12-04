@@ -10,6 +10,7 @@
   - **CrazyGames SDK v3 (`CrazyGames.SDK`)**: loads `crazygames-sdk-v3.js` if absent, awaits `SDK.init()`, supports `LoadingStart` (`game.loadingStart()`), `LoadingFinished` (`game.loadingStop()`), `GameplayStart` / `GameplayStop`, `Happytime` (`game.happytime()`), `ad.requestAd("midgame" | "rewarded", {adStarted, adFinished, adError})`, and follows `game.settings.muteAudio` via `addSettingsChangeListener` (holding a separate `Bridge.SuspendAudio()` so ad breaks never unmute a portal-muted game).
 - **Break lifecycle & safety**: `Break` / `BreakAsync` and `Rewarded` / `RewardedAsync` enforce one active break at a time (`ErrPortalBusy` on overlap), run hooks in strict order (`Pause` -> `Mute` -> `ResetInput` -> SDK break -> `Unmute` -> `Resume`), bound every SDK call with `Timeout` (default 10 s, recovering even when an SDK never calls back and returning `ErrPortalTimeout`), and grant a reward **only** when the SDK reports verified success before timeout.
 - **HostBridge wiring**: passing `Bridge: bridge` and `Actions: actions` to `NewPortal` composes pause and audio holds with `Bridge.HoldPause()` and `Bridge.SuspendAudio()`, forwards `Bridge.Loaded()`, `GameplayStarted()`, and `GameplayStopped()` to the portal SDK in FIFO order, and releases JS callbacks and listeners on `cx.Cleanup` or `Portal.Close()`. See [`examples/slidegem`](https://github.com/nsgo-dev/game/tree/main/examples/slidegem) for a complete wired example.
+- **As an `AdHost`**: `portal.AdHost(cx)` shows [`Ads`](#mini-game-ads)' rewarded ads as rewarded breaks and its interstitials as commercial breaks, so a web game gets show IDs, interstitial caps and `ad_show` analytics on Poki and CrazyGames too. Its shows share the portal's one-break guard (`ErrPortalBusy`) and `Timeout` and run `done` on `cx`; `Ads` suspends the game with the same `BreakHooks` composition, so pass `Bridge` and `Actions` to `NewAds` rather than to the portal's breaks. Banners and a portal without a provider fail with `ErrAdUnavailable`.
 
 ```go
 bridge := hostbridge.Attach(cx, &loop, mixer)
@@ -797,17 +798,18 @@ Tests cover fake `ShareHost` round-trips, size boundaries, malformed-input rejec
 Mini games (WeChat, Douyin) show ads through the host's own API rather than an embedded SDK. `Ads` holds the rules every game otherwise writes for itself, over an `AdHost` that asks the platform to show one ad and calls `done(ended, err)` when it closes.
 
 ```go
-ads := &liveops.Ads{
-	Host:                 host,
-	InterstitialCap:      3,
-	InterstitialInterval: 2 * time.Minute,
-	Disabled:             func() bool { return shop.Owned("noads") },
-	Pause:                func(p bool) { loop.Paused = p },
-	ResetInput:           resetHeldInput,
-}
-ads.ShowRewarded("revive", func(r liveops.AdResult) {
-	if r == liveops.AdRewarded {
-		revive()
+bridge := hostbridge.Attach(cx, &loop, mixer)
+ads := liveops.NewAds(liveops.AdsOptions{
+	Host:      host,
+	Config:    cfg,
+	Disabled:  func() bool { return shop.Owned("noads") },
+	Bridge:    bridge,
+	Actions:   actions,
+	Analytics: analytics,
+})
+ads.ShowRewarded("revive", func(s liveops.AdShow) {
+	if s.Result == liveops.AdRewarded {
+		grantRevive(s.ID)
 	}
 })
 ```
@@ -816,7 +818,15 @@ ads.ShowRewarded("revive", func(r liveops.AdResult) {
 - `ShowInterstitial` reports `AdCapped` without asking the host when `Disabled` returns true, `InterstitialCap` shows have already been made this session, or less than `InterstitialInterval` has passed since the last one, and `AdShown` when the interstitial closes. `Disabled` leaves rewarded ads alone, since the player chooses to watch them.
 - Only one ad shows at a time: a show requested while another is active reports `AdFailed` and returns `ErrAdBusy`.
 - `ShowBanner` shows a banner placement with the same lifecycle and overlap check as the other kinds and reports `AdShown` once the banner is on screen; it stays there until `HideBanner`, which returns `ErrAdUnsupported` when the host does not implement `AdBannerHost`. `Disabled` suppresses it with `AdCapped`, and it does not count against the interstitial cap; call `HideBanner` when `Disabled` turns true, such as after the player buys `noads`.
-- `Pause(true)`, `Mute(true)` and `ResetInput` run before the ad shows and `Pause(false)` and `Mute(false)` before the result is reported, so the loop and the mixer stay paused and no key stays held while the ad covers the game.
+- While an ad shows, `Ads` suspends the game exactly as [portal breaks](#web-portal-breaks-1766) do, through the same `BreakHooks`: `Bridge.HoldPause()` and `Bridge.SuspendAudio()` keep the loop paused and the mixer silent, `Actions.Reset()` releases held keys, and `Hooks` runs `Pause`, `Mute` and `ResetInput` before the ad and `Unmute` and `Resume` before the result is reported.
+- Every show, capped and failed ones included, reaches the callback as an `AdShow` with a fresh `ID`, its `Kind`, the game's `Placement` and the `Result`, and is tracked as an `ad_show` event (`AdShowEvent`, with `id`, `kind`, `placement` and `result`) through `Analytics`, which drops it until the player [consents](#privacy-and-consent-1647). Ad personalization consent stays with the platform, which owns the ad.
+
+A rewarded ad is reported by the client, so grant currency on the server: send `AdShow.ID` with the claim and use it as the idempotency key of the [economy service](economy.md)'s grant, so a retried or replayed claim grants once.
+
+```go
+// Server side, after checking the claim's limits.
+entry, err := svc.Grant(ctx, account, "coins", 50, "ad:"+showID, "rewarded ad")
+```
 
 Declare the placements, their platform unit IDs and the interstitial interval and cap in a versioned `ads.yaml` ([File formats](formats.md#mini-game-ads), schema `https://nsgo.games/schemas/ads.v1.json`), read it with `ParseAds` or `LoadAdsConfigFS`, and pass it to `NewAds`:
 
@@ -825,7 +835,7 @@ cfg, err := liveops.ParseAds(adsYAML)
 if err != nil {
 	return err
 }
-ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAds, Pause: pauseLoop, Mute: muteMixer, ResetInput: resetHeldInput})
+ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAds, Bridge: bridge, Actions: actions})
 ```
 
 `ParseAds` refuses unknown fields, a missing or unsupported version, an invalid interval, an unknown kind and a duplicate placement name, and `EncodeAds` writes the file back in canonical form. When the file declares placements, a show names one of them with the matching kind and the host receives its unit ID; any other name reports `AdFailed` and returns `ErrAdPlacement`.
@@ -839,7 +849,7 @@ host := liveops.NewMiniGameAdHost(driver)
 if err := host.Prepare(cfg); err != nil {
 	return err
 }
-ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAds, Pause: pauseLoop, Mute: muteMixer, ResetInput: resetHeldInput})
+ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAds, Bridge: bridge, Actions: actions})
 ```
 
 - It creates each ad object once per kind and unit ID and registers its close and error handlers once, so a reused rewarded video never reports one close to two shows. `Prepare` creates every placement's object up front, which starts the platform loading them.
@@ -847,7 +857,7 @@ ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAd
 - `MiniGameAdError` carries a runtime's `errCode` and `errMsg` and matches `ErrAdNoFill` for code 1004 (`MiniGameAdNoFillCode`), WeChat's no-fill code; a driver for a platform with another code wraps `ErrAdNoFill` itself.
 - A driver passes the close event's `isEnded` as `ended`, and `true` when the event carries no result, as WeChat documents for base libraries before 2.1.0.
 
-NSGo does not yet provide a driver ([nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)); until it does, `NewMiniGameAdHost(nil)` fails every show with `ErrAdUnavailable`, and a game may pass its own driver. Grant currency rewards on the server, keyed by your own show ID, so a reward is not granted twice.
+NSGo does not yet provide a driver ([nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)); until it does, `NewMiniGameAdHost(nil)` fails every show with `ErrAdUnavailable`, and a game may pass its own driver. Grant currency rewards on the server, keyed by `AdShow.ID` as described above.
 
 ## Wall-clock schedules
 

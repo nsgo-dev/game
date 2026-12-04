@@ -1,10 +1,13 @@
 package liveops
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/nsgo-dev/game/pkg/input"
 )
 
 // AdKind identifies a host ad placement.
@@ -39,8 +42,25 @@ var (
 	ErrAdPlacement = errors.New("liveops: unknown ad placement")
 	// ErrAdUnsupported is returned by HideBanner when the host cannot hide banners.
 	ErrAdUnsupported = errors.New("liveops: ad host cannot hide banners")
+	// ErrAdUnavailable is the error of a host that cannot show an ad at all: MiniGameAdHost without a driver, as on every target until NSGo ships mini-game ads (nsgo-dev/nsgo#2672), and a Portal's AdHost with no provider, once closed, or asked for a banner.
+	ErrAdUnavailable = errors.New("liveops: ads are unavailable")
 	errNilAdHost     = errors.New("liveops: nil ad host")
 )
+
+// AdShowEvent is the analytics event Ads tracks for every show it is asked for, with the string properties id, kind, placement and result of its AdShow.
+const AdShowEvent = "ad_show"
+
+// AdShow is one show Ads was asked for and how it ended, passed to the game's callback exactly once.
+type AdShow struct {
+	// ID identifies the show, unique per request. A game that grants currency for a rewarded ad sends it to its server, which grants with it as the idempotency key (such as economy.Service.Grant's key), so a retried request never grants twice.
+	ID string
+	// Kind is the kind of ad requested.
+	Kind AdKind
+	// Placement is the placement name the game passed, not the unit ID the host received.
+	Placement string
+	// Result is how the show ended.
+	Result AdResult
+}
 
 // AdHost is the host platform bridge. placement is the placement's unitId when Ads was built by NewAds from an AdsConfig that declares placements, and the name the game passed otherwise. Show must invoke done at most once, with ended true only when a rewarded video played to the end; Ads ignores any further calls. An error wrapping ErrAdNoFill means the platform had no ad to show.
 type AdHost interface {
@@ -52,20 +72,34 @@ type AdBannerHost interface {
 	HideBanner(placement string) error
 }
 
-// AdsOptions wires an AdHost to the game lifecycle. Config supplies the interstitial cap, interval and placements declared in ads.yaml.
+// AdsOptions wires an AdHost to the game lifecycle. Config supplies the interstitial cap, interval and placements declared in ads.yaml. Bridge, Actions and Hooks suspend the game while an ad shows and are composed as PortalOptions composes them, so Portal's breaks and Ads' shows share one implementation.
 type AdsOptions struct {
-	Host       AdHost
-	Config     *AdsConfig
-	Disabled   func() bool
-	Now        func() time.Time
-	Pause      func(bool)
-	Mute       func(bool)
-	ResetInput func()
+	Host     AdHost
+	Config   *AdsConfig
+	Disabled func() bool
+	Now      func() time.Time
+	// Bridge holds the game's pause and audio through hostbridge while an ad shows.
+	Bridge BreakBridge
+	// Actions is reset before every show so held keys or touch buttons never leak across ads.
+	Actions *input.Actions
+	// Hooks supplies or augments pause, mute and input-reset hooks; NewAds composes them with Bridge and Actions.
+	Hooks BreakHooks
+	// Analytics receives an AdShowEvent for every show; it drops events the player has not consented to.
+	Analytics *Analytics
+	// NewShowID returns each show's AdShow.ID; nil uses 128 random bits.
+	NewShowID func() string
 }
 
 // NewAds constructs an Ads lifecycle wrapper from a validated configuration. When Config declares placements, every show must name one of them with the matching kind, and the host receives its unitId.
 func NewAds(options AdsOptions) *Ads {
-	a := &Ads{Host: options.Host, Disabled: options.Disabled, Now: options.Now, Pause: options.Pause, Mute: options.Mute, ResetInput: options.ResetInput}
+	a := &Ads{
+		Host:      options.Host,
+		Disabled:  options.Disabled,
+		Now:       options.Now,
+		Hooks:     composeBreakHooks(options.Bridge, options.Actions, options.Hooks),
+		Analytics: options.Analytics,
+		NewShowID: options.NewShowID,
+	}
 	if options.Config != nil {
 		a.InterstitialInterval = options.Config.InterstitialInterval
 		a.InterstitialCap = options.Config.InterstitialCap
@@ -86,13 +120,16 @@ type Ads struct {
 	InterstitialCap      int
 	Disabled             func() bool
 	Now                  func() time.Time
-	Pause                func(bool)
-	Mute                 func(bool)
-	ResetInput           func()
-	mu                   sync.Mutex
-	shown                int
-	last                 time.Time
-	active               bool
+	// Hooks suspend the game while an ad shows, in BreakHooks' order; NewAds composes them with AdsOptions.Bridge and Actions.
+	Hooks BreakHooks
+	// Analytics, when set, receives an AdShowEvent for every show through Track, which drops it unless the player consented.
+	Analytics *Analytics
+	// NewShowID returns each show's AdShow.ID; nil uses 128 random bits.
+	NewShowID func() string
+	mu        sync.Mutex
+	shown     int
+	last      time.Time
+	active    bool
 	// placements maps the placement names NewAds read from an AdsConfig to their declarations; nil passes the game's placement name to the host unchanged.
 	placements map[string]AdPlacement
 }
@@ -116,94 +153,26 @@ func (a *Ads) now() time.Time {
 	return time.Now()
 }
 
-// ShowRewarded shows a rewarded placement and reports AdRewarded only when the host says playback ended, at most once per show.
-func (a *Ads) ShowRewarded(placement string, done func(AdResult)) error {
-	if a == nil || a.Host == nil {
-		return errNilAdHost
+func (a *Ads) newShowID() string {
+	if a.NewShowID != nil {
+		return a.NewShowID()
 	}
-	if done == nil {
-		done = func(AdResult) {}
-	}
-	unit, err := a.unit(Rewarded, placement)
-	if err != nil {
-		done(AdFailed)
-		return err
-	}
-	a.mu.Lock()
-	if a.active {
-		a.mu.Unlock()
-		done(AdFailed)
-		return ErrAdBusy
-	}
-	a.active = true
-	a.mu.Unlock()
-	return a.show(Rewarded, unit, done)
+	return rand.Text()
+}
+
+// ShowRewarded shows a rewarded placement and reports AdRewarded only when the host says playback ended, at most once per show. Disabled does not apply, as the player chooses to watch.
+func (a *Ads) ShowRewarded(placement string, done func(AdShow)) error {
+	return a.request(Rewarded, placement, done)
 }
 
 // ShowInterstitial enforces Disabled, the per-session cap and the minimum interval, reporting AdCapped when any of them blocks the show.
-func (a *Ads) ShowInterstitial(placement string, done func(AdResult)) error {
-	if a == nil || a.Host == nil {
-		return errNilAdHost
-	}
-	if done == nil {
-		done = func(AdResult) {}
-	}
-	unit, err := a.unit(Interstitial, placement)
-	if err != nil {
-		done(AdFailed)
-		return err
-	}
-	if a.Disabled != nil && a.Disabled() {
-		done(AdCapped)
-		return nil
-	}
-	now := a.now()
-	a.mu.Lock()
-	if a.active {
-		a.mu.Unlock()
-		done(AdFailed)
-		return ErrAdBusy
-	}
-	capped := (a.InterstitialCap > 0 && a.shown >= a.InterstitialCap) || (a.InterstitialInterval > 0 && !a.last.IsZero() && now.Sub(a.last) < a.InterstitialInterval)
-	if !capped {
-		a.shown++
-		a.last = now
-		a.active = true
-	}
-	a.mu.Unlock()
-	if capped {
-		done(AdCapped)
-		return nil
-	}
-	return a.show(Interstitial, unit, done)
+func (a *Ads) ShowInterstitial(placement string, done func(AdShow)) error {
+	return a.request(Interstitial, placement, done)
 }
 
-// ShowBanner asks the host to show a banner placement, which stays on screen until HideBanner. Banners do not consume the interstitial frequency budget, but share the same pause/mute/overlap lifecycle while the host reports the show operation.
-func (a *Ads) ShowBanner(placement string, done func(AdResult)) error {
-	if a == nil || a.Host == nil {
-		return errNilAdHost
-	}
-	if done == nil {
-		done = func(AdResult) {}
-	}
-	unit, err := a.unit(Banner, placement)
-	if err != nil {
-		done(AdFailed)
-		return err
-	}
-	if a.Disabled != nil && a.Disabled() {
-		done(AdCapped)
-		return nil
-	}
-	a.mu.Lock()
-	if a.active {
-		a.mu.Unlock()
-		done(AdFailed)
-		return ErrAdBusy
-	}
-	a.active = true
-	a.mu.Unlock()
-	return a.show(Banner, unit, done)
+// ShowBanner asks the host to show a banner placement, which stays on screen until HideBanner. Banners honour Disabled but do not consume the interstitial frequency budget, and share the same pause/mute/overlap lifecycle while the host reports the show operation.
+func (a *Ads) ShowBanner(placement string, done func(AdShow)) error {
+	return a.request(Banner, placement, done)
 }
 
 // HideBanner hides a banner placement ShowBanner showed. It returns ErrAdUnsupported when the host does not implement AdBannerHost, and ErrAdPlacement for a placement the config does not declare as a banner.
@@ -222,33 +191,74 @@ func (a *Ads) HideBanner(placement string) error {
 	return h.HideBanner(unit)
 }
 
-// show runs one host show with a.active already set, pausing the game and resetting input around it and reporting exactly one result.
-func (a *Ads) show(kind AdKind, placement string, done func(AdResult)) error {
+// request gives a show its ID, applies the placement, Disabled, overlap and interstitial checks, and runs it on the host when they pass. Every path reports exactly one AdShow, tracked before done runs.
+func (a *Ads) request(kind AdKind, placement string, done func(AdShow)) error {
+	if a == nil || a.Host == nil {
+		return errNilAdHost
+	}
+	s := AdShow{ID: a.newShowID(), Kind: kind, Placement: placement}
+	report := func(r AdResult) {
+		s.Result = r
+		a.track(s)
+		if done != nil {
+			done(s)
+		}
+	}
+	unit, err := a.unit(kind, placement)
+	if err != nil {
+		report(AdFailed)
+		return err
+	}
+	if kind != Rewarded && a.Disabled != nil && a.Disabled() {
+		report(AdCapped)
+		return nil
+	}
+	var now time.Time
+	if kind == Interstitial {
+		now = a.now()
+	}
+	a.mu.Lock()
+	if a.active {
+		a.mu.Unlock()
+		report(AdFailed)
+		return ErrAdBusy
+	}
+	if kind == Interstitial {
+		if (a.InterstitialCap > 0 && a.shown >= a.InterstitialCap) || (a.InterstitialInterval > 0 && !a.last.IsZero() && now.Sub(a.last) < a.InterstitialInterval) {
+			a.mu.Unlock()
+			report(AdCapped)
+			return nil
+		}
+		a.shown++
+		a.last = now
+	}
+	a.active = true
+	a.mu.Unlock()
+	return a.show(kind, unit, report)
+}
+
+// track sends s to Analytics as an AdShowEvent.
+func (a *Ads) track(s AdShow) {
+	if a.Analytics == nil {
+		return
+	}
+	a.Analytics.Track(AdShowEvent, map[string]any{"id": s.ID, "kind": string(s.Kind), "placement": s.Placement, "result": string(s.Result)})
+}
+
+// show runs one host show with a.active already set, suspending the game through Hooks around it and reporting exactly one result.
+func (a *Ads) show(kind AdKind, unit string, report func(AdResult)) error {
+	restore := a.Hooks.suspend()
 	var once sync.Once
 	finish := func(r AdResult) {
 		once.Do(func() {
 			a.mu.Lock()
 			a.active = false
 			a.mu.Unlock()
-			if a.Pause != nil {
-				a.Pause(false)
-			}
-			if a.Mute != nil {
-				a.Mute(false)
-			}
-			done(r)
+			restore()
+			report(r)
 		})
 	}
-	if a.Pause != nil {
-		a.Pause(true)
-	}
-	if a.Mute != nil {
-		a.Mute(true)
-	}
-	if a.ResetInput != nil {
-		a.ResetInput()
-	}
-	err := a.Host.Show(kind, placement, func(ended bool, err error) {
+	err := a.Host.Show(kind, unit, func(ended bool, err error) {
 		switch {
 		case err != nil:
 			finish(failure(err))

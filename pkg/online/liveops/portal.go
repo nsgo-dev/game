@@ -15,16 +15,6 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// PortalBridge is the subset of hostbridge.Bridge that Portal composes with so
-// web portal breaks, CrazyGames muteAudio, and loading/gameplay events build on
-// the #1486 host contract rather than duplicating it. *hostbridge.Bridge
-// satisfies PortalBridge directly.
-type PortalBridge interface {
-	HoldPause() func()
-	SuspendAudio() func()
-	OnEvent(fn func(event string)) func()
-}
-
 // Hostbridge lifecycle event names defined by pkg/hostbridge (#1486).
 const (
 	portalEventLoaded        = "loaded"
@@ -175,18 +165,6 @@ type PortalAudioState interface {
 	OnAudioMuteChange(fn func(muted bool)) (unsubscribe func())
 }
 
-// PortalHooks owns game-side state that must be suspended during an ad break.
-// Before a break Portal calls Pause, Mute and ResetInput, in that order; after
-// it, whether the break succeeded, failed or timed out, Unmute and Resume. A
-// nil hook is skipped.
-type PortalHooks struct {
-	Pause      func()
-	Resume     func()
-	Mute       func()
-	Unmute     func()
-	ResetInput func()
-}
-
 // PortalOptions configures a Portal created by NewPortal.
 type PortalOptions struct {
 	// Provider explicitly selects a portal provider. When PortalNone, Config
@@ -207,13 +185,13 @@ type PortalOptions struct {
 	// Bridge connects the portal to the game's hostbridge.Bridge so pause,
 	// audio mute, loading, and gameplay start/stop build on #1486 instead of
 	// duplicating lifecycle wiring.
-	Bridge PortalBridge
+	Bridge BreakBridge
 	// Actions is reset before every commercial or rewarded break so held keys
 	// or touch buttons never leak across ads.
 	Actions *input.Actions
 	// Hooks supplies or augments pause, mute, and input-reset hooks. When
 	// Bridge or Actions are set, NewPortal composes them with Hooks.
-	Hooks PortalHooks
+	Hooks BreakHooks
 	// Timeout bounds each SDK call (10 seconds when zero).
 	Timeout time.Duration
 }
@@ -232,7 +210,7 @@ var ErrPortalBusy = errors.New("liveops: a portal break is already active")
 type Portal struct {
 	Provider PortalProvider
 	SDK      PortalSDK
-	Hooks    PortalHooks
+	Hooks    BreakHooks
 	Timeout  time.Duration
 
 	mu            sync.Mutex
@@ -287,68 +265,7 @@ func NewPortal(cx *core.Scope, opts PortalOptions) (*Portal, error) {
 		cancelBase: cancelBase,
 	}
 
-	// Compose PortalHooks with Bridge and Actions without duplicating #1486.
-	var (
-		breakHoldMu  sync.Mutex
-		pauseRelease func()
-		muteRelease  func()
-	)
-	p.Hooks = PortalHooks{
-		Pause: func() {
-			if opts.Bridge != nil {
-				rel := opts.Bridge.HoldPause()
-				breakHoldMu.Lock()
-				pauseRelease = rel
-				breakHoldMu.Unlock()
-			}
-			if opts.Hooks.Pause != nil {
-				opts.Hooks.Pause()
-			}
-		},
-		Mute: func() {
-			if opts.Bridge != nil {
-				rel := opts.Bridge.SuspendAudio()
-				breakHoldMu.Lock()
-				muteRelease = rel
-				breakHoldMu.Unlock()
-			}
-			if opts.Hooks.Mute != nil {
-				opts.Hooks.Mute()
-			}
-		},
-		ResetInput: func() {
-			if opts.Actions != nil {
-				opts.Actions.Reset()
-			}
-			if opts.Hooks.ResetInput != nil {
-				opts.Hooks.ResetInput()
-			}
-		},
-		Unmute: func() {
-			if opts.Hooks.Unmute != nil {
-				opts.Hooks.Unmute()
-			}
-			breakHoldMu.Lock()
-			rel := muteRelease
-			muteRelease = nil
-			breakHoldMu.Unlock()
-			if rel != nil {
-				rel()
-			}
-		},
-		Resume: func() {
-			if opts.Hooks.Resume != nil {
-				opts.Hooks.Resume()
-			}
-			breakHoldMu.Lock()
-			rel := pauseRelease
-			pauseRelease = nil
-			breakHoldMu.Unlock()
-			if rel != nil {
-				rel()
-			}
-		},
-	}
+	p.Hooks = composeBreakHooks(opts.Bridge, opts.Actions, opts.Hooks)
 
 	// Observe hostbridge lifecycle events when active.
 	if opts.Bridge != nil && p.Provider != PortalNone && p.SDK != nil {
@@ -444,7 +361,7 @@ func validatePortalScriptURL(raw string) error {
 	return nil
 }
 
-func (p *Portal) wireAudioMute(cx *core.Scope, audioState PortalAudioState, bridge PortalBridge, userHooks PortalHooks) {
+func (p *Portal) wireAudioMute(cx *core.Scope, audioState PortalAudioState, bridge BreakBridge, userHooks BreakHooks) {
 	var (
 		muteMu     sync.Mutex
 		muteClosed bool
@@ -727,26 +644,7 @@ func (p *Portal) Happytime(ctx context.Context) error {
 }
 
 func (p *Portal) suspend() func() {
-	if p.Hooks.Pause != nil {
-		p.Hooks.Pause()
-	}
-	if p.Hooks.Mute != nil {
-		p.Hooks.Mute()
-	}
-	if p.Hooks.ResetInput != nil {
-		p.Hooks.ResetInput()
-	}
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			if p.Hooks.Unmute != nil {
-				p.Hooks.Unmute()
-			}
-			if p.Hooks.Resume != nil {
-				p.Hooks.Resume()
-			}
-		})
-	}
+	return p.Hooks.suspend()
 }
 
 func (p *Portal) acquireBreak() bool {

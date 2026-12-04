@@ -65,7 +65,7 @@ func newMiniGameAds(t *testing.T, driver MiniGameAdDriver, paused *[]bool) *Ads 
 		{Name: "level-end", Kind: Interstitial, UnitID: "adunit-int"},
 		{Name: "menu", Kind: Banner, UnitID: "adunit-banner"},
 	}}
-	return NewAds(AdsOptions{Host: NewMiniGameAdHost(driver), Config: cfg, Pause: func(p bool) { *paused = append(*paused, p) }})
+	return NewAds(AdsOptions{Host: NewMiniGameAdHost(driver), Config: cfg, Hooks: BreakHooks{Pause: func() { *paused = append(*paused, true) }, Resume: func() { *paused = append(*paused, false) }}})
 }
 
 func TestMiniGameRewardOnlyOnEndedAndHandlersOnce(t *testing.T) {
@@ -73,7 +73,7 @@ func TestMiniGameRewardOnlyOnEndedAndHandlersOnce(t *testing.T) {
 	var paused []bool
 	ads := newMiniGameAds(t, d, &paused)
 	var got []AdResult
-	record := func(r AdResult) { got = append(got, r) }
+	record := func(s AdShow) { got = append(got, s.Result) }
 
 	if err := ads.ShowRewarded("revive", record); err != nil {
 		t.Fatal(err)
@@ -108,7 +108,7 @@ func TestMiniGameShowRetriesAfterLoad(t *testing.T) {
 	var paused []bool
 	ads := newMiniGameAds(t, d, &paused)
 	var got []AdResult
-	if err := ads.ShowRewarded("revive", func(r AdResult) { got = append(got, r) }); err != nil {
+	if err := ads.ShowRewarded("revive", func(s AdShow) { got = append(got, s.Result) }); err != nil {
 		t.Fatal(err)
 	}
 	ad := d.ads[miniGameAdKey{Rewarded, "adunit-rv"}]
@@ -141,7 +141,7 @@ func TestMiniGameNoFillAndFailedRetry(t *testing.T) {
 			var paused []bool
 			ads := newMiniGameAds(t, d, &paused)
 			var got []AdResult
-			if err := ads.ShowInterstitial("level-end", func(r AdResult) { got = append(got, r) }); err != nil {
+			if err := ads.ShowInterstitial("level-end", func(s AdShow) { got = append(got, s.Result) }); err != nil {
 				t.Fatal(err)
 			}
 			ad := d.ads[miniGameAdKey{Interstitial, "adunit-int"}]
@@ -166,7 +166,7 @@ func TestMiniGameStalePromiseCannotRetryOrEndLaterShow(t *testing.T) {
 	var paused []bool
 	ads := newMiniGameAds(t, d, &paused)
 	var got []AdResult
-	record := func(r AdResult) { got = append(got, r) }
+	record := func(s AdShow) { got = append(got, s.Result) }
 
 	// The error event ends the first show before its show promise rejects: no load may follow.
 	if err := ads.ShowRewarded("revive", record); err != nil {
@@ -209,7 +209,7 @@ func TestMiniGameBannerShownThenHidden(t *testing.T) {
 	var paused []bool
 	ads := newMiniGameAds(t, d, &paused)
 	var got []AdResult
-	if err := ads.ShowBanner("menu", func(r AdResult) { got = append(got, r) }); err != nil {
+	if err := ads.ShowBanner("menu", func(s AdShow) { got = append(got, s.Result) }); err != nil {
 		t.Fatal(err)
 	}
 	banner := d.ads[miniGameAdKey{Banner, "adunit-banner"}]
@@ -238,7 +238,7 @@ func TestMiniGameBannerRejectedShowEndsWithoutLoad(t *testing.T) {
 	var paused []bool
 	ads := newMiniGameAds(t, d, &paused)
 	var got []AdResult
-	if err := ads.ShowBanner("menu", func(r AdResult) { got = append(got, r) }); err != nil {
+	if err := ads.ShowBanner("menu", func(s AdShow) { got = append(got, s.Result) }); err != nil {
 		t.Fatal(err)
 	}
 	banner := d.ads[miniGameAdKey{Banner, "adunit-banner"}]
@@ -265,7 +265,7 @@ func TestMiniGameUnavailableWithoutDriver(t *testing.T) {
 	var paused []bool
 	ads := newMiniGameAds(t, nil, &paused)
 	var got []AdResult
-	if err := ads.ShowRewarded("revive", func(r AdResult) { got = append(got, r) }); !errors.Is(err, ErrAdUnavailable) {
+	if err := ads.ShowRewarded("revive", func(s AdShow) { got = append(got, s.Result) }); !errors.Is(err, ErrAdUnavailable) {
 		t.Fatalf("ShowRewarded = %v, want ErrAdUnavailable", err)
 	}
 	if len(got) != 1 || got[0] != AdFailed {

@@ -160,7 +160,7 @@ func TestPortalBreakOrderRewardAndNoop(t *testing.T) {
 	p := Portal{
 		Provider: PortalPoki,
 		SDK:      f,
-		Hooks: PortalHooks{
+		Hooks: BreakHooks{
 			Pause:      func() { rec("pause") },
 			Mute:       func() { rec("mute") },
 			ResetInput: func() { rec("reset") },
@@ -219,7 +219,7 @@ func TestPortalTimeoutRestoresAndDoesNotGrant(t *testing.T) {
 		Provider: PortalCrazyGames,
 		SDK:      f,
 		Timeout:  time.Nanosecond,
-		Hooks: PortalHooks{
+		Hooks: BreakHooks{
 			Unmute: func() { restored++ },
 			Resume: func() { restored++ },
 		},
@@ -272,7 +272,7 @@ func TestPortalRecoversFromHungSDKIgnoringContext(t *testing.T) {
 		Provider: PortalPoki,
 		SDK:      hungPortal{fakePortal: &fakePortal{}, release: rel},
 		Timeout:  15 * time.Millisecond,
-		Hooks: PortalHooks{
+		Hooks: BreakHooks{
 			Pause:      func() { events = append(events, "pause") },
 			Mute:       func() { events = append(events, "mute") },
 			ResetInput: func() { events = append(events, "reset") },
@@ -314,7 +314,7 @@ func TestPortalRejectsOverlappingBreaks(t *testing.T) {
 		Provider: PortalPoki,
 		SDK:      f,
 		Timeout:  time.Second,
-		Hooks: PortalHooks{
+		Hooks: BreakHooks{
 			Pause:  func() { mu.Lock(); pauses++; mu.Unlock() },
 			Resume: func() { mu.Lock(); resumes++; mu.Unlock() },
 		},
@@ -436,7 +436,7 @@ func TestPortalOptionalExtensionsAndMuteAudioWithoutScope(t *testing.T) {
 	p, err := NewPortal(nil, PortalOptions{
 		Provider: PortalCrazyGames,
 		SDK:      f,
-		Hooks: PortalHooks{
+		Hooks: BreakHooks{
 			Mute:   func() { mu.Lock(); muteEvents = append(muteEvents, "mute"); mu.Unlock() },
 			Unmute: func() { mu.Lock(); muteEvents = append(muteEvents, "unmute"); mu.Unlock() },
 		},
@@ -608,7 +608,7 @@ func TestPortalCloseDuringInFlightBreakReleasesOnce(t *testing.T) {
 		Provider: PortalPoki,
 		SDK:      sdk,
 		Timeout:  time.Second,
-		Hooks: PortalHooks{
+		Hooks: BreakHooks{
 			Pause:  func() { mu.Lock(); pauses++; mu.Unlock() },
 			Resume: func() { mu.Lock(); resumes++; mu.Unlock() },
 			Mute:   func() { mu.Lock(); mutes++; mu.Unlock() },

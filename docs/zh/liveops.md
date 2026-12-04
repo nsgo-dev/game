@@ -10,6 +10,7 @@
   - **CrazyGames SDK v3（`CrazyGames.SDK`）**：若页面尚未加载则注入 `crazygames-sdk-v3.js`，等待 `SDK.init()`，支持 `LoadingStart`（`game.loadingStart()`）、`LoadingFinished`（`game.loadingStop()`）、`GameplayStart` / `GameplayStop`、`Happytime`（`game.happytime()`）、`ad.requestAd("midgame" | "rewarded", {adStarted, adFinished, adError})`，并通过 `addSettingsChangeListener` 遵循 `game.settings.muteAudio`（单独持有一个 `Bridge.SuspendAudio()`，避免广告结束后错误解除门户静音）。
 - **广告间隔生命周期与安全性**：`Break` / `BreakAsync` 和 `Rewarded` / `RewardedAsync` 保证同一时间只运行一个广告间隔（重叠调用返回 `ErrPortalBusy`），严格按 `Pause` -> `Mute` -> `ResetInput` -> SDK 广告 -> `Unmute` -> `Resume` 顺序执行，用 `Timeout`（默认 10 秒）限制每次 SDK 调用（即使 SDK 永不回调也会超时恢复并返回 `ErrPortalTimeout`），并且**仅在**超时前收到供应商确认成功时才发放奖励。
 - **与 HostBridge 协作**：向 `NewPortal` 传入 `Bridge: bridge` 与 `Actions: actions` 后，广告暂停与静音通过 `Bridge.HoldPause()` 和 `Bridge.SuspendAudio()` 组合，不覆盖游戏自身暂停或门户静音；`Bridge.Loaded()`、`GameplayStarted()` 与 `GameplayStopped()` 按 FIFO 顺序转发给门户 SDK；在 `cx.Cleanup` 或 `Portal.Close()` 时释放全部 JS 回调与监听器。完整接入示例见 [`examples/slidegem`](https://github.com/nsgo-dev/game/tree/main/examples/slidegem)。
+- **作为 `AdHost`**：`portal.AdHost(cx)` 把 [`Ads`](#小游戏广告) 的激励视频作为激励广告间隔、插屏作为商业广告间隔展示，让 Web 游戏在 Poki 和 CrazyGames 上同样获得展示 ID、插屏限频和 `ad_show` 统计。它的展示与门户共用同一时间只允许一个广告间隔的保护（`ErrPortalBusy`）和 `Timeout`，并在 `cx` 上执行 `done`；`Ads` 用同一套 `BreakHooks` 组合暂停游戏，所以请把 `Bridge` 与 `Actions` 传给 `NewAds`，而不是门户的广告间隔。横幅以及没有供应商的门户会以 `ErrAdUnavailable` 失败。
 
 ```go
 bridge := hostbridge.Attach(cx, &loop, mixer)
@@ -795,17 +796,18 @@ liveops.CaptureCardSnapshot(cx, gameCanvasRef, liveops.CardSnapshotOptions{}, fu
 微信、抖音等小游戏通过宿主自身的 API 展示广告，无需嵌入 SDK。`Ads` 承担每个游戏本来要各自实现的规则，底层是一个 `AdHost`：它请求平台展示一个广告，并在广告关闭时调用 `done(ended, err)`。
 
 ```go
-ads := &liveops.Ads{
-	Host:                 host,
-	InterstitialCap:      3,
-	InterstitialInterval: 2 * time.Minute,
-	Disabled:             func() bool { return shop.Owned("noads") },
-	Pause:                func(p bool) { loop.Paused = p },
-	ResetInput:           resetHeldInput,
-}
-ads.ShowRewarded("revive", func(r liveops.AdResult) {
-	if r == liveops.AdRewarded {
-		revive()
+bridge := hostbridge.Attach(cx, &loop, mixer)
+ads := liveops.NewAds(liveops.AdsOptions{
+	Host:      host,
+	Config:    cfg,
+	Disabled:  func() bool { return shop.Owned("noads") },
+	Bridge:    bridge,
+	Actions:   actions,
+	Analytics: analytics,
+})
+ads.ShowRewarded("revive", func(s liveops.AdShow) {
+	if s.Result == liveops.AdRewarded {
+		grantRevive(s.ID)
 	}
 })
 ```
@@ -814,7 +816,15 @@ ads.ShowRewarded("revive", func(r liveops.AdResult) {
 - `ShowInterstitial` 在 `Disabled` 返回 true、本次会话已展示 `InterstitialCap` 次，或距上次展示不足 `InterstitialInterval` 时直接返回 `AdCapped`，不会请求宿主；插屏关闭时返回 `AdShown`。`Disabled` 不影响激励视频，因为是否观看由玩家自己选择。
 - 同一时间只展示一个广告：已有广告展示时再次请求会返回 `AdFailed`，并返回错误 `ErrAdBusy`。
 - `ShowBanner` 展示横幅广告位，生命周期与重叠检查和其他类型相同，横幅出现在屏幕上后即报告 `AdShown`；横幅会一直显示到调用 `HideBanner`，宿主未实现 `AdBannerHost` 时 `HideBanner` 返回 `ErrAdUnsupported`。`Disabled` 会以 `AdCapped` 抑制它，它也不计入插屏次数上限；`Disabled` 变为 true 时（例如玩家买下 `noads` 之后）请调用 `HideBanner`。
-- 广告展示前调用 `Pause(true)`、`Mute(true)` 与 `ResetInput`，报告结果前调用 `Pause(false)` 与 `Mute(false)`，因此广告遮住游戏期间循环与混音器保持暂停，也不会有按键一直处于按下状态。
+- 广告展示期间，`Ads` 与[门户广告间隔](#web-门户广告间隔1766)用同一套 `BreakHooks` 暂停游戏：`Bridge.HoldPause()` 与 `Bridge.SuspendAudio()` 让循环保持暂停、混音器保持静音，`Actions.Reset()` 释放按住的按键，`Hooks` 在广告前依次调用 `Pause`、`Mute` 与 `ResetInput`，在报告结果前调用 `Unmute` 与 `Resume`。
+- 每次展示（包括被限频和失败的）都会以 `AdShow` 交给回调，带有新生成的 `ID`、它的 `Kind`、游戏传入的 `Placement` 和 `Result`，并通过 `Analytics` 记录为 `ad_show` 事件（`AdShowEvent`，属性为 `id`、`kind`、`placement` 与 `result`）；玩家[同意](#隐私与同意1647)之前该事件会被丢弃。广告个性化的同意由拥有广告的平台负责。
+
+激励视频的结果由客户端报告，因此请在服务器上发放货币：随领取请求发送 `AdShow.ID`，并把它作为[经济服务](economy.md)发放的幂等键，这样重试或重放的请求只会发放一次。
+
+```go
+// 服务器端，检查过领取限制之后。
+entry, err := svc.Grant(ctx, account, "coins", 50, "ad:"+showID, "rewarded ad")
+```
 
 把广告位、它们的平台广告单元 ID 以及插屏间隔与次数上限写入版本化的 `ads.yaml`（[文件格式](formats.md#小游戏广告)，Schema 为 `https://nsgo.games/schemas/ads.v1.json`），用 `ParseAds` 或 `LoadAdsConfigFS` 读取后传给 `NewAds`：
 
@@ -823,7 +833,7 @@ cfg, err := liveops.ParseAds(adsYAML)
 if err != nil {
 	return err
 }
-ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAds, Pause: pauseLoop, Mute: muteMixer, ResetInput: resetHeldInput})
+ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAds, Bridge: bridge, Actions: actions})
 ```
 
 `ParseAds` 拒绝未知字段、缺失或不支持的版本、无效的间隔、未知的类型以及重复的广告位名称，`EncodeAds` 以规范形式写回文件。文件声明了广告位时，每次展示都要指定其中一个类型匹配的广告位，宿主收到的是它的广告单元 ID；其他名称会报告 `AdFailed` 并返回 `ErrAdPlacement`。
@@ -837,7 +847,7 @@ host := liveops.NewMiniGameAdHost(driver)
 if err := host.Prepare(cfg); err != nil {
 	return err
 }
-ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAds, Pause: pauseLoop, Mute: muteMixer, ResetInput: resetHeldInput})
+ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAds, Bridge: bridge, Actions: actions})
 ```
 
 - 每种类型与广告单元 ID 只创建一个广告对象，关闭与错误回调也只注册一次，因此复用的激励视频不会把一次关闭报告给两次展示。`Prepare` 预先创建每个广告位的对象，平台随即开始加载。
@@ -845,7 +855,7 @@ ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAd
 - `MiniGameAdError` 携带运行时的 `errCode` 与 `errMsg`，代码为 1004（`MiniGameAdNoFillCode`，微信的无填充代码）时匹配 `ErrAdNoFill`；无填充代码不同的平台，由驱动自行包装 `ErrAdNoFill`。
 - 驱动把关闭事件的 `isEnded` 作为 `ended` 传入；事件不带结果时传 `true`，这是微信为 2.1.0 以前的基础库所规定的行为。
 
-NSGo 尚未提供驱动（[nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)）；在此之前，`NewMiniGameAdHost(nil)` 的每次展示都以 `ErrAdUnavailable` 失败，游戏也可以传入自己的驱动。发放货币类奖励请在服务端进行，并以你自己的展示 ID 作为幂等键，避免重复发放。
+NSGo 尚未提供驱动（[nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)）；在此之前，`NewMiniGameAdHost(nil)` 的每次展示都以 `ErrAdUnavailable` 失败，游戏也可以传入自己的驱动。发放货币类奖励请如上文所述在服务端进行，并以 `AdShow.ID` 作为幂等键。
 
 ## 墙上时钟计划
 

@@ -1,13 +1,9 @@
 package liveops
 
 import (
-	"errors"
 	"fmt"
 	"sync"
 )
-
-// ErrAdUnavailable is returned by MiniGameAdHost when it has no driver, as on every target until NSGo ships mini-game ads (nsgo-dev/nsgo#2672).
-var ErrAdUnavailable = errors.New("liveops: mini-game ads are unavailable")
 
 // MiniGameAdNoFillCode is the errCode WeChat mini games report when no suitable ad is available (无合适的广告).
 const MiniGameAdNoFillCode = 1004

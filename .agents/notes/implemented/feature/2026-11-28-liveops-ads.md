@@ -14,7 +14,7 @@ Ads were declared out of scope in #199 because ad networks such as AdMob need pr
 - **Failure mapping**: a host error wrapping `ErrAdNoFill` reports `AdNoFill`; any other host error reports `AdFailed` and is also returned from the show call.
 - **One ad at a time**: a show requested while another is active reports `AdFailed` and returns `ErrAdBusy` without reaching the host, so the first ad's close cannot unpause the game under a second one.
 - **Interstitial policy**: `ShowInterstitial` reports `AdCapped` without reaching the host when `Disabled` returns true (for example a bought `noads` entitlement), the per-session `InterstitialCap` is reached, or `InterstitialInterval` has not passed since the last shown interstitial. An interstitial that closes normally reports `AdShown`. A show counts toward the cap and interval once it is handed to the host, including when the host then reports no fill. `Disabled` does not affect rewarded ads, which the player opts into.
-- **Pause and input**: `Pause(true)` and `ResetInput` run before the host is asked to show, and `Pause(false)` runs before the result is reported, so a game wires `Pause` to `game.Loop.Paused` and the mixer.
+- **Pause and input**: the game is paused, muted and its input reset before the host is asked to show, and resumed before the result is reported; these hooks are now the `BreakHooks` shared with `Portal` (see `2026-12-04-liveops-ads-wiring-1739.md`).
 
 ## Alternatives considered
 
