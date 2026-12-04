@@ -47,6 +47,13 @@ func TestTapScoresAndResetClearsScore(t *testing.T) {
 	app.Find("text:Score: 0")
 }
 
+func TestDeviceLanguageSelectsChineseStrings(t *testing.T) {
+	app := nsgotest.Start(t, Root, nsgotest.Environment(core.Environment{Locale: "zh-CN"}))
+	app.Find("text:得分：0")
+	app.Find("text:点击任意位置反向")
+	app.Find("role:button 重置")
+}
+
 func TestSpriteStaysInsideArenaAndReversesOnTap(t *testing.T) {
 	g := newStarterGame(nil)
 	g.resize(200, 160)

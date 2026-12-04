@@ -10,6 +10,7 @@ It demonstrates:
 - `sprite.Atlas`, `sprite.Animation`, `sprite.Sprite`, and `sprite.Batch` drawn into a full-screen `core.Canvas`.
 - A native NSGo HUD (`core.Text` and `base.Button`) layered above the canvas with safe-area padding and pass-through pointer events.
 - Headless tests using `nsgotest.Main` and `nsgotest.Start`.
+- English and Simplified Chinese HUD strings through YAML string tables, selected from the device language.
 
 The game's settings live in `game.yaml`, its project file. Edit the name and identifier there before shipping it, then write them into `nsgo.yaml` and check the project:
 
