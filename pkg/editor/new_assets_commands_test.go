@@ -283,6 +283,9 @@ func TestTilemapSetupUIPointsLayerAtNewTilesetFileAndCollides(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ed.Close() })
+	// Creating the tileset adds a file the disk watcher reports on its next tick, and the edits arm autosave's wall-clock debounce; either one notifies the editor at a moment the test does not control, which has remounted controls mid-press before. Keep both timers out of the test, which is about tilemap setup, not about them.
+	ed.DiskWatchInterval = time.Hour
+	ed.AutoSaveDelay = time.Hour
 	if err := ed.OpenProject(dir); err != nil {
 		t.Fatal(err)
 	}

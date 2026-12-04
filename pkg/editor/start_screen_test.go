@@ -330,6 +330,8 @@ func TestProjectSwitchingUnsavedEditsPromptFromFileMenuAndStartScreen(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The test keeps edits unsaved across prompts and project switches, and autosave would save them once its wall-clock DefaultAutoSaveDelay passes on a loaded runner. Push autosave past the test.
+	ed.AutoSaveDelay = time.Hour
 	if err := ed.OpenProject(projA); err != nil {
 		t.Fatal(err)
 	}

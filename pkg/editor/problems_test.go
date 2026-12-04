@@ -574,6 +574,8 @@ func TestProblemRowOpensAnotherSceneInATab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The test checks that a tab's unsaved edits survive opening a problem, and autosave would save them once its wall-clock DefaultAutoSaveDelay passes on a loaded runner. Push autosave past the test.
+	ed.AutoSaveDelay = time.Hour
 	t.Cleanup(ed.WaitForProblems)
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		return editor.EditorView(cx, ed)

@@ -42,6 +42,8 @@ func waitForDiskCondition(t *testing.T, app *nsgotest.App, timeout time.Duration
 func TestDiskWatchReloadsCleanSceneAndRefusesOverwriteWhenDirty(t *testing.T) {
 	ed, dir := openTestProject(t)
 	ed.DiskWatchInterval = 20 * time.Millisecond
+	// Autosave saves kept edits after AutoSaveDelay; push it past the test so a slow runner never saves the dirty scene between steps.
+	ed.AutoSaveDelay = time.Hour
 	app := startEditorApp(t, ed)
 
 	scenePath := filepath.Join(dir, "scenes", "room.yaml")

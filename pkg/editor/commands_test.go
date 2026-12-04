@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/gameplugin"
@@ -54,6 +55,9 @@ func TestKeyboardShortcutsUndoRedoSaveDeleteAndTextFieldGuard(t *testing.T) {
 			edBtn := newTestEditor(t)
 			edKey.SelectObject("hero")
 			edBtn.SelectObject("hero")
+			// The test counts saves, and the move and the typing below leave the scene dirty with autosave's wall-clock debounce armed. On a loaded runner the steps take longer than DefaultAutoSaveDelay, so an autosave adds a save the test did not make. Push autosave past the test.
+			edKey.AutoSaveDelay = time.Hour
+			edBtn.AutoSaveDelay = time.Hour
 
 			var keySaves, btnSaves [][]byte
 			edKey.OnSave = func(data []byte) error {
