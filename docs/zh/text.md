@@ -181,6 +181,8 @@ _ = boxSize
 
 `LayoutRichPlatform` 与 `DrawRichPlatform` 会把整段文本运行交给平台：每行中字体相同、双向层级相同的字素簇按逻辑顺序组成一段，由平台完成阿拉伯字母连写、天城文与泰文音节组合以及 emoji 序列绘制。只有颜色或效果变化时才会拆分文本运行；带 `[wave]`、`[shake]` 等逐字效果的字素簇单独绘制，并在与相邻字母相连的一侧加零宽连接符（ZWJ），让阿拉伯字母在移动时仍保持连写字形。平台布局中的每个 `RichPlacement` 对应一个字素簇，`Text` 字段保存该字素簇，位置由文本运行的逻辑前缀测量得出；位图与 SDF 布局逐字形绘制，仍是每个字符一个放置项。打字机按逻辑顺序显示字素簇，因此从右向左的行会从右侧开始出现。
 
+位图与 SDF 字体每个字符绘制一个字形，因此通过 Unicode 为阿拉伯字母编码的表现形式（阿拉伯文表现形式-A 与 -B）完成连写。`Draw`、`Layout`、`Measure` 与 `LayoutRich` 在对换行后的每一行排序之前，把每个阿拉伯字母替换为它的独立、词尾、词首或词中形式，并把 lam 后接 alef 替换为二者的合字，前提是字体有这些字形；此时放置项的 `Rune` 是该表现形式，合字放在 lam 的显示序号上，alef 的序号没有放置项。字母之间的附加符号不会打断连写，字母会跨越 `[color]` 等标签相连，一行最后一个字母不与下一行相连。字体缺少某个字母的词尾、词首或词中形式时，该字母照旧绘制，并且不与两侧相连。字符中包含阿拉伯字母时，`go tool game assets` 会把这些表现形式一并烘焙进字体（见[命令行](cli.md#assets)）；SDF 字体请把 `text.ArabicPresentationForms(chars)` 列出的表现形式加入生成工具的字符集。天城文、泰文等需要音节塑形的文字仍只有平台文本能正确绘制。
+
 ## 文本效果
 
 `TextEffects` 是位图字体（`Options.Effects`）、有向距离场字体（`SDFOptions.Effects`）、平台文本（`PlatformStyle.Effects`）与富文本（`RichOptions.Effects`、`RichStyle.Effects`）共享的样式值：

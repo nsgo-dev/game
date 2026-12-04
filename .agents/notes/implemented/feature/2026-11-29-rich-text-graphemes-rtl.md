@@ -18,9 +18,7 @@ wrapped rich line is reordered after wrapping with `pkg/l10n`'s bidi ordering,
 using an explicit `RichOptions.Direction` or first-strong-character detection
 for `DirectionAuto`. This token reordering now applies to bitmap and SDF layouts only: platform layouts hand the platform whole runs at one bidi level instead, as [Rich platform text shaped by runs](2026-12-03-rich-platform-shaped-runs-1420.md) describes.
 
-Bitmap fonts use the same cluster indices and visual ordering. Bitmap glyph
-availability and contextual Arabic joining remain dependent on the baked font,
-so font baking and shaping upgrades stay separate follow-up work.
+Bitmap fonts use the same cluster indices and visual ordering. Glyph availability depends on the baked font; Arabic letters join through their presentation forms before the reordering, as [Bitmap and SDF fonts join Arabic through presentation forms](2026-12-04-bitmap-arabic-presentation-forms-1420.md) describes.
 
 ## Alternatives considered
 

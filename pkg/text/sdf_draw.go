@@ -144,11 +144,11 @@ func (f *SDFFont) Draw(d *core.Drawing, s string, x, y float32, opts SDFOptions)
 	var spans []bitmapLineSpan
 	if hasLines {
 		res := LayoutLines(s, lf.lineLayoutOptions(lo), func(line string) float32 {
-			return lf.measureLine(line, scale)
+			return lf.measureLogicalLine(line, scale)
 		})
 		lineStep := f.LineHeight*scale + lo.LineSpacing
 		for i, rawLine := range res.Lines {
-			line := visualOrderLine(rawLine, lo.Direction)
+			line := lf.visualLine(rawLine, lo.Direction)
 			w := lf.measureLine(line, scale)
 			if w > 0 {
 				spans = append(spans, bitmapLineSpan{

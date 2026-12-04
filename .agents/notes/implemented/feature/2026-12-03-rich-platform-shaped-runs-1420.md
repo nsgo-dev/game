@@ -22,7 +22,7 @@ Bitmap and SDF layouts keep the per-rune visual reordering of [Grapheme-safe ric
 
 ## Remaining work in #1420
 
-- Bitmap and SDF fonts: Arabic joining through Presentation Forms-B, and `game assets` baking those forms when a font's characters include Arabic.
+- Bitmap and SDF fonts: Arabic joining through presentation forms, and `game assets` baking those forms, done in [Bitmap and SDF fonts join Arabic through presentation forms](2026-12-04-bitmap-arabic-presentation-forms-1420.md).
 - `DirectionAuto` per paragraph rather than per wrapped line, and `start`/`end` alignment that follows the base direction.
 - Before and after screenshots of Arabic and Hindi dialogue boxes.
 

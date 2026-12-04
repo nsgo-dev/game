@@ -58,7 +58,7 @@ type Options struct {
 
 // GlyphPlacement is one visible glyph positioned by Font.Layout.
 type GlyphPlacement struct {
-	// Rune is the character this placement came from.
+	// Rune is the character this placement draws: the character from the text, or for an Arabic letter the presentation form for how it joins its neighbors, or a lam-alef ligature, when the font has it.
 	Rune rune
 	// Glyph is the font's glyph metrics and atlas frame.
 	Glyph Glyph
@@ -77,14 +77,14 @@ func (f *Font) Measure(s string, opts Options) core.Size {
 	}
 	scale := resolveScale(opts.Scale)
 	res := LayoutLines(s, f.lineLayoutOptions(opts), func(line string) float32 {
-		return f.measureLine(line, scale)
+		return f.measureLogicalLine(line, scale)
 	})
 	if len(res.Lines) == 0 {
 		return core.Size{}
 	}
 	var maxW float32
 	for _, line := range res.Lines {
-		vis := visualOrderLine(line, opts.Direction)
+		vis := f.visualLine(line, opts.Direction)
 		if w := f.measureLine(vis, scale); w > maxW {
 			maxW = w
 		}
@@ -100,7 +100,7 @@ func (f *Font) Layout(s string, x, y float32, opts Options) []GlyphPlacement {
 	}
 	scale := resolveScale(opts.Scale)
 	res := LayoutLines(s, f.lineLayoutOptions(opts), func(line string) float32 {
-		return f.measureLine(line, scale)
+		return f.measureLogicalLine(line, scale)
 	})
 	if len(res.Lines) == 0 {
 		return nil
@@ -108,7 +108,7 @@ func (f *Font) Layout(s string, x, y float32, opts Options) []GlyphPlacement {
 	lineStep := f.LineHeight*scale + opts.LineSpacing
 	var placements []GlyphPlacement
 	for lineIdx, rawLine := range res.Lines {
-		line := visualOrderLine(rawLine, opts.Direction)
+		line := f.visualLine(rawLine, opts.Direction)
 		lineW := f.measureLine(line, scale)
 		startX := alignedX(x, lineW, opts.MaxWidth, opts.Align)
 		lineY := y + float32(lineIdx)*lineStep
@@ -273,16 +273,16 @@ func (f *Font) layoutIntoCache(c *bitmapDrawCache, s string, x, y float32, opts 
 				if end > start && s[end-1] == '\r' {
 					end--
 				}
-				c.lines = append(c.lines, s[start:end])
+				c.lines = append(c.lines, f.shapeArabicLine(s[start:end]))
 				start = i + 1
 			}
 		}
 	} else {
 		res := LayoutLines(s, f.lineLayoutOptions(opts), func(line string) float32 {
-			return f.measureLine(line, scale)
+			return f.measureLogicalLine(line, scale)
 		})
 		for _, line := range res.Lines {
-			c.lines = append(c.lines, visualOrderLine(line, opts.Direction))
+			c.lines = append(c.lines, f.visualLine(line, opts.Direction))
 		}
 	}
 

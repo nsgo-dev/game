@@ -19,6 +19,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/lfs"
 	"github.com/nsgo-dev/game/pkg/project"
+	"github.com/nsgo-dev/game/pkg/text"
 	"github.com/nsgo-dev/game/pkg/tooling/atlaspack"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
@@ -106,6 +107,9 @@ func (b *Builder) font(t project.FontTarget) (prepared, error) {
 		var warnings []string
 		if len(baked.missing) > 0 {
 			warnings = append(warnings, fmt.Sprintf("font %s has no glyph for %d character(s): %s", t.In, len(baked.missing), FormatMissingRunes(baked.missing)))
+		}
+		if len(baked.unjoined) > 0 {
+			warnings = append(warnings, fmt.Sprintf("font %s has no glyph for %d Arabic presentation form(s), so their letters draw unjoined: %s", t.In, len(baked.unjoined), FormatMissingRunes(baked.unjoined)))
 		}
 		return outs, warnings, nil
 	}}, nil
@@ -290,6 +294,8 @@ type bakedFont struct {
 	pages     [][]byte
 	pageNames []string
 	missing   []rune
+	// unjoined holds the presentation forms of baked Arabic letters that the font draws neither through its cmap nor through shaping, so those letters draw unjoined.
+	unjoined []rune
 }
 
 // fontGlyph is one character's glyph as baked: its image, nil for one with no ink such as the space, and its metrics in pixels.
@@ -302,7 +308,7 @@ type fontGlyph struct {
 	xadvance int
 }
 
-// bakeFont draws each of runes the font in data has a glyph for at s.Size pixels, packs the glyphs onto pages named after name, and writes the BMFont text that text.LoadBMFont reads, with the font's kerning between the baked characters.
+// bakeFont draws each of runes the font in data has a glyph for at s.Size pixels, and the presentation forms of the Arabic letters among them (font_arabic.go), packs the glyphs onto pages named after name, and writes the BMFont text that text.LoadBMFont reads, with the font's kerning between the baked characters.
 func bakeFont(data []byte, name string, runes []rune, s fontSettings) (*bakedFont, error) {
 	f, err := opentype.Parse(data)
 	if err != nil {
@@ -332,16 +338,15 @@ func bakeFont(data []byte, name string, runes []rune, s fontSettings) (*bakedFon
 	var glyphs []fontGlyph
 	var inputs []atlaspack.Input
 	var missing []rune
-	for _, r := range runes {
+	// cmapGlyph draws r as the font's cmap maps it; ok is false when the font has no glyph for r.
+	cmapGlyph := func(r rune) (fontGlyph, bool) {
 		gi, err := f.GlyphIndex(&buf, r)
 		if err != nil || gi == 0 {
-			missing = append(missing, r)
-			continue // the font has no glyph for r
+			return fontGlyph{}, false
 		}
 		dr, mask, maskp, adv, ok := face.Glyph(fixed.P(0, ascent), r)
 		if !ok {
-			missing = append(missing, r)
-			continue
+			return fontGlyph{}, false
 		}
 		g := fontGlyph{r: r, index: gi, xoffset: dr.Min.X, yoffset: dr.Min.Y, xadvance: adv.Round()}
 		if !dr.Empty() {
@@ -354,10 +359,49 @@ func bakeFont(data []byte, name string, runes []rune, s fontSettings) (*bakedFon
 				}
 			}
 			g.img = img
-			inputs = append(inputs, atlaspack.Input{Name: frameName(r), Image: img})
+		}
+		return g, true
+	}
+	add := func(g fontGlyph) {
+		if g.img != nil {
+			inputs = append(inputs, atlaspack.Input{Name: frameName(g.r), Image: g.img})
 		}
 		glyphs = append(glyphs, g)
 	}
+	baked := map[rune]bool{}
+	for _, r := range runes {
+		g, ok := cmapGlyph(r)
+		if !ok {
+			missing = append(missing, r)
+			continue // the font has no glyph for r
+		}
+		add(g)
+		baked[r] = true
+	}
+	// Arabic letters also bake their presentation forms, which bitmap text draws joined letters with.
+	var shaper *arabicShaper
+	var unjoined []rune
+	for _, form := range text.ArabicPresentationForms(string(runes)) {
+		if baked[form.Rune] || !allBaked(baked, form.Letters) {
+			continue // asked for in chars, or a form of a letter the font lacks, which is reported missing
+		}
+		g, ok := cmapGlyph(form.Rune)
+		if !ok {
+			if shaper == nil {
+				if shaper, err = newArabicShaper(data, f, &buf, s.Size, ascent); err != nil {
+					return nil, err
+				}
+			}
+			g, ok = shaper.glyph(form)
+		}
+		if !ok {
+			unjoined = append(unjoined, form.Rune)
+			continue
+		}
+		add(g)
+		baked[form.Rune] = true
+	}
+	slices.SortFunc(glyphs, func(a, b fontGlyph) int { return int(a.r - b.r) })
 	if len(glyphs) == 0 {
 		return nil, fmt.Errorf("the font has a glyph for none of the %d characters to bake", len(runes))
 	}
@@ -413,6 +457,9 @@ func bakeFont(data []byte, name string, runes []rune, s fontSettings) (*bakedFon
 	ppem := fixed.I(s.Size)
 	for _, a := range glyphs {
 		for _, c := range glyphs {
+			if a.index == 0 || c.index == 0 {
+				continue // a presentation form drawn from several glyphs
+			}
 			k, err := f.Kern(&buf, a.index, c.index, ppem, font.HintingFull)
 			if errors.Is(err, sfnt.ErrNotFound) {
 				continue
@@ -432,15 +479,15 @@ func bakeFont(data []byte, name string, runes []rune, s fontSettings) (*bakedFon
 		}
 	}
 
-	baked := &bakedFont{fnt: out.Bytes(), pageNames: pageNames, missing: missing}
+	result := &bakedFont{fnt: out.Bytes(), pageNames: pageNames, missing: missing, unjoined: unjoined}
 	for _, img := range pageImages {
 		var pb bytes.Buffer
 		if err := png.Encode(&pb, img); err != nil {
 			return nil, err
 		}
-		baked.pages = append(baked.pages, pb.Bytes())
+		result.pages = append(result.pages, pb.Bytes())
 	}
-	return baked, nil
+	return result, nil
 }
 
 // sortedChars returns the characters of chars sorted by code point, each once.
@@ -538,4 +585,14 @@ func bakeGlyphFont(glyphs []glyphImage, name string, s glyphFontSettings) (*bake
 // frameName names the packed frame of the glyph of r, unique per character.
 func frameName(r rune) string {
 	return fmt.Sprintf("U+%04X", r)
+}
+
+// allBaked reports whether every character of letters is in baked.
+func allBaked(baked map[rune]bool, letters string) bool {
+	for _, r := range letters {
+		if !baked[r] {
+			return false
+		}
+	}
+	return true
 }

@@ -284,7 +284,7 @@ type RichPlacement struct {
 	Kind RichTokenKind
 	// Rune is the first character of Text when Kind == TokenGlyph.
 	Rune rune
-	// Text is what the placement draws when Kind == TokenGlyph. A platform layout, which the platform shapes, places a whole grapheme cluster in logical order (a letter with its marks, an emoji sequence); a bitmap layout, which draws one glyph per rune, places a single rune, so a cluster of several runes has several placements sharing one Index, and at a right-to-left level a paired bracket is already mirrored.
+	// Text is what the placement draws when Kind == TokenGlyph. A platform layout, which the platform shapes, places a whole grapheme cluster in logical order (a letter with its marks, an emoji sequence); a bitmap layout, which draws one glyph per rune, places a single rune, so a cluster of several runes has several placements sharing one Index, at a right-to-left level a paired bracket is already mirrored, and an Arabic letter is the presentation form for how it joins its neighbors when the font has it, with a lam-alef ligature placed at the lam and nothing at the alef.
 	Text string
 	// Glyph is the bitmap glyph metrics when laid out with a bitmap Font.
 	Glyph Glyph
@@ -1105,6 +1105,7 @@ type indexedRichToken struct {
 	token      RichToken
 	index      int  // revealable unit index (-1 for newlines)
 	isEllipsis bool // keeps synthetic ellipsis tokens separate from the last text cluster in RTL reordering
+	ligated    bool // an alef that the lam before it draws as a lam-alef ligature in a bitmap layout; it draws nothing
 }
 
 func indexRichTokens(rt RichText) (items []indexedRichToken, totalUnits int) {
@@ -1775,6 +1776,9 @@ func LayoutRich(font *Font, rt RichText, opts RichOptions) RichLayout {
 			itemScale := baseScale * tok.Style.effectiveScale()
 			switch tok.Kind {
 			case TokenGlyph:
+				if it.ligated {
+					continue
+				}
 				af, _, _ := resolveBitmapStyleFont(font, tok.Style, opts)
 				g, ok := af.Glyphs[tok.Rune]
 				if !ok {
@@ -1810,9 +1814,13 @@ func LayoutRich(font *Font, rt RichText, opts RichOptions) RichLayout {
 	if dir == DirectionAuto && opts.Options.Direction != DirectionAuto {
 		dir = opts.Options.Direction
 	}
-	wrapped := layoutRichLines(items, font.lineLayoutOptions(opts.Options), measureSeq)
+	// Lines wrap at the widths they draw at, with their Arabic letters joined, and each wrapped line joins its letters on its own, so a letter at a line's end draws unjoined.
+	measureJoined := func(seq []indexedRichToken) float32 {
+		return measureSeq(shapeRichArabicLine(font, opts, seq))
+	}
+	wrapped := layoutRichLines(items, font.lineLayoutOptions(opts.Options), measureJoined)
 	for i := range wrapped {
-		wrapped[i] = reorderRichLine(wrapped[i], dir)
+		wrapped[i] = reorderRichLine(shapeRichArabicLine(font, opts, wrapped[i]), dir)
 	}
 	if len(wrapped) == 0 {
 		return RichLayout{TotalUnits: totalUnits}
@@ -1901,6 +1909,9 @@ func LayoutRich(font *Font, rt RichText, opts RichOptions) RichLayout {
 			itemScale := baseScale * tok.Style.effectiveScale()
 			switch tok.Kind {
 			case TokenGlyph:
+				if it.ligated {
+					continue
+				}
 				af, fauxB, fauxI := resolveBitmapStyleFont(font, tok.Style, opts)
 				g, ok := af.Glyphs[tok.Rune]
 				if !ok {
