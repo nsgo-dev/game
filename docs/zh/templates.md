@@ -131,7 +131,7 @@ internal/gamecli/
 | `version` | `1` |
 | `id` | 模板名称，即 `game new -template` 接受的值 |
 | `title`、`summary` | 显示标题和一行简介，以语言代码为键；`en` 必填 |
-| `genre` | `action`、`arcade`、`card`、`co-op`、`fighting`、`fps`、`idle`、`platformer`、`puzzle`、`racing`、`rhythm`、`roguelike`、`rpg`、`rts`、`shmup`、`starter`、`tower-defense`、`visual-novel` 之一 |
+| `genre` | `action`、`arcade`、`card`、`co-op`、`farming`、`fighting`、`fps`、`idle`、`platformer`、`puzzle`、`racing`、`rhythm`、`roguelike`、`rpg`、`rts`、`shmup`、`starter`、`tower-defense`、`visual-novel` 之一 |
 | `dimension` | `2d` 或 `3d` |
 | `orientation` | `landscape`、`portrait` 或 `any` |
 | `players` | `min` 和 `max`（至少为 1，`max` 不小于 `min`），以及 `local` 和 `online` |

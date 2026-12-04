@@ -131,7 +131,7 @@ Every template ships a `template.yaml` beside `game.yaml`, which describes it to
 | `version` | `1` |
 | `id` | the template's name, as `game new -template` takes it |
 | `title`, `summary` | the display title and the one-line description, keyed by locale code; `en` is required |
-| `genre` | one of `action`, `arcade`, `card`, `co-op`, `fighting`, `fps`, `idle`, `platformer`, `puzzle`, `racing`, `rhythm`, `roguelike`, `rpg`, `rts`, `shmup`, `starter`, `tower-defense`, `visual-novel` |
+| `genre` | one of `action`, `arcade`, `card`, `co-op`, `farming`, `fighting`, `fps`, `idle`, `platformer`, `puzzle`, `racing`, `rhythm`, `roguelike`, `rpg`, `rts`, `shmup`, `starter`, `tower-defense`, `visual-novel` |
 | `dimension` | `2d` or `3d` |
 | `orientation` | `landscape`, `portrait` or `any` |
 | `players` | `min` and `max` (at least 1, `max` not below `min`), and `local` and `online` |
