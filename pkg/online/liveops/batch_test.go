@@ -486,15 +486,24 @@ func TestBatchProviderTrackNeverBlocksOnIO(t *testing.T) {
 	b.OnBackground()
 	<-inUpload
 
-	// Track must never block while upload is stalled.
-	start := time.Now()
-	for i := 0; i < 64; i++ {
-		if !an.Track("frame_event", nil) {
-			t.Fatalf("Track[%d] returned false", i)
+	// Track must never block while upload is stalled: the sink stays blocked until the deferred close(unblock), so every call has to return while the upload is still in flight.
+	tracked := make(chan int, 1)
+	go func() {
+		for i := 0; i < 64; i++ {
+			if !an.Track("frame_event", nil) {
+				tracked <- i
+				return
+			}
 		}
-	}
-	if elapsed := time.Since(start); elapsed > 50*time.Millisecond {
-		t.Fatalf("64 Track calls took %v while upload stalled; expected non-blocking", elapsed)
+		tracked <- -1
+	}()
+	select {
+	case i := <-tracked:
+		if i >= 0 {
+			t.Fatalf("Track[%d] returned false while upload stalled", i)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Track blocked while upload stalled")
 	}
 }
 
