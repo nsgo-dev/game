@@ -193,8 +193,8 @@
 | `game/pkg/online/liveops/remoteconfig` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/schedule` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/netplay` | 实验性 | [netplay](netplay.md) |
-| `game/pkg/online/netplay/roomstate` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/netplay/lagcomp` | 实验性 | [netplay](netplay.md) |
+| `game/pkg/online/netplay/roomstate` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/netplay/wire` | 实验性 | [netplay/wire](netplay-wire.md) |
 | `game/pkg/online/netplay/worldsync` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/portmap` | 实验性 | [portmap](portmap.md) |
