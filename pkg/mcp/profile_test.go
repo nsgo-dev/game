@@ -5,6 +5,7 @@ package mcp_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -230,18 +231,34 @@ func TestProfileToolsRefuseConcurrentProfileAndPathEscape(t *testing.T) {
 
 	// Concurrent CPU profile must be refused.
 	if runtime.GOOS != "js" && runtime.GOOS != "wasip1" {
-		firstDone := make(chan error, 1)
-		go func() {
-			_, err := bridge.CallTool(context.Background(), mcp.ToolProfileCPU, json.RawMessage(`{"seconds":0.25}`))
-			firstDone <- err
-		}()
-		// Give the first call a brief moment to acquire the CPU profiler.
-		time.Sleep(50 * time.Millisecond)
-		if _, err := bridge.CallTool(context.Background(), mcp.ToolProfileCPU, json.RawMessage(`{"seconds":0.1}`)); err == nil {
-			t.Error("second concurrent game_profile_cpu succeeded, want error")
+		// The tool's Start acquires the CPU profiler before it returns, so once it has returned without replying an error the profiler is held until the reply. The first profile runs until it is canceled, so it still holds the profiler however late the second call starts.
+		var cpuTool automation.Tool
+		for _, tool := range bridge.Tools() {
+			if tool.Name == mcp.ToolProfileCPU {
+				cpuTool = tool
+			}
 		}
-		if err := <-firstDone; err != nil {
-			t.Fatalf("first game_profile_cpu failed: %v", err)
+		if cpuTool.Start == nil {
+			t.Fatalf("%s has no Start handler", mcp.ToolProfileCPU)
+		}
+		firstCtx, cancelFirst := context.WithCancel(context.Background())
+		firstDone := make(chan error, 1)
+		cpuTool.Start(firstCtx, json.RawMessage(`{"seconds":60}`), func(_ any, err error) { firstDone <- err })
+		select {
+		case err := <-firstDone:
+			cancelFirst()
+			t.Fatalf("first game_profile_cpu failed to start: %v", err)
+		default:
+		}
+		_, err := bridge.CallTool(context.Background(), mcp.ToolProfileCPU, json.RawMessage(`{"seconds":0.1}`))
+		cancelFirst()
+		if err == nil {
+			t.Error("second concurrent game_profile_cpu succeeded, want error")
+		} else if !errors.Is(err, gamedebug.ErrCPUProfileActive) {
+			t.Errorf("second concurrent game_profile_cpu error = %v, want ErrCPUProfileActive", err)
+		}
+		if err := <-firstDone; !errors.Is(err, context.Canceled) {
+			t.Fatalf("first game_profile_cpu after cancel = %v, want context.Canceled", err)
 		}
 	}
 }
