@@ -712,6 +712,8 @@ type PBRLightmapPipelineOptions struct {
 	AlphaMode AlphaMode
 	// DoubleSided disables back-face culling ([gpu.CullNone]); when false, back faces are culled ([gpu.CullBack]).
 	DoubleSided bool
+	// Mirrored makes clockwise triangles the front faces ([gpu.FrontCW]), for drawing a model whose transform has a negative determinant (mirrored by a negative scale), which reverses the winding of every triangle.
+	Mirrored bool
 	// LinearOutput skips the shader's final linear_to_srgb encode and writes unclamped linear radiance, for drawing into an [HDRTarget] resolved by [ToneMapPass]. When ColorFormat is an sRGB format, linear output is selected automatically so the hardware does not encode twice.
 	LinearOutput bool
 	// Retained keeps the compiled pipeline across a GPU device loss.
@@ -774,6 +776,10 @@ func NewPBRLightmapPipeline(
 	if opts.DoubleSided {
 		cull = gpu.CullNone
 	}
+	frontFace := gpu.FrontCCW
+	if opts.Mirrored {
+		frontFace = gpu.FrontCW
+	}
 	label := opts.Label
 	if label == "" {
 		label = "render3d.pbr_lightmap." + opts.AlphaMode.String()
@@ -795,7 +801,7 @@ func NewPBRLightmapPipeline(
 		VertexBuffers: []gpu.VertexBufferLayout{LightmapVertexLayout()},
 		Primitive: gpu.PrimitiveState{
 			Topology:  gpu.TopologyTriangleList,
-			FrontFace: gpu.FrontCCW,
+			FrontFace: frontFace,
 			CullMode:  cull,
 		},
 		Targets:     []gpu.ColorTargetState{target},

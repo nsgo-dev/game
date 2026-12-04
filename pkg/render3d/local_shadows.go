@@ -675,7 +675,8 @@ type localShadowResources struct {
 	casterGroup          *gpu.BindGroup
 	depthPipe            *gpu.Pipeline
 	depthPipeDoubleSided *gpu.Pipeline
-	curDoubleSided       bool
+	mirror               mirroredCasterPipeline
+	curPipe              *gpu.Pipeline
 	tracked              trackedResourceSet
 }
 
@@ -804,8 +805,22 @@ func newLocalShadowResources(cx *core.Scope, dev *gpu.Device, label string, widt
 		if r.depthPipeDoubleSided, err = dev.CreatePipeline(cx, dsDesc); err != nil {
 			return fail(err)
 		}
+		r.mirror = newMirroredCasterPipeline(cx, pipeDesc)
 	}
 	return r, nil
+}
+
+// setCasterPipeline binds the depth pipeline casterPipeline picks for a caster with mode and model, and reports false when it cannot be created.
+func (r *localShadowResources) setCasterPipeline(dev *gpu.Device, pass *gpu.RenderPass, mode ShadowMode, model math3d.Mat4) bool {
+	pipe := casterPipeline(dev, r.depthPipe, r.depthPipeDoubleSided, &r.mirror, mode, model)
+	if pipe == nil {
+		return false
+	}
+	if pipe != r.curPipe {
+		pass.SetPipeline(pipe)
+		r.curPipe = pipe
+	}
+	return true
 }
 
 func (r *localShadowResources) valid() bool {
@@ -825,6 +840,10 @@ func (r *localShadowResources) close() error {
 	var err error
 	closeOne := func(c interface{ Close() error }) {
 		err = errors.Join(err, c.Close())
+	}
+	if r.mirror.pipe != nil {
+		closeOne(r.mirror.pipe)
+		r.mirror.pipe = nil
 	}
 	if r.depthPipeDoubleSided != nil {
 		closeOne(r.depthPipeDoubleSided)
@@ -1020,11 +1039,11 @@ func (s *SpotShadowMap) BeginShadowPass(dev *gpu.Device, target ShadowPassTarget
 	insertPassDebugMarker(pass, "render3d.shadow.spot")
 	s.passDev = dev
 	s.casterSlot = 0
-	s.res.curDoubleSided = false
 	r := s.cfg.Resolution
 	pass.SetViewport(0, 0, float32(r), float32(r), 0, 1)
 	pass.SetScissor(0, 0, int32(r), int32(r))
 	pass.SetPipeline(s.res.depthPipe)
+	s.res.curPipe = s.res.depthPipe
 	return pass
 }
 
@@ -1033,9 +1052,7 @@ func (s *SpotShadowMap) DrawCaster(pass *gpu.RenderPass, mesh *GPUMesh, model ma
 	return s.DrawCasterWithMode(pass, mesh, model, ShadowOn)
 }
 
-// DrawCasterWithMode records one shadow caster draw honoring mode: [ShadowOff]
-// is skipped, [ShadowDoubleSided] disables face culling, and [ShadowOn] /
-// [ShadowOnly] use the configured cull mode (#1370).
+// DrawCasterWithMode records one shadow caster draw honoring mode: [ShadowOff] is skipped, [ShadowDoubleSided] disables face culling, and [ShadowOn] / [ShadowOnly] use the configured cull mode (#1370). A model mirrored by a negative scale is drawn with clockwise front faces, so it culls the same faces an unmirrored caster does (#3202).
 func (s *SpotShadowMap) DrawCasterWithMode(pass *gpu.RenderPass, mesh *GPUMesh, model math3d.Mat4, mode ShadowMode) bool {
 	if s == nil || pass == nil || s.passDev == nil || !s.updated || !s.Valid() || !mesh.Valid() || !mode.CastsShadow() {
 		return false
@@ -1043,14 +1060,8 @@ func (s *SpotShadowMap) DrawCasterWithMode(pass *gpu.RenderPass, mesh *GPUMesh, 
 	if s.casterSlot >= s.cfg.MaxCasters {
 		return false
 	}
-	wantDS := mode.DoubleSided() && s.res.depthPipeDoubleSided != nil
-	if wantDS != s.res.curDoubleSided {
-		if wantDS {
-			pass.SetPipeline(s.res.depthPipeDoubleSided)
-		} else {
-			pass.SetPipeline(s.res.depthPipe)
-		}
-		s.res.curDoubleSided = wantDS
+	if !s.res.setCasterPipeline(s.passDev, pass, mode, model) {
+		return false
 	}
 	s.res.drawCaster(s.passDev, pass, s.casterScratch[:], s.casterSlot, s.uniforms.ViewProj, model, mesh)
 	s.casterSlot++
@@ -1268,11 +1279,11 @@ func (p *PointShadowMap) BeginFacePass(dev *gpu.Device, target ShadowPassTarget,
 	p.passDev = dev
 	p.activeFace = face
 	p.faceSlot[face] = 0
-	p.res.curDoubleSided = false
 	vx, vy, vw, vh := p.FaceViewport(face)
 	pass.SetViewport(float32(vx), float32(vy), float32(vw), float32(vh), 0, 1)
 	pass.SetScissor(int32(vx), int32(vy), int32(vw), int32(vh))
 	pass.SetPipeline(p.res.depthPipe)
+	p.res.curPipe = p.res.depthPipe
 	return pass
 }
 
@@ -1281,9 +1292,7 @@ func (p *PointShadowMap) DrawCaster(pass *gpu.RenderPass, mesh *GPUMesh, model m
 	return p.DrawCasterWithMode(pass, mesh, model, ShadowOn)
 }
 
-// DrawCasterWithMode records one shadow caster draw into the active cube face
-// honoring mode: [ShadowOff] is skipped, [ShadowDoubleSided] disables face
-// culling, and [ShadowOn] / [ShadowOnly] use the configured cull mode (#1370).
+// DrawCasterWithMode records one shadow caster draw into the active cube face honoring mode: [ShadowOff] is skipped, [ShadowDoubleSided] disables face culling, and [ShadowOn] / [ShadowOnly] use the configured cull mode (#1370). A model mirrored by a negative scale is drawn with clockwise front faces, so it culls the same faces an unmirrored caster does (#3202).
 func (p *PointShadowMap) DrawCasterWithMode(pass *gpu.RenderPass, mesh *GPUMesh, model math3d.Mat4, mode ShadowMode) bool {
 	if p == nil || pass == nil || p.passDev == nil || !p.updated || !p.Valid() || !mesh.Valid() || !mode.CastsShadow() {
 		return false
@@ -1292,14 +1301,8 @@ func (p *PointShadowMap) DrawCasterWithMode(pass *gpu.RenderPass, mesh *GPUMesh,
 	if p.faceSlot[face] >= p.cfg.MaxCasters {
 		return false
 	}
-	wantDS := mode.DoubleSided() && p.res.depthPipeDoubleSided != nil
-	if wantDS != p.res.curDoubleSided {
-		if wantDS {
-			pass.SetPipeline(p.res.depthPipeDoubleSided)
-		} else {
-			pass.SetPipeline(p.res.depthPipe)
-		}
-		p.res.curDoubleSided = wantDS
+	if !p.res.setCasterPipeline(p.passDev, pass, mode, model) {
+		return false
 	}
 	slot := uint32(face)*p.cfg.MaxCasters + p.faceSlot[face]
 	p.res.drawCaster(p.passDev, pass, p.casterScratch[:], slot, p.faceViewProj[face], model, mesh)

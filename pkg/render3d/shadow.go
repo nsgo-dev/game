@@ -557,6 +557,41 @@ func (o ShadowMapOptions) Validate() error {
 	return nil
 }
 
+// mirroredCasterPipeline is the clockwise-front-face copy of a shadow map's culling depth pipeline, which draws casters whose model matrix mirrors them. It is created on the first mirrored caster, so a shadow map that never draws one never has it.
+type mirroredCasterPipeline struct {
+	cx   *core.Scope
+	desc gpu.PipelineDesc
+	pipe *gpu.Pipeline
+}
+
+// newMirroredCasterPipeline prepares the mirrored copy of the culling depth pipeline described by desc, to be created under cx when first needed.
+func newMirroredCasterPipeline(cx *core.Scope, desc gpu.PipelineDesc) mirroredCasterPipeline {
+	desc.Label += " mirrored"
+	desc.Primitive.FrontFace = gpu.FrontCW
+	return mirroredCasterPipeline{cx: cx, desc: desc}
+}
+
+// casterPipeline returns the depth pipeline a caster with model and mode is drawn with: doubleSided for [ShadowDoubleSided] when the map culls, the mirrored pipeline (created on dev on first use) for a model with a negative determinant when the map culls, and depth otherwise. It returns nil when the mirrored pipeline cannot be created.
+func casterPipeline(dev *gpu.Device, depth, doubleSided *gpu.Pipeline, mirror *mirroredCasterPipeline, mode ShadowMode, model math3d.Mat4) *gpu.Pipeline {
+	if doubleSided == nil {
+		return depth
+	}
+	if mode.DoubleSided() {
+		return doubleSided
+	}
+	if model.Mat3().Det() >= 0 {
+		return depth
+	}
+	if mirror.pipe == nil {
+		pipe, err := dev.CreatePipeline(mirror.cx, mirror.desc)
+		if err != nil {
+			return nil
+		}
+		mirror.pipe = pipe
+	}
+	return mirror.pipe
+}
+
 // ShadowPassTarget is implemented by both [*gpu.Encoder] and [*gpu.Frame], allowing [DirectionalShadowMap.BeginShadowPass] to record a shadow depth pass on either headless encoders or live gpu.View frames.
 type ShadowPassTarget interface {
 	BeginRenderPass(desc gpu.RenderPassDesc) *gpu.RenderPass
@@ -574,6 +609,7 @@ type DirectionalShadowMap struct {
 	rt                   *gpu.RenderTarget
 	depthPipe            *gpu.Pipeline
 	depthPipeDoubleSided *gpu.Pipeline
+	mirror               mirroredCasterPipeline
 	casterBuf            *gpu.Buffer
 	casterLayout         *gpu.BindGroupLayout
 	casterBG             *gpu.BindGroup
@@ -587,7 +623,7 @@ type DirectionalShadowMap struct {
 	uniforms             ShadowUniforms
 	passDev              *gpu.Device
 	casterSlot           uint32
-	curDoubleSided       bool
+	curPipe              *gpu.Pipeline
 	uniformBytes         [ShadowUniformSize]byte
 	casterScratch        [ShadowCasterUniformSize]byte
 	tracked              trackedResourceSet
@@ -725,6 +761,7 @@ func NewDirectionalShadowMap(cx *core.Scope, dev *gpu.Device, opts ShadowMapOpti
 		if err != nil {
 			return nil, err
 		}
+		sm.mirror = newMirroredCasterPipeline(cx, depthPipeDesc)
 	}
 
 	sm.uniformBuf, err = dev.CreateBuffer(cx, gpu.BufferDesc{
@@ -1004,7 +1041,6 @@ func (s *DirectionalShadowMap) BeginShadowPass(dev *gpu.Device, target ShadowPas
 	}
 	s.passDev = dev
 	s.casterSlot = 0
-	s.curDoubleSided = false
 	pass := target.BeginRenderPass(gpu.RenderPassDesc{
 		Label: s.label + " pass",
 		DepthStencil: &gpu.DepthStencilAttachment{
@@ -1019,6 +1055,7 @@ func (s *DirectionalShadowMap) BeginShadowPass(dev *gpu.Device, target ShadowPas
 	}
 	insertPassDebugMarker(pass, "render3d.shadow.directional")
 	pass.SetPipeline(s.depthPipe)
+	s.curPipe = s.depthPipe
 	return pass
 }
 
@@ -1027,10 +1064,7 @@ func (s *DirectionalShadowMap) DrawCaster(pass *gpu.RenderPass, mesh *GPUMesh, m
 	return s.DrawCasterWithMode(pass, mesh, model, ShadowOn)
 }
 
-// DrawCasterWithMode records one shadow-casting [GPUMesh] honoring mode:
-// [ShadowOff] is skipped (returning false), [ShadowDoubleSided] draws both
-// faces with no face culling, and [ShadowOn] / [ShadowOnly] use the shadow
-// map's configured cull mode (#1370).
+// DrawCasterWithMode records one shadow-casting [GPUMesh] honoring mode: [ShadowOff] is skipped (returning false), [ShadowDoubleSided] draws both faces with no face culling, and [ShadowOn] / [ShadowOnly] use the shadow map's configured cull mode (#1370). A model whose 3x3 part has a negative determinant (mirrored by a negative scale) reverses its triangles' winding, so it is drawn with clockwise front faces and culls the same faces an unmirrored caster does (#3202).
 func (s *DirectionalShadowMap) DrawCasterWithMode(pass *gpu.RenderPass, mesh *GPUMesh, model math3d.Mat4, mode ShadowMode) bool {
 	if s == nil || pass == nil || s.passDev == nil || !s.Valid() || !mesh.Valid() || !mode.CastsShadow() {
 		return false
@@ -1038,14 +1072,13 @@ func (s *DirectionalShadowMap) DrawCasterWithMode(pass *gpu.RenderPass, mesh *GP
 	if s.casterSlot >= s.maxCasters {
 		return false
 	}
-	wantDS := mode.DoubleSided() && s.depthPipeDoubleSided != nil
-	if wantDS != s.curDoubleSided {
-		if wantDS {
-			pass.SetPipeline(s.depthPipeDoubleSided)
-		} else {
-			pass.SetPipeline(s.depthPipe)
-		}
-		s.curDoubleSided = wantDS
+	pipe := casterPipeline(s.passDev, s.depthPipe, s.depthPipeDoubleSided, &s.mirror, mode, model)
+	if pipe == nil {
+		return false
+	}
+	if pipe != s.curPipe {
+		pass.SetPipeline(pipe)
+		s.curPipe = pipe
 	}
 	offset := uint64(s.casterSlot) * s.casterAlign
 	s.casterSlot++
@@ -1088,6 +1121,10 @@ func (s *DirectionalShadowMap) Close() error {
 	}
 	if s.uniformBuf != nil {
 		closeOne(s.uniformBuf)
+	}
+	if s.mirror.pipe != nil {
+		closeOne(s.mirror.pipe)
+		s.mirror.pipe = nil
 	}
 	if s.depthPipeDoubleSided != nil {
 		closeOne(s.depthPipeDoubleSided)

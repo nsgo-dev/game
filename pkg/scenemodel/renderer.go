@@ -515,8 +515,8 @@ type Renderer struct {
 	drawLayout    *gpu.BindGroupLayout
 	texLayout     *gpu.BindGroupLayout
 	terrainLayout *gpu.BindGroupLayout
-	// pipes holds the pipeline of each DrawPipeline ID for each Shading, the unlit ones made on the first SetShading(ShadingUnlit).
-	pipes        [2][4]*gpu.Pipeline
+	// pipes holds the pipeline of each DrawPipeline ID for each Shading, the unlit ones made on the first SetShading(ShadingUnlit), and at mirroredPipeline plus that ID its clockwise-front-face variant, made on the first mirrored part (mirroredPipeline).
+	pipes        [2][2 * mirroredPipeline]*gpu.Pipeline
 	terrainPipes [2]*gpu.Pipeline
 	foliagePipes [2][4]*gpu.Pipeline
 	shading      Shading
@@ -548,7 +548,7 @@ type Renderer struct {
 	lmLayout      *gpu.BindGroupLayout
 	lmFallbackTex *render3d.GPUTexture
 	lmDefaultSamp *render3d.GPUSampler
-	lmPipes       [4]*gpu.Pipeline
+	lmPipes       [2 * mirroredPipeline]*gpu.Pipeline
 
 	// fixedTextureBytes is the GPU memory of the sky, IBL and probe cubemaps, shadow maps and lightmap fallback, which residentTextureBytes does not track.
 	fixedTextureBytes uint64
@@ -690,7 +690,7 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, b *Built, opts RendererOptions
 		return nil, err
 	}
 	if opts.PrecompileUnlit {
-		if err := r.createPipelines(ShadingUnlit); err != nil {
+		if err := r.createPipelines(ShadingUnlit, false); err != nil {
 			_ = r.Close()
 			return nil, fmt.Errorf("scenemodel: precompile unlit pipelines: %w", err)
 		}
@@ -771,15 +771,15 @@ func (r *Renderer) setup(opts RendererOptions) error {
 	if err := r.setupFogVolumes(nil, label, opts); err != nil {
 		return err
 	}
-	if err := r.createPipelines(ShadingLit); err != nil {
+	if err := r.createPipelines(ShadingLit, false); err != nil {
 		return err
 	}
 	r.fixedTextureBytes += r.sceneTextureBytes()
 	return nil
 }
 
-// ensureLightmapPipelines creates the dynamic-only light buffer, material defaults, bind group layout, fallback texture and sampler and the PBR lightmap pipelines (pkg/render3d/pbr_lightmap.go) every Built carrying baked lightmaps draws with, the first time one is registered. It creates only what an earlier failed call left missing.
-func (r *Renderer) ensureLightmapPipelines() error {
+// ensureLightmapPipelines creates the dynamic-only light buffer, material defaults, bind group layout, fallback texture and sampler and the PBR lightmap pipelines (pkg/render3d/pbr_lightmap.go) every Built carrying baked lightmaps draws with, the first time one is registered, and with mirrored their mirroredPipeline variants too. It creates only what an earlier failed call left missing.
+func (r *Renderer) ensureLightmapPipelines(mirrored bool) error {
 	dev, label, retained := r.dev, r.label, r.opts.Retained
 	var err error
 	if r.lmLightBuf == nil {
@@ -832,7 +832,7 @@ func (r *Renderer) ensureLightmapPipelines() error {
 		depthFormat = gpu.FormatDepth24Plus
 	}
 	for id := range r.lmPipes {
-		if r.lmPipes[id] != nil {
+		if r.lmPipes[id] != nil || (id&mirroredPipeline != 0 && !mirrored) {
 			continue
 		}
 		doubleSided, blend := id&1 != 0, id&2 != 0
@@ -846,6 +846,7 @@ func (r *Renderer) ensureLightmapPipelines() error {
 			DepthFormat:  depthFormat,
 			AlphaMode:    alphaMode,
 			DoubleSided:  doubleSided,
+			Mirrored:     id&mirroredPipeline != 0,
 			LinearOutput: r.opts.LinearOutput,
 			Retained:     retained,
 			SampleCount:  r.opts.SampleCount,
@@ -860,7 +861,7 @@ func (r *Renderer) ensureLightmapPipelines() error {
 
 // setupHandleLightmaps uploads the GPULightmapMeshes, full PBR GPUMaterials, baked lightmap textures and per-part GPUPBRLightmap bindings of every part of the handle in slot carrying a baked lightmap. The handle owns them, and releaseHandle closes them.
 func (r *Renderer) setupHandleLightmaps(slot uint32) error {
-	if err := r.ensureLightmapPipelines(); err != nil {
+	if err := r.ensureLightmapPipelines(r.lmPipes[mirroredPipeline] != nil); err != nil {
 		return err
 	}
 	dev, label, retained := r.dev, r.label, r.opts.Retained
@@ -1525,8 +1526,11 @@ func (r *Renderer) writeSkyUniform(cam *scene3d.Camera) {
 	r.dev.WriteBuffer(r.skyUniform, 0, r.skyScratch[:])
 }
 
-// createPipelines creates the pipeline of each DrawPipeline ID for shading s.
-func (r *Renderer) createPipelines(s Shading) error {
+// mirroredPipeline is set in the PipelineID of a part whose world matrix has a negative determinant, on top of its DrawPipeline ID; Renderer draws it with that ID's pipeline made with clockwise front faces.
+const mirroredPipeline = 4
+
+// createPipelines creates the pipeline of each DrawPipeline ID and the terrain pipelines for shading s, or with mirrored the mirroredPipeline variant of each DrawPipeline ID.
+func (r *Renderer) createPipelines(s Shading, mirrored bool) error {
 	label, opts := r.label, r.opts
 	fallback := r.clustered != nil && r.clustered.IsFallback()
 	src, suffix := ShaderWGSL, ""
@@ -1563,7 +1567,11 @@ func (r *Renderer) createPipelines(s Shading) error {
 	layouts[render3d.LightGroup] = r.sceneLayout
 	layouts[render3d.PBRDrawGroup] = r.drawLayout
 	layouts[BaseColorGroup] = r.texLayout
-	for id := range r.pipes[s] {
+	base, frontFace := 0, gpu.FrontCCW
+	if mirrored {
+		base, frontFace = mirroredPipeline, gpu.FrontCW
+	}
+	for id := base; id < base+mirroredPipeline; id++ {
 		doubleSided, blend := id&1 != 0, id&2 != 0
 		cull := gpu.CullBack
 		if doubleSided {
@@ -1579,7 +1587,7 @@ func (r *Renderer) createPipelines(s Shading) error {
 			Vertex:        gpu.ShaderStage{Module: mod, EntryPoint: "vs_main"},
 			Fragment:      gpu.ShaderStage{Module: mod, EntryPoint: "fs_main"},
 			VertexBuffers: []gpu.VertexBufferLayout{render3d.MeshVertexLayout()},
-			Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: cull},
+			Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: frontFace, CullMode: cull},
 			DepthStencil:  &gpu.DepthStencilState{Format: depthFormat, DepthWrite: !blend, DepthCompare: gpu.CompareLess},
 			Targets:       []gpu.ColorTargetState{target},
 			SampleCount:   opts.SampleCount,
@@ -1590,7 +1598,29 @@ func (r *Renderer) createPipelines(s Shading) error {
 		}
 		r.pipes[s][id] = pipe
 	}
+	if mirrored {
+		return nil
+	}
 	return r.createTerrainPipelines(s)
+}
+
+// ensureMirroredPipelines creates the mirroredPipeline variants of the pipelines a part drawn with shading s may use, the first time a mirrored part is drawn: the scene pipelines and, once lightmap pipelines exist, the lightmap ones. A pipeline that fails is left unmade and the error returned.
+func (r *Renderer) ensureMirroredPipelines(s Shading) error {
+	if r.pipes[s][mirroredPipeline] == nil {
+		if err := r.createPipelines(s, true); err != nil {
+			for id := mirroredPipeline; id < len(r.pipes[s]); id++ {
+				if p := r.pipes[s][id]; p != nil {
+					_ = p.Close()
+					r.pipes[s][id] = nil
+				}
+			}
+			return err
+		}
+	}
+	if r.lmPipes[0] != nil {
+		return r.ensureLightmapPipelines(true)
+	}
+	return nil
 }
 
 // SetShading makes Draw shade the parts with s from the next frame on. The first change to ShadingUnlit creates its pipelines, under the scope given to NewRenderer, and returns an error when they cannot be created, leaving the shading as it was; so does an unknown Shading or a closed renderer.
@@ -1602,7 +1632,7 @@ func (r *Renderer) SetShading(s Shading) error {
 		return fmt.Errorf("scenemodel: unknown shading %d", uint8(s))
 	}
 	if r.pipes[s][0] == nil {
-		if err := r.createPipelines(s); err != nil {
+		if err := r.createPipelines(s, false); err != nil {
 			for id, p := range r.pipes[s] {
 				if p != nil {
 					_ = p.Close()
@@ -1619,6 +1649,12 @@ func (r *Renderer) SetShading(s Shading) error {
 					r.foliagePipes[s][id] = nil
 				}
 			}
+			return err
+		}
+	}
+	// The last plan may hold mirrored parts, which Draw records with s before the next Prepare.
+	if r.pipes[1-s][mirroredPipeline] != nil {
+		if err := r.ensureMirroredPipelines(s); err != nil {
 			return err
 		}
 	}
@@ -2046,6 +2082,7 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 
 	r.planSeq++
 	r.items = r.items[:0]
+	mirrored := false
 	for _, hSlot := range r.activeHandles {
 		he := &r.handles[hSlot]
 		he.preparedSeq = r.planSeq
@@ -2057,11 +2094,17 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 			}
 			p := pr.part
 			world := d.Node.WorldMatrix()
+			pipeline := DrawPipeline(p.Material)
+			// A negative scale on an odd number of axes reverses every triangle's winding on screen, so the part is drawn with clockwise front faces (#3202).
+			if world.Mat3().Det() < 0 {
+				pipeline |= mirroredPipeline
+				mirrored = true
+			}
 			r.items = append(r.items, render3d.DrawItem{
 				ID:              uint64(hSlot)<<32 | uint64(uint32(pi)),
 				MeshID:          pr.meshSlot,
 				MaterialID:      pr.matSlot,
-				PipelineID:      DrawPipeline(p.Material),
+				PipelineID:      pipeline,
 				Blend:           p.Material.AlphaMode.BlendMode(),
 				Shadow:          d.Shadow,
 				Layer:           d.Node.Layer,
@@ -2074,6 +2117,11 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 				Vertices:        pr.vertices,
 				LODs:            pr.lodLevels,
 			})
+		}
+	}
+	if mirrored {
+		if err := r.ensureMirroredPipelines(r.shading); err != nil {
+			return render3d.RenderStats{}, fmt.Errorf("scenemodel: mirrored pipelines: %w", err)
 		}
 	}
 	if err := r.prepareTerrains(cam, probeSet, skyCube, skyTex, envIBL, writeGPU); err != nil {
