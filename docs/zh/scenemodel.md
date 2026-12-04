@@ -133,6 +133,8 @@ pass.End()
 
 `Renderer` 同时遵循逐对象阴影模式（`castShadow`）、渲染图层（`layers`，主通道通过 `SetLayerMask` 过滤，光照与阴影通过 `light.lightMask` 和 `light.shadowMask` 过滤）以及 `visibilityRange`（距离剔除与 Bayer 屏幕门抖动淡出）。每次 `Prepare` / `PrepareScene` 都会通过内置的 `render3d.VisibilityTracker` 跨帧比对逐对象在屏可见性，可通过 `Visible(objectID)`、`EnteredObjects()`、`ExitedObjects()`、防重入且稳态零分配的 `DispatchVisibility(onEnter, onExit)` 以及 `ResetVisibility()` 读取或重置。
 
+场景文件也可以声明带正数 `size: [width, height]` 矩形的 `light.kind: area`。区域光目前支持校验和往返保存作为创作数据，聚类区域光着色、阴影和静态烘焙仍不支持。
+
 ### 阴影设置
 
 `RendererOptions.ShadowResolution` 设定方向光与聚光阴影贴图的宽高（单位为纹素，0 表示 `scenemodel.DefaultShadowResolution`，即 512），`RendererOptions.PointShadowResolution` 设定点光阴影贴图六个面中每个面的宽高（0 表示 `scenemodel.DefaultPointShadowResolution`，即 256）。非零值必须是 `[render3d.MinShadowResolution, render3d.MaxShadowResolution]`（16 到 8192）内的 2 的幂，否则 `NewRenderer` 返回错误。`RenderStats.TextureBytes` 按贴图的实际尺寸计入。

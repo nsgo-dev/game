@@ -133,6 +133,8 @@ Every pass the renderer draws in must have attachments with `RendererOptions.Sam
 
 `Renderer` also honors per-object shadow modes (`castShadow`), render layers (`layers`, filtered in the main pass with `SetLayerMask` and in lighting/shadows via `light.lightMask` and `light.shadowMask`), and `visibilityRange` (culling and Bayer screen-door dithering). Each `Prepare` / `PrepareScene` call diffs per-object on-screen visibility through an internal `render3d.VisibilityTracker`, queryable with `Visible(objectID)`, `EnteredObjects()`, `ExitedObjects()`, `DispatchVisibility(onEnter, onExit)` (re-entrancy safe, zero steady-state allocations), and `ResetVisibility()`.
 
+Scene files may also declare `light.kind: area` with a positive `size: [width, height]` rectangle. Area lights currently validate and round-trip as authoring data, while clustered area-light shading, shadows, and static baking remain unsupported.
+
 ### Shadow settings
 
 `RendererOptions.ShadowResolution` sets the width and height in texels of the directional and spot shadow maps (0 is `scenemodel.DefaultShadowResolution`, 512) and `RendererOptions.PointShadowResolution` those of each of a point shadow map's six faces (0 is `scenemodel.DefaultPointShadowResolution`, 256). A non-zero value must be a power of two in `[render3d.MinShadowResolution, render3d.MaxShadowResolution]` (16 to 8192), or `NewRenderer` returns an error. `RenderStats.TextureBytes` counts the maps at their real size.

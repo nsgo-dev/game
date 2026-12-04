@@ -1008,3 +1008,17 @@ func TestLightAndClusteredWGSLNoForwardCalls(t *testing.T) {
 		}
 	}
 }
+
+func TestNewAreaClusterLightValidation(t *testing.T) {
+	l := render3d.NewAreaClusterLight(math3d.Vec3{}, math3d.Vec3{Z: -1}, math3d.Vec3{X: 1, Y: 0.8, Z: 0.6}, 4, 0, math3d.Vec2{X: 1, Y: 0.5})
+	if l.Kind != render3d.ClusterLightArea || l.Range <= 0 {
+		t.Fatalf("area light = %+v", l)
+	}
+	if err := l.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	l.HalfSize.X = 0
+	if err := l.Validate(); err == nil {
+		t.Fatal("zero area size accepted")
+	}
+}

@@ -91,6 +91,8 @@ pass.SetBindGroup(render3d.CameraGroup, camBuf.BindGroup())
 
 ## PBR 着色中的方向光、点光源与聚光灯（`LightRig`、`GPULightBuffer`）
 
+区域光使用带正数 `HalfSize` 尺寸的 `ClusterLightArea`，当前共享聚类中心光源着色路径。场景格式中的 `kind: area` 可以往返保存，但在矩形形状因子着色实现前，区域光阴影和静态烘焙会被拒绝。
+
 `LightRig` 保存场景的线性 RGB 光照配置：一个 `AmbientLight`、最多 `MaxDirectionalLights`（4）个 `DirectionalLight`、最多 `MaxPointLights`（16）个 `PointLight`，以及最多 `MaxSpotLights`（8）个 `SpotLight`。它们在同一个 pass 里一起着色，因此一个场景可以同时有太阳、灯和手电筒。
 
 - **`DirectionalLight`**：沿 `Direction` 传播的平行光（例如 `{Y: -1}` 表示竖直向下照向 `+Y` 表面；着色或打包时会自动归一化），包含线性 `Color` 与 `Intensity`。
@@ -1433,7 +1435,7 @@ pass.SetBindGroup(render3d.PBRDrawGroup, drawBuf.BindGroup())
 mesh.Draw(pass)
 ```
 
-- **光源**：`ClusterLight` 是点光源或聚光灯记录，其 `Range` 必须为正，因为集群划分需要包围球。`ClusterLightFromPoint` 和 `ClusterLightFromSpot` 转换 `PointLight` 或 `SpotLight`；`Range == 0` 时，推导出 `Intensity * max(Color) / d^2` 降到 `ClusterRangeCutoff`（1/256）的距离。对于未通过 `Validate` 的光源（包括 `Range == 0`），`Update` 返回包装 `ErrInvalidClusterLight` 的错误；对于格式错误的 rig 返回包装 `ErrInvalidLight` 的错误，而不是丢弃它。`EvaluateLightAttenuation` 复用 `PointLightAttenuation` 和 `SpotConeAttenuation`。
+- **光源**：`ClusterLight` 是点光源、聚光灯或区域光记录，其 `Range` 必须为正，因为集群划分需要包围球。`ClusterLightFromPoint` 和 `ClusterLightFromSpot` 转换 `PointLight` 或 `SpotLight`；`Range == 0` 时，推导出 `Intensity * max(Color) / d^2` 降到 `ClusterRangeCutoff`（1/256）的距离。对于未通过 `Validate` 的光源（包括 `Range == 0`），`Update` 返回包装 `ErrInvalidClusterLight` 的错误；对于格式错误的 rig 返回包装 `ErrInvalidLight` 的错误，而不是丢弃它。`EvaluateLightAttenuation` 复用 `PointLightAttenuation` 和 `SpotConeAttenuation`。
 - **视口尺寸**：`viewW` 和 `viewH` 必须是该渲染通道实际渲染区域的尺寸，且区域从原点开始，因为着色器根据 `@builtin(position)` 计算片元所在的图块。使用 `DynamicResolutionTarget` 时，传入 `ScaledSize()`，而不是原生尺寸。
 - **着色器**：`NewClusteredLitPBRPipeline` 编译 `ClusteredLitWGSL` 或 `ClusteredFallbackWGSL`（与 `sys.WGSL()` 一致的那个），即把 `LitPBRWGSL` 中的 `shade_pbr` 换成 `shade_pbr_clustered` 的模块，输出 sRGB。自定义着色器在前面拼接 `CameraWGSL` 和 `sys.BindingsWGSL()`（`ClusteredBindingsWGSL` 或 `ClusteredFallbackBindingsWGSL`，两者都已包含 `LightWGSL`），并调用 `shade_pbr_clustered(world_pos, normal, view_dir, base_color, metallic, roughness, frag_pos)`，它在两条路径上签名相同。
 - **CPU 集群划分（`ClusterGrid`）**：视图空间的集群 AABB 按 `(proj, near, far)` 缓存，相机移动时复用。`AssignLights` 剔除视锥外的光源，计算紧凑的屏幕图块和深度切片范围，进行球体与 AABB 相交测试（聚光灯另加保守的圆锥与 AABB 剔除），并在稳态下零分配地打包 `Offsets` 和 `LightIndices`。超出 `MaxLights` 的光源，以及单个集群中超出 `MaxLightsPerCluster` 的光源，按输入顺序丢弃（`TruncatedLights`、`TruncatedClusters`），因此当场景可能超出任一上限时，请把重要光源放在前面。

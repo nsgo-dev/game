@@ -764,3 +764,34 @@ func TestCSGTopRadius(t *testing.T) {
 		t.Fatal("LightmapSceneHash ignores csg.topRadius")
 	}
 }
+
+func TestAreaLightSizeRoundTripAndValidation(t *testing.T) {
+	raw := []byte("version: 4\nlayers:\n  - name: main\n    objects:\n      - id: softbox\n        light: {kind: area, size: [2, 1]}\n")
+	doc, err := sceneformat.Parse(raw)
+	if err != nil {
+		t.Fatalf("Parse area light: %v", err)
+	}
+	if got := doc.Layers[0].Objects[0].Light.Size; got != [2]float32{2, 1} {
+		t.Fatalf("Size = %v", got)
+	}
+	encoded, err := sceneformat.Encode(doc)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if _, err := sceneformat.Parse(encoded); err != nil {
+		t.Fatalf("round trip Parse: %v", err)
+	}
+	for _, tc := range []struct{ name, body, want string }{
+		{"missing", "kind: area", "size"},
+		{"zero", "kind: area\n          size: [0, 1]", "size"},
+		{"other", "kind: point\n          size: [1, 1]", "cannot set size"},
+		{"shadows", "kind: area\n          size: [1, 1]\n          shadows: true", "not supported"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := sceneformat.Parse([]byte("version: 4\nlayers:\n  - name: main\n    objects:\n      - id: light\n        light:\n          " + tc.body + "\n"))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
