@@ -142,8 +142,9 @@ func postTargetSize(width, height int) (uint32, uint32, error) {
 	if width <= 0 || height <= 0 {
 		return 0, 0, fmt.Errorf("scenemodel: post target: size %dx%d is not positive", width, height)
 	}
-	if uint64(width) > math.MaxUint32 || uint64(height) > math.MaxUint32 {
-		return 0, 0, fmt.Errorf("scenemodel: post target: size %dx%d exceeds the uint32 range", width, height)
+	// MaxInt32 compiles on 32-bit targets and is far beyond any texture size a device accepts.
+	if width > math.MaxInt32 || height > math.MaxInt32 {
+		return 0, 0, fmt.Errorf("scenemodel: post target: size %dx%d is too large", width, height)
 	}
 	return uint32(width), uint32(height), nil
 }
