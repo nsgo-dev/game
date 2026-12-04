@@ -464,7 +464,7 @@ func (f Frustum) IntersectsAABB(b AABB) bool {
 	return true
 }
 
-// IsFinite reports whether x is neither NaN nor an infinity.
+// IsFinite reports whether every component of v is neither NaN nor an infinity.
 func (v Vec3) IsFinite() bool {
 	return !math.IsNaN(float64(v.X)) && !math.IsInf(float64(v.X), 0) &&
 		!math.IsNaN(float64(v.Y)) && !math.IsInf(float64(v.Y), 0) &&

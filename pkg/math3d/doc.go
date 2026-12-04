@@ -1,5 +1,3 @@
-// Package math3d is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
-//
 // Package math3d provides 3D linear algebra, rotations, transforms, and spatial
 // primitives for NSGo 3D games using pure Go float32 types with zero external
 // dependencies.

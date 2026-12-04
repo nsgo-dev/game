@@ -146,7 +146,7 @@
 | `game/pkg/loot` | 实验性 | [loot](loot.md) |
 | `game/pkg/match3` | 实验性 | [match3](match3.md) |
 | `game/pkg/math2d` | 稳定 | [math2d](math2d.md) |
-| `game/pkg/math3d` | 实验性 | [math3d](math3d.md) |
+| `game/pkg/math3d` | 稳定 | [math3d](math3d.md) |
 | `game/pkg/mcp` | 实验性 | [mcp](mcp.md) |
 | `game/pkg/mcp/mcp3d` | 实验性 | [mcp](mcp.md) |
 | `game/pkg/mcp/mcpui` | 实验性 | [mcp](mcp.md) |

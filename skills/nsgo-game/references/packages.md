@@ -83,7 +83,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 
 | Package | Status | Purpose |
 | --- | --- | --- |
-| `game/pkg/math3d` | Experimental | 3D vectors, matrices, quaternions, transforms, AABBs, rays and frustums |
+| `game/pkg/math3d` | Stable | 3D vectors, matrices, quaternions, transforms, AABBs, rays and frustums |
 | `game/pkg/scene3d` | Experimental | 3D node tree, sockets/attachments, dynamic BVH, Orbit/FPS/ThirdPerson cameras, picking, decals, `VisibleOnScreenNotifier3D` |
 | `game/pkg/render3d` | Experimental | GPU mesh buffers, textures/samplers, culling, sorting, per-object shadow modes, light/shadow cull masks, visibility ranges with Bayer dither fade, `VisibilityTracker`, 0-alloc instancing, LODs, gizmos, trails, HDR tone mapping with `ColorAdjust`/`.cube` 2D strip LUTs, `AutoExposurePass`, `PostStack3D` (`SSAO`/`SSR`/`DoF`/`Bloom`), global fog and analytic local `FogVolumePass`, `RenderStats`, GPU debug groups, `FrameCapture` and live `Resources()` |
 | `game/pkg/render3d/lightbake` | Experimental | Offline pure-Go 3D lightmap and light probe baker: UV2 chart unwrapping/packing, BVH multi-bounce path tracing, denoising, RGBM PNG / `.hdr` atlases, and `.lightmaps.yaml` sidecars |

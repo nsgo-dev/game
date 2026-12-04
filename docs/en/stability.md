@@ -146,7 +146,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/loot` | Experimental | [loot](loot.md) |
 | `game/pkg/match3` | Experimental | [match3](match3.md) |
 | `game/pkg/math2d` | Stable | [math2d](math2d.md) |
-| `game/pkg/math3d` | Experimental | [math3d](math3d.md) |
+| `game/pkg/math3d` | Stable | [math3d](math3d.md) |
 | `game/pkg/mcp` | Experimental | [mcp](mcp.md) |
 | `game/pkg/mcp/mcp3d` | Experimental | [mcp](mcp.md) |
 | `game/pkg/mcp/mcpui` | Experimental | [mcp](mcp.md) |
