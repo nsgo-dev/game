@@ -72,7 +72,7 @@ type Environment struct {
 	SkyKind sceneformat.SkyKind
 	// SkyColor is the linear RGB color of a SkyColor sky.
 	SkyColor math3d.Vec3
-	// SkyClearColor is the display-space tone-mapped clear color for SkyColor.
+	// SkyClearColor is the display-space clear color for SkyColor, tone-mapped with exposure and the operator but not ColorAdjust, for a Renderer drawing straight to the screen.
 	SkyClearColor core.Color
 	// SkyCubemap is the linear HDR cubemap for SkyGradient or SkyHDR skies, or nil.
 	SkyCubemap *render3d.HDRCubemap
@@ -86,7 +86,7 @@ type Environment struct {
 	Fog render3d.Fog
 	// HasFog reports whether distance or height fog is active.
 	HasFog bool
-	// ToneMap holds the tone mapping operator, exposure, and resolved color adjustments (upload LUTImage to populate ToneMap.Adjust.LUT).
+	// ToneMap holds the tone mapping operator, exposure, and resolved color adjustments; PostTarget applies all of them and uploads LUTImage into ToneMap.Adjust.LUT.
 	ToneMap render3d.ToneMapOptions
 	// ColorAdjust holds the resolved post-tone-map brightness, contrast, saturation and LUT strength.
 	ColorAdjust render3d.ColorAdjust
@@ -705,7 +705,7 @@ func buildEnvironment(doc *sceneformat.EnvironmentDoc, resolver ModelResolver) (
 		case sceneformat.SkyColor:
 			lin := parseCSSLinearRGB(doc.Sky.EffectiveColor())
 			env.SkyColor = lin
-			// Renderer applies only exposure and the operator to geometry, so the clear color leaves out ColorAdjust to keep the background and meshes graded alike.
+			// The in-shader tone map applies only exposure and the operator to geometry, so the display clear color leaves out ColorAdjust to keep the background and meshes graded alike. A PostTarget grades both instead: under LinearOutput, Renderer.ClearColor and DrawSky use the linear SkyColor.
 			skyTone := env.ToneMap
 			skyTone.Adjust = render3d.ColorAdjust{}
 			mapped := render3d.ApplyToneMap(lin, skyTone)

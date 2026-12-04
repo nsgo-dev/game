@@ -1,0 +1,157 @@
+package scenemodel
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
+)
+
+// PostTargetOptions configures NewPostTarget.
+type PostTargetOptions struct {
+	// Label names the target's textures, pipeline and LUT in GPU capture tools; empty uses "scenemodel.post".
+	Label string
+	// Width and Height are the HDR target's size in physical pixels. Both must be positive.
+	Width, Height int
+	// SampleCount is the MSAA sample count of the scene pass (1 or 4); 0 means 1. The HDR target falls back to 1 on a device without 4x MSAA, so compare PostTarget.SampleCount with the count you asked for.
+	SampleCount int
+	// TargetFormat is the color format of the pass Resolve draws into; gpu.FormatUndefined uses the device's surface format.
+	TargetFormat gpu.TextureFormat
+	// DepthFormat is the format of the HDR target's depth texture; gpu.FormatUndefined uses gpu.FormatDepth24Plus.
+	DepthFormat gpu.TextureFormat
+	// Retained opts the target's GPU resources into automatic recreation after a device loss.
+	Retained bool
+}
+
+// PostTarget renders a Built scene through a linear HDR intermediate and resolves it to display with render3d.ToneMapPass, applying the environment's tone mapping operator, exposure and color adjustments (brightness, contrast, saturation and the LUT), which the in-shader tone map of a Renderer drawing straight to the screen leaves out.
+//
+// Create the Renderer with RendererOptions.LinearOutput set, ColorFormat set to ColorFormat and DepthFormat set to DepthFormat, record the scene with Renderer.RecordScene (or DrawSky and Draw) into a pass begun from RenderPassDesc, then call Resolve inside the pass that draws to the screen. The depth texture is stored by the scene pass, so later passes can sample it. Its GPU resources belong to the scope given to NewPostTarget, or are released by Close.
+type PostTarget struct {
+	dev     *gpu.Device
+	hdr     *render3d.HDRTarget
+	tonemap *render3d.ToneMapPass
+	lut     *render3d.GPUTexture
+	opts    render3d.ToneMapOptions
+
+	colors [1]gpu.ColorAttachment
+	depth  gpu.DepthStencilAttachment
+}
+
+// NewPostTarget creates the HDR color and depth target, the tone map pass and, when the environment names a LUT, the uploaded LUT strip for built on dev, scoped to cx (nil for resources Close releases).
+func NewPostTarget(cx *core.Scope, dev *gpu.Device, built *Built, opts PostTargetOptions) (*PostTarget, error) {
+	if dev == nil {
+		return nil, errors.New("scenemodel: post target: nil device")
+	}
+	if built == nil {
+		return nil, errors.New("scenemodel: post target: nil scene")
+	}
+	if opts.Width <= 0 || opts.Height <= 0 {
+		return nil, fmt.Errorf("scenemodel: post target: size %dx%d is not positive", opts.Width, opts.Height)
+	}
+	label := opts.Label
+	if label == "" {
+		label = "scenemodel.post"
+	}
+	depthFormat := opts.DepthFormat
+	if depthFormat == gpu.FormatUndefined {
+		depthFormat = gpu.FormatDepth24Plus
+	}
+	p := &PostTarget{dev: dev, opts: built.Environment.ToneMap}
+	var err error
+	if p.hdr, err = render3d.NewHDRTarget(cx, dev, render3d.HDRTargetDesc{
+		Label:       label + ".hdr",
+		Width:       uint32(opts.Width),
+		Height:      uint32(opts.Height),
+		DepthFormat: depthFormat,
+		SampleCount: opts.SampleCount,
+		Retained:    opts.Retained,
+	}); err != nil {
+		return nil, fmt.Errorf("scenemodel: post target: %w", err)
+	}
+	if p.tonemap, err = render3d.NewToneMapPass(cx, dev, render3d.ToneMapPassDesc{
+		Label:        label + ".tonemap",
+		TargetFormat: opts.TargetFormat,
+		Retained:     opts.Retained,
+	}); err != nil {
+		_ = p.Close()
+		return nil, fmt.Errorf("scenemodel: post target tone map: %w", err)
+	}
+	if img := built.Environment.LUTImage; img != nil {
+		if p.lut, err = render3d.UploadLUTImage(cx, dev, img, opts.Retained); err != nil {
+			_ = p.Close()
+			return nil, fmt.Errorf("scenemodel: post target LUT %q: %w", built.Environment.LUTPath, err)
+		}
+		p.opts.Adjust.LUT = p.lut
+	}
+	return p, nil
+}
+
+// ColorFormat returns the HDR target's color format, gpu.FormatRGBA16Float, or gpu.FormatRGBA8Unorm on a device without half-float targets. Pass it as RendererOptions.ColorFormat.
+func (p *PostTarget) ColorFormat() gpu.TextureFormat { return p.hdr.Format() }
+
+// DepthFormat returns the HDR target's depth format. Pass it as RendererOptions.DepthFormat.
+func (p *PostTarget) DepthFormat() gpu.TextureFormat { return p.hdr.DepthFormat() }
+
+// SampleCount returns the HDR target's MSAA sample count. Pass it as RendererOptions.SampleCount.
+func (p *PostTarget) SampleCount() int { return p.hdr.SampleCount() }
+
+// HDRTarget returns the linear HDR color and depth target the scene pass draws into.
+func (p *PostTarget) HDRTarget() *render3d.HDRTarget { return p.hdr }
+
+// DepthTexture returns the depth texture the scene pass stores, for passes after it to sample. It is multisampled when SampleCount is above 1.
+func (p *PostTarget) DepthTexture() *gpu.Texture { return p.hdr.DepthTexture() }
+
+// ToneMap returns the options Resolve applies: the environment's operator, exposure and color adjustments, with the uploaded LUT in Adjust.LUT.
+func (p *PostTarget) ToneMap() render3d.ToneMapOptions { return p.opts }
+
+// RenderPassDesc returns the scene pass's descriptor: clear the HDR color to clear (Renderer.ClearColor under LinearOutput gives the linear sky color) and the depth to 1, and store both. The returned slices point into p, so it does not allocate; use the descriptor before the next call.
+func (p *PostTarget) RenderPassDesc(clear core.Color) gpu.RenderPassDesc {
+	p.colors[0] = p.hdr.ColorAttachment(clear)
+	p.depth = gpu.DepthStencilAttachment{
+		Texture:      p.hdr.DepthTexture(),
+		DepthLoadOp:  gpu.LoadClear,
+		DepthStoreOp: gpu.StoreStore,
+		ClearDepth:   1,
+	}
+	return gpu.RenderPassDesc{
+		Label:            "scenemodel.post.scene",
+		ColorAttachments: p.colors[:],
+		DepthStencil:     &p.depth,
+	}
+}
+
+// Resolve tone-maps and grades the HDR color into pass, which must target the format given as PostTargetOptions.TargetFormat and be single-sampled, with no depth attachment.
+func (p *PostTarget) Resolve(pass *gpu.RenderPass) error {
+	return p.tonemap.DrawTarget(pass, p.dev, p.hdr, p.opts)
+}
+
+// Resize recreates the HDR target at width x height when the size changed.
+func (p *PostTarget) Resize(width, height int) error {
+	if width <= 0 || height <= 0 {
+		return fmt.Errorf("scenemodel: post target: size %dx%d is not positive", width, height)
+	}
+	return p.hdr.Resize(nil, uint32(width), uint32(height))
+}
+
+// Close releases the target's GPU resources. It is safe to call on nil or more than once.
+func (p *PostTarget) Close() error {
+	if p == nil {
+		return nil
+	}
+	var err error
+	if p.tonemap != nil {
+		err = errors.Join(err, p.tonemap.Close())
+		p.tonemap = nil
+	}
+	if p.lut != nil {
+		err = errors.Join(err, p.lut.Close())
+		p.lut = nil
+	}
+	if p.hdr != nil {
+		err = errors.Join(err, p.hdr.Close())
+		p.hdr = nil
+	}
+	return err
+}

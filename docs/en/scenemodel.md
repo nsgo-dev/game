@@ -123,7 +123,7 @@ r.Draw(pass)
 pass.End()
 ```
 
-Its shader (`ShaderWGSL`) combines render3d's metallic-roughness direct lighting, directional/spot/point shadow maps, image-based lighting (IBL), distance and height fog, and scene tone mapping and exposure (`none`, `reinhard`, `aces`, `neutral`, `agx`), with base color textures, alpha cutouts, double-sided surfaces lit from the side the viewer sees, and alpha blending. Moving, hiding or showing a node (including a light or camera node) takes effect on the next `PrepareScene` or `Prepare`. The editor's 3D viewport draws a scene's build with the same `Renderer` pipeline so lights, shadows, sky, fog, tonemapping and the active 3D camera match the game's first frame ([Editor](editor.md#3d-viewport-890)).
+Its shader (`ShaderWGSL`) combines render3d's metallic-roughness direct lighting, directional/spot/point shadow maps, image-based lighting (IBL), distance and height fog, and scene tone mapping and exposure (`none`, `reinhard`, `aces`, `neutral`, `agx`; `environment.adjustments` and its LUT need the [HDR post target](#hdr-post-target-and-color-grading)), with base color textures, alpha cutouts, double-sided surfaces lit from the side the viewer sees, and alpha blending. Moving, hiding or showing a node (including a light or camera node) takes effect on the next `PrepareScene` or `Prepare`. The editor's 3D viewport draws a scene's build with the same `Renderer` pipeline so lights, shadows, sky, fog, tonemapping and the active 3D camera match the game's first frame ([Editor](editor.md#3d-viewport-890)).
 
 `SetShading` switches how `Draw` shades the parts: `ShadingLit`, the default, or `ShadingUnlit`, which draws each surface at its textured base color plus its emissive color and ignores the lights, as an editor's unlit view does; its pipelines are created on the first switch to it.
 
@@ -132,6 +132,29 @@ Every pass the renderer draws in must have attachments with `RendererOptions.Sam
 `SetGPUTimer(timer)` attaches a [`*render3d.GPUTimer`](render3d.md#render-stats-gpu-timing-and-gpu-budgets) to the renderer: `PrepareScene` / `Prepare` advance the timer and populate `RenderStats.GPUMs` and `RenderStats.Passes` from the most recently completed GPU frame, `RecordShadows` labels shadow passes as `"shadows"`, and `RecordScene(frame, desc)` records shadows followed by `"sky"`, `"opaque"`, and `"transparent"` passes (or a single combined main pass when no timer is attached). Call `DrawOpaque` and `DrawTransparent` directly when managing custom render pass boundaries.
 
 `Renderer` also honors per-object shadow modes (`castShadow`), render layers (`layers`, filtered in the main pass with `SetLayerMask` and in lighting/shadows via `light.lightMask` and `light.shadowMask`), and `visibilityRange` (culling and Bayer screen-door dithering). Each `Prepare` / `PrepareScene` call diffs per-object on-screen visibility through an internal `render3d.VisibilityTracker`, queryable with `Visible(objectID)`, `EnteredObjects()`, `ExitedObjects()`, `DispatchVisibility(onEnter, onExit)` (re-entrancy safe, zero steady-state allocations), and `ResetVisibility()`.
+
+### HDR post target and color grading
+
+The in-shader tone map applies only the environment's operator and exposure. To also apply `environment.adjustments` (`brightness`, `contrast`, `saturation`, `lut`, `lutStrength`), render through a `PostTarget`: `NewPostTarget(cx, dev, built, PostTargetOptions{Width, Height, SampleCount, TargetFormat, DepthFormat})` creates a linear `render3d.HDRTarget` (`gpu.FormatRGBA16Float`, falling back to `RGBA8Unorm`) with a depth texture, a `render3d.ToneMapPass` for `TargetFormat`, and uploads `Environment.LUTImage` as the LUT strip. Create the renderer with `LinearOutput: true` and the target's formats, record the scene into `RenderPassDesc(clear)`, and call `Resolve(pass)` in the pass that draws to the screen; it applies `Environment.ToneMap` (operator, exposure and every adjustment, with the LUT):
+
+```go
+post, err := scenemodel.NewPostTarget(cx, dev, built, scenemodel.PostTargetOptions{Width: w, Height: h})
+r, err := scenemodel.NewRenderer(cx, dev, built, scenemodel.RendererOptions{
+	ColorFormat:  post.ColorFormat(),
+	DepthFormat:  post.DepthFormat(),
+	LinearOutput: true,
+})
+// each frame
+r.PrepareScene(cam)
+r.RecordScene(frame, post.RenderPassDesc(r.ClearColor(core.RGB(0x000000))))
+pass := frame.BeginRenderPass(gpu.RenderPassDesc{})
+post.Resolve(pass)
+pass.End()
+```
+
+Under `LinearOutput`, `ClearColor` returns the linear `sky: color` color and `DrawSky` redraws it at full float precision, so the background goes through the same grade as the geometry. The scene pass stores its depth, so later passes can sample `DepthTexture()` (multisampled when `SampleCount` is above 1). `RenderPassDesc` and `Resolve` allocate nothing in steady state, and `Resize` follows the view's size. Without adjustments, the result stays within 2/255 per channel of the in-shader tone map for every operator, sky and fog. The editor viewport and a plain `Renderer` keep the in-shader tone map.
+
+`RenderImage` takes this path when the scene sets `environment.adjustments`, or always with `RenderImageOptions.HDR`; it refuses unlit shading and an MSAA count the HDR target cannot match rather than render ungraded. Auto exposure, bloom, SSAO, depth of field and SSR are not wired to scene files yet.
 
 ### Shadow settings
 

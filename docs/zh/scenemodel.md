@@ -123,7 +123,7 @@ r.Draw(pass)
 pass.End()
 ```
 
-它的着色器（`ShaderWGSL`）集成了 render3d 的金属度-粗糙度直接光照、方向光/聚光/点光阴影贴图、基于图像的光照（IBL）、距离雾与高度雾，以及场景色调映射和曝光（`none`、`reinhard`、`aces`、`neutral`、`agx`），并支持基础色纹理、alpha 镂空、从观察者一侧照亮的双面表面与半透明混合。移动、隐藏或显示节点（包括光源或相机节点）会在下一次 `PrepareScene` 或 `Prepare` 中生效。编辑器的 3D 视口复用同一条 `Renderer` 管线，因此光源、阴影、天空、雾效、色调映射与当前 3D 相机在编辑器中的画面与游戏第一帧保持一致（[编辑器](editor.md#3d-视口890)）。
+它的着色器（`ShaderWGSL`）集成了 render3d 的金属度-粗糙度直接光照、方向光/聚光/点光阴影贴图、基于图像的光照（IBL）、距离雾与高度雾，以及场景色调映射和曝光（`none`、`reinhard`、`aces`、`neutral`、`agx`；`environment.adjustments` 及其 LUT 需要 [HDR 后处理目标](#hdr-后处理目标与调色)），并支持基础色纹理、alpha 镂空、从观察者一侧照亮的双面表面与半透明混合。移动、隐藏或显示节点（包括光源或相机节点）会在下一次 `PrepareScene` 或 `Prepare` 中生效。编辑器的 3D 视口复用同一条 `Renderer` 管线，因此光源、阴影、天空、雾效、色调映射与当前 3D 相机在编辑器中的画面与游戏第一帧保持一致（[编辑器](editor.md#3d-视口890)）。
 
 `SetShading` 切换 `Draw` 对部件的着色方式：默认的 `ShadingLit`，或 `ShadingUnlit`，后者以每个表面带纹理的基础色加自发光色绘制、不考虑光源，就像编辑器的无光照视图那样；它的管线在第一次切换到它时创建。
 
@@ -132,6 +132,29 @@ pass.End()
 `SetGPUTimer(timer)` 为渲染器挂接 [`*render3d.GPUTimer`](render3d.md#渲染统计gpu-计时与-gpu-预算)：`PrepareScene` / `Prepare` 会推进计时器并用最近完成的 GPU 帧填充 `RenderStats.GPUMs` 与 `RenderStats.Passes`，`RecordShadows` 将阴影通道标注为 `"shadows"`，而 `RecordScene(frame, desc)` 会依次录制阴影及 `"sky"`、`"opaque"`、`"transparent"` 通道（未挂接计时器时则保持单主通道）。若需自行管理渲染通道边界，也可分别调用 `DrawOpaque` 与 `DrawTransparent`。
 
 `Renderer` 同时遵循逐对象阴影模式（`castShadow`）、渲染图层（`layers`，主通道通过 `SetLayerMask` 过滤，光照与阴影通过 `light.lightMask` 和 `light.shadowMask` 过滤）以及 `visibilityRange`（距离剔除与 Bayer 屏幕门抖动淡出）。每次 `Prepare` / `PrepareScene` 都会通过内置的 `render3d.VisibilityTracker` 跨帧比对逐对象在屏可见性，可通过 `Visible(objectID)`、`EnteredObjects()`、`ExitedObjects()`、防重入且稳态零分配的 `DispatchVisibility(onEnter, onExit)` 以及 `ResetVisibility()` 读取或重置。
+
+### HDR 后处理目标与调色
+
+着色器内的色调映射只应用环境的算子和曝光。要同时应用 `environment.adjustments`（`brightness`、`contrast`、`saturation`、`lut`、`lutStrength`），请通过 `PostTarget` 渲染：`NewPostTarget(cx, dev, built, PostTargetOptions{Width, Height, SampleCount, TargetFormat, DepthFormat})` 创建带深度纹理的线性 `render3d.HDRTarget`（`gpu.FormatRGBA16Float`，不支持时回退到 `RGBA8Unorm`）、面向 `TargetFormat` 的 `render3d.ToneMapPass`，并把 `Environment.LUTImage` 上传为 LUT 条带。以 `LinearOutput: true` 和目标的格式创建渲染器，把场景录制到 `RenderPassDesc(clear)` 中，再在绘制到屏幕的通道里调用 `Resolve(pass)`；它应用 `Environment.ToneMap`（算子、曝光以及全部调整，含 LUT）：
+
+```go
+post, err := scenemodel.NewPostTarget(cx, dev, built, scenemodel.PostTargetOptions{Width: w, Height: h})
+r, err := scenemodel.NewRenderer(cx, dev, built, scenemodel.RendererOptions{
+	ColorFormat:  post.ColorFormat(),
+	DepthFormat:  post.DepthFormat(),
+	LinearOutput: true,
+})
+// 每帧
+r.PrepareScene(cam)
+r.RecordScene(frame, post.RenderPassDesc(r.ClearColor(core.RGB(0x000000))))
+pass := frame.BeginRenderPass(gpu.RenderPassDesc{})
+post.Resolve(pass)
+pass.End()
+```
+
+在 `LinearOutput` 下，`ClearColor` 返回 `sky: color` 的线性颜色，`DrawSky` 再以完整浮点精度重绘它，因此背景和几何体经过同一套调色。场景通道会保存深度，后续通道可以采样 `DepthTexture()`（`SampleCount` 大于 1 时为多重采样纹理）。`RenderPassDesc` 和 `Resolve` 在稳态下不分配内存，`Resize` 随视图尺寸调整。没有调整时，对每种算子、天空和雾效，结果与着色器内色调映射的差异每通道不超过 2/255。编辑器视口和直接使用的 `Renderer` 保留着色器内色调映射。
+
+场景设置了 `environment.adjustments` 时 `RenderImage` 走这条路径，设置 `RenderImageOptions.HDR` 时总是走；遇到无光照着色或 HDR 目标无法匹配的 MSAA 采样数时，它返回错误，而不是输出未调色的画面。自动曝光、泛光、SSAO、景深和 SSR 尚未接入场景文件。
 
 ### 阴影设置
 

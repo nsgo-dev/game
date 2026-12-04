@@ -17,6 +17,8 @@ type RenderImageOptions struct {
 	CameraID      string
 	Shading       Shading
 	MSAA          int
+	// HDR renders the scene into a linear HDR target and resolves it with a PostTarget, which applies the environment's color adjustments and LUT. RenderImage takes this path by itself when the scene sets environment.adjustments; without adjustments it stays within 2/255 per channel of the default in-shader tone map. It needs ShadingLit.
+	HDR bool
 }
 
 // RenderImage builds a scene and renders one deterministic frame with the software GPU.
@@ -57,6 +59,9 @@ func RenderImage(doc *sceneformat.SceneDoc, assets ModelResolver, opts RenderIma
 			return nil, errors.New("scenemodel: scene has no active camera")
 		}
 	}
+	if opts.HDR || (doc.Environment != nil && doc.Environment.Adjustments != nil && opts.Shading == ShadingLit) {
+		return renderImageHDR(built, cam, opts)
+	}
 	sr := gpu.NewSoftwareRendererWithConfig(opts.Width, opts.Height, gpu.FormatRGBA8Unorm, gpu.FormatDepth24Plus, opts.MSAA)
 	defer sr.Close()
 	r, err := NewRenderer(nil, sr.Device(), built, RendererOptions{ColorFormat: gpu.FormatRGBA8Unorm, DepthFormat: gpu.FormatDepth24Plus, SampleCount: opts.MSAA})
@@ -89,6 +94,57 @@ func RenderImage(doc *sceneformat.SceneDoc, assets ModelResolver, opts RenderIma
 	r.Draw(pass)
 	pass.End()
 	sr.Device().Submit(enc.Finish())
+	sr.WaitIdle()
+	if err := sr.LastError(); err != nil {
+		return nil, err
+	}
+	src := sr.Image()
+	out := image.NewRGBA(src.Bounds())
+	copy(out.Pix, src.Pix)
+	return out, nil
+}
+
+// renderImageHDR is RenderImage through a PostTarget: the scene is recorded into a linear HDR target, then tone-mapped and graded into the RGBA8 software swapchain.
+func renderImageHDR(built *Built, cam *scene3d.Camera, opts RenderImageOptions) (*image.RGBA, error) {
+	// Unlit shading writes display colors, which a second tone map would distort.
+	if opts.Shading != ShadingLit {
+		return nil, fmt.Errorf("scenemodel: HDR rendering needs lit shading, not %s", opts.Shading)
+	}
+	sr := gpu.NewSoftwareRendererWithConfig(opts.Width, opts.Height, gpu.FormatRGBA8Unorm, gpu.FormatDepth24Plus, 1)
+	defer sr.Close()
+	dev := sr.Device()
+	post, err := NewPostTarget(nil, dev, built, PostTargetOptions{Width: opts.Width, Height: opts.Height, SampleCount: opts.MSAA, TargetFormat: gpu.FormatRGBA8Unorm})
+	if err != nil {
+		return nil, err
+	}
+	defer post.Close()
+	if got := post.SampleCount(); got != opts.MSAA {
+		return nil, fmt.Errorf("scenemodel: HDR target uses %d samples per pixel, want %d", got, opts.MSAA)
+	}
+	r, err := NewRenderer(nil, dev, built, RendererOptions{ColorFormat: post.ColorFormat(), DepthFormat: post.DepthFormat(), SampleCount: opts.MSAA, LinearOutput: true})
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	if got := r.SampleCount(); got != opts.MSAA {
+		return nil, fmt.Errorf("scenemodel: renderer uses %d samples per pixel, want %d", got, opts.MSAA)
+	}
+	r.SetViewport(float32(opts.Width), float32(opts.Height))
+	if _, err := r.PrepareScene(cam); err != nil {
+		return nil, err
+	}
+	enc := dev.BeginEncoder()
+	r.RecordScene(enc, post.RenderPassDesc(r.ClearColor(core.RGB(0x000000))))
+	pass := enc.BeginRenderPass(gpu.RenderPassDesc{ColorAttachments: []gpu.ColorAttachment{{LoadOp: gpu.LoadClear, StoreOp: gpu.StoreStore}}})
+	if pass == nil {
+		return nil, errors.New("scenemodel: failed to begin render pass")
+	}
+	if err := post.Resolve(pass); err != nil {
+		pass.End()
+		return nil, err
+	}
+	pass.End()
+	dev.Submit(enc.Finish())
 	sr.WaitIdle()
 	if err := sr.LastError(); err != nil {
 		return nil, err

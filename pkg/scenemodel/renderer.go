@@ -1402,12 +1402,21 @@ func (r *Renderer) rebindPartDraw(pd *partDraw, tex0, tex1, texSky *gpu.Texture)
 }
 
 func (r *Renderer) setupSkybox(cx *core.Scope, label string, opts RendererOptions) error {
-	if r.built.Environment.SkyCubemap == nil {
+	sky := r.built.Environment.SkyCubemap
+	if sky == nil && opts.LinearOutput && r.built.Environment.SkyKind == sceneformat.SkyColor {
+		// An 8-bit clear color cannot hold a dark linear sky color, so a linear target draws a `sky: color` background as a one-texel cubemap at full float precision.
+		solid, err := solidHDRCubemap(r.built.Environment.SkyColor, 1)
+		if err != nil {
+			return fmt.Errorf("scenemodel: sky color cubemap: %w", err)
+		}
+		sky = solid
+	}
+	if sky == nil {
 		return nil
 	}
 	dev := r.dev
 	var err error
-	if r.skyCube, err = render3d.UploadCubemapHDR(cx, dev, r.built.Environment.SkyCubemap, render3d.CubemapUpload{
+	if r.skyCube, err = render3d.UploadCubemapHDR(cx, dev, sky, render3d.CubemapUpload{
 		Label:    label + ".sky",
 		Retained: opts.Retained,
 	}); err != nil {
@@ -1634,14 +1643,17 @@ func (r *Renderer) Shading() Shading {
 	return r.shading
 }
 
-// HasSky reports whether the built scene has a gradient or HDR skybox cubemap that DrawSky draws.
+// HasSky reports whether DrawSky draws anything: the built scene has a gradient or HDR skybox cubemap, or a `sky: color` sky under RendererOptions.LinearOutput.
 func (r *Renderer) HasSky() bool {
 	return r != nil && r.skyPipe != nil && r.skyGroup != nil
 }
 
-// ClearColor returns the scene environment's tone-mapped solid sky color when SkyKind is SkyColor, or fallback otherwise.
+// ClearColor returns the scene environment's solid sky color when SkyKind is SkyColor, or fallback otherwise. The color is tone-mapped for display, or under RendererOptions.LinearOutput the linear sky color, so a PostTarget grades the background like the geometry (DrawSky then redraws it at full float precision).
 func (r *Renderer) ClearColor(fallback core.Color) core.Color {
 	if r != nil && r.built != nil && r.built.Environment.SkyKind == sceneformat.SkyColor {
+		if r.opts.LinearOutput {
+			return srgbColorFromVec3(r.built.Environment.SkyColor)
+		}
 		return r.built.Environment.SkyClearColor
 	}
 	return fallback
@@ -2425,7 +2437,7 @@ func (r *Renderer) capturedSceneDraw(rd render3d.ResolvedDraw) render3d.Captured
 	}
 }
 
-// DrawSky draws the scene's gradient or HDR skybox cubemap into pass using the scene's exposure and tone mapping operator. Call it before Draw inside the render pass; it does nothing when the scene has no cubemap sky.
+// DrawSky draws the scene's gradient or HDR skybox cubemap into pass using the scene's exposure and tone mapping operator, or under RendererOptions.LinearOutput as linear radiance, where it also draws a `sky: color` sky. Call it before Draw inside the render pass; it does nothing when HasSky is false.
 func (r *Renderer) DrawSky(pass *gpu.RenderPass) {
 	if r == nil || pass == nil || r.skyPipe == nil || r.skyGroup == nil {
 		return
