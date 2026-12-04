@@ -18,3 +18,7 @@ Add a built-in `aim` track. Each clip names exactly one target object or world p
 ## Verification
 
 `go tool nsgo test ./pkg/cutscene -run 'TestTimelineAim' -count=1` passes. `go tool nsgo check ./pkg/cutscene` passes.
+
+## Consequences
+
+Aim tracks add a deterministic declarative orientation primitive for scene objects. They run before camera evaluation and before IK, so later tracks can build on the aimed pose. Normal-map projection and full decal rendering remain separate features.
