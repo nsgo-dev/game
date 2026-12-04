@@ -194,6 +194,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/online/liveops/schedule` | Experimental | [liveops](liveops.md) |
 | `game/pkg/online/netplay` | Experimental | [netplay](netplay.md) |
 | `game/pkg/online/netplay/roomstate` | Experimental | [netplay](netplay.md) |
+| `game/pkg/online/netplay/lagcomp` | Experimental | [netplay](netplay.md) |
 | `game/pkg/online/netplay/wire` | Experimental | [netplay/wire](netplay-wire.md) |
 | `game/pkg/online/netplay/worldsync` | Experimental | [netplay](netplay.md) |
 | `game/pkg/online/portmap` | Experimental | [portmap](portmap.md) |
