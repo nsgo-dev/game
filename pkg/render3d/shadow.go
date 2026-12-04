@@ -557,7 +557,7 @@ func (o ShadowMapOptions) Validate() error {
 	return nil
 }
 
-// mirroredCasterPipeline is the clockwise-front-face copy of a shadow map's culling depth pipeline, which draws casters whose model matrix mirrors them. It is created on the first mirrored caster, so a shadow map that never draws one never has it.
+// mirroredCasterPipeline is the clockwise-front-face copy of a shadow map's culling depth pipeline, which draws casters whose model matrix mirrors them. It is created on the first mirrored caster, so a shadow map that never draws one never has it. Shadow maps hold it by pointer so they stay comparable (gpu.PipelineDesc holds slices).
 type mirroredCasterPipeline struct {
 	cx   *core.Scope
 	desc gpu.PipelineDesc
@@ -565,15 +565,15 @@ type mirroredCasterPipeline struct {
 }
 
 // newMirroredCasterPipeline prepares the mirrored copy of the culling depth pipeline described by desc, to be created under cx when first needed.
-func newMirroredCasterPipeline(cx *core.Scope, desc gpu.PipelineDesc) mirroredCasterPipeline {
+func newMirroredCasterPipeline(cx *core.Scope, desc gpu.PipelineDesc) *mirroredCasterPipeline {
 	desc.Label += " mirrored"
 	desc.Primitive.FrontFace = gpu.FrontCW
-	return mirroredCasterPipeline{cx: cx, desc: desc}
+	return &mirroredCasterPipeline{cx: cx, desc: desc}
 }
 
 // casterPipeline returns the depth pipeline a caster with model and mode is drawn with: doubleSided for [ShadowDoubleSided] when the map culls, the mirrored pipeline (created on dev on first use) for a model with a negative determinant when the map culls, and depth otherwise. It returns nil when the mirrored pipeline cannot be created.
 func casterPipeline(dev *gpu.Device, depth, doubleSided *gpu.Pipeline, mirror *mirroredCasterPipeline, mode ShadowMode, model math3d.Mat4) *gpu.Pipeline {
-	if doubleSided == nil {
+	if doubleSided == nil || mirror == nil {
 		return depth
 	}
 	if mode.DoubleSided() {
@@ -609,7 +609,7 @@ type DirectionalShadowMap struct {
 	rt                   *gpu.RenderTarget
 	depthPipe            *gpu.Pipeline
 	depthPipeDoubleSided *gpu.Pipeline
-	mirror               mirroredCasterPipeline
+	mirror               *mirroredCasterPipeline
 	casterBuf            *gpu.Buffer
 	casterLayout         *gpu.BindGroupLayout
 	casterBG             *gpu.BindGroup
@@ -1072,7 +1072,7 @@ func (s *DirectionalShadowMap) DrawCasterWithMode(pass *gpu.RenderPass, mesh *GP
 	if s.casterSlot >= s.maxCasters {
 		return false
 	}
-	pipe := casterPipeline(s.passDev, s.depthPipe, s.depthPipeDoubleSided, &s.mirror, mode, model)
+	pipe := casterPipeline(s.passDev, s.depthPipe, s.depthPipeDoubleSided, s.mirror, mode, model)
 	if pipe == nil {
 		return false
 	}
@@ -1122,7 +1122,7 @@ func (s *DirectionalShadowMap) Close() error {
 	if s.uniformBuf != nil {
 		closeOne(s.uniformBuf)
 	}
-	if s.mirror.pipe != nil {
+	if s.mirror != nil && s.mirror.pipe != nil {
 		closeOne(s.mirror.pipe)
 		s.mirror.pipe = nil
 	}

@@ -675,7 +675,7 @@ type localShadowResources struct {
 	casterGroup          *gpu.BindGroup
 	depthPipe            *gpu.Pipeline
 	depthPipeDoubleSided *gpu.Pipeline
-	mirror               mirroredCasterPipeline
+	mirror               *mirroredCasterPipeline
 	curPipe              *gpu.Pipeline
 	tracked              trackedResourceSet
 }
@@ -812,7 +812,7 @@ func newLocalShadowResources(cx *core.Scope, dev *gpu.Device, label string, widt
 
 // setCasterPipeline binds the depth pipeline casterPipeline picks for a caster with mode and model, and reports false when it cannot be created.
 func (r *localShadowResources) setCasterPipeline(dev *gpu.Device, pass *gpu.RenderPass, mode ShadowMode, model math3d.Mat4) bool {
-	pipe := casterPipeline(dev, r.depthPipe, r.depthPipeDoubleSided, &r.mirror, mode, model)
+	pipe := casterPipeline(dev, r.depthPipe, r.depthPipeDoubleSided, r.mirror, mode, model)
 	if pipe == nil {
 		return false
 	}
@@ -841,7 +841,7 @@ func (r *localShadowResources) close() error {
 	closeOne := func(c interface{ Close() error }) {
 		err = errors.Join(err, c.Close())
 	}
-	if r.mirror.pipe != nil {
+	if r.mirror != nil && r.mirror.pipe != nil {
 		closeOne(r.mirror.pipe)
 		r.mirror.pipe = nil
 	}
