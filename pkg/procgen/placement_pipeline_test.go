@@ -24,6 +24,16 @@ func parsePlacementT(t *testing.T, src string) *procgen.Placement {
 	return p
 }
 
+// pointsT runs p over a width by height area with no tilemap and fails the test on an error.
+func pointsT(t *testing.T, p *procgen.Placement, width, height int) []procgen.PlacementPoint {
+	t.Helper()
+	pts, err := p.Points(procgen.PlacementInput{Width: width, Height: height})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pts
+}
+
 func byStep(points []procgen.PlacementPoint, step string) []procgen.PlacementPoint {
 	var out []procgen.PlacementPoint
 	for _, pt := range points {
@@ -57,7 +67,7 @@ func TestPlacementPipelineGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := formatPoints(p.Points(40, 30))
+	got := formatPoints(pointsT(t, p, 40, 30))
 	const golden = "testdata/village.points.txt"
 	if *updatePlacement {
 		if err := os.WriteFile(golden, []byte(got), 0o644); err != nil {
@@ -71,7 +81,7 @@ func TestPlacementPipelineGolden(t *testing.T) {
 	if got != string(want) {
 		t.Fatalf("village points changed; run with -update-placement if intended. Got:\n%s", got)
 	}
-	points := p.Points(40, 30)
+	points := pointsT(t, p, 40, 30)
 	for _, step := range []string{"scatter", "off-road", "wild"} {
 		if n := len(byStep(points, step)); n != 0 {
 			t.Errorf("step %s spawns nothing but returned %d points", step, n)
@@ -86,7 +96,7 @@ func TestPlacementPipelineGolden(t *testing.T) {
 
 func TestPlacementPoissonKeepsMinimumDistance(t *testing.T) {
 	p := parsePlacementT(t, "version: 1\nseed: 3\nsteps:\n  - id: s\n    sampler: poisson\n    minDistance: 1.5\n    prefab: p\n")
-	pts := p.Points(30, 20)
+	pts := pointsT(t, p, 30, 20)
 	if len(pts) < 100 {
 		t.Fatalf("poisson gave %d points over 30x20 at distance 1.5, want a filled area", len(pts))
 	}
@@ -129,7 +139,7 @@ steps:
       - circle: {x: 20, y: 5, radius: 2}
     prefab: p
 `)
-	pts := p.Points(1, 1)
+	pts := pointsT(t, p, 1, 1)
 	if len(pts) != 40 {
 		t.Fatalf("got %d points, want the count of 40", len(pts))
 	}
@@ -159,7 +169,7 @@ steps:
 
 func TestPlacementShapeSamplerStopsWhenFull(t *testing.T) {
 	p := parsePlacementT(t, "version: 1\nsteps:\n  - id: s\n    sampler: shape\n    count: 500\n    minDistance: 1\n    shapes:\n      - circle: {x: 0, y: 0, radius: 2}\n    prefab: p\n")
-	pts := p.Points(0, 0)
+	pts := pointsT(t, p, 0, 0)
 	if len(pts) == 0 || len(pts) >= 500 {
 		t.Fatalf("got %d points in a radius-2 circle at distance 1, want a few", len(pts))
 	}
@@ -177,15 +187,15 @@ steps:
 
 func TestPlacementDensityFilter(t *testing.T) {
 	full := parsePlacementT(t, filterBase+"  - id: d\n    filter: density\n    input: all\n    density: 1\n    prefab: p\n")
-	if got := len(full.Points(20, 20)); got != 400 {
+	if got := len(pointsT(t, full, 20, 20)); got != 400 {
 		t.Fatalf("density 1 kept %d of 400 points", got)
 	}
 	half := parsePlacementT(t, filterBase+"  - id: d\n    filter: density\n    input: all\n    density: 0.5\n    prefab: p\n")
-	if got := len(half.Points(20, 20)); got < 160 || got > 240 {
+	if got := len(pointsT(t, half, 20, 20)); got < 160 || got > 240 {
 		t.Fatalf("density 0.5 kept %d of 400 points, want about 200", got)
 	}
 	noisy := parsePlacementT(t, filterBase+"  - id: d\n    filter: density\n    input: all\n    density: 1\n    noiseFrequency: 0.15\n    prefab: p\n")
-	got := noisy.Points(20, 20)
+	got := pointsT(t, noisy, 20, 20)
 	if len(got) == 0 || len(got) == 400 {
 		t.Fatalf("noise kept %d of 400 points, want some", len(got))
 	}
@@ -196,14 +206,14 @@ func TestPlacementDistanceToFilter(t *testing.T) {
 	// hub has one point at (0, 0); maxDistance 2 includes the boundary.
 	want := [][2]float32{{0, 0}, {1, 0}, {2, 0}, {0, 1}, {1, 1}, {0, 2}}
 	var got [][2]float32
-	for _, pt := range near.Points(10, 10) {
+	for _, pt := range pointsT(t, near, 10, 10) {
 		got = append(got, [2]float32{pt.X, pt.Y})
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("maxDistance 2 kept %v, want %v", got, want)
 	}
 	far := parsePlacementT(t, filterBase+"  - id: d\n    filter: distanceTo\n    input: all\n    to: hub\n    minDistance: 2\n    prefab: p\n")
-	pts := far.Points(10, 10)
+	pts := pointsT(t, far, 10, 10)
 	if len(pts) != 100-4 {
 		t.Fatalf("minDistance 2 kept %d points, want 96", len(pts))
 	}
@@ -213,7 +223,7 @@ func TestPlacementDistanceToFilter(t *testing.T) {
 		}
 	}
 	empty := parsePlacementT(t, "version: 1\nsteps:\n  - id: all\n    sampler: grid\n  - id: none\n    sampler: shape\n    count: 1\n    shapes:\n      - circle: {x: 0, y: 0, radius: 1}\n  - id: gone\n    filter: subtract\n    input: none\n    shapes:\n      - circle: {x: 0, y: 0, radius: 2}\n  - id: d\n    filter: distanceTo\n    input: all\n    to: gone\n    maxDistance: 5\n    prefab: p\n  - id: e\n    filter: distanceTo\n    input: all\n    to: gone\n    minDistance: 5\n    prefab: q\n")
-	pts = empty.Points(4, 4)
+	pts = pointsT(t, empty, 4, 4)
 	if n := len(byStep(pts, "d")); n != 0 {
 		t.Fatalf("maxDistance to an empty set kept %d points, want none", n)
 	}
@@ -224,7 +234,7 @@ func TestPlacementDistanceToFilter(t *testing.T) {
 
 func TestPlacementSubtractFilter(t *testing.T) {
 	p := parsePlacementT(t, filterBase+"  - id: d\n    filter: subtract\n    input: all\n    shapes:\n      - circle: {x: 5, y: 5, radius: 2}\n      - polygon: [[0, 0], [3, 0], [0, 3]]\n    prefab: p\n")
-	pts := p.Points(10, 10)
+	pts := pointsT(t, p, 10, 10)
 	for _, pt := range pts {
 		x, y := float64(pt.X), float64(pt.Y)
 		if math.Hypot(x-5, y-5) <= 2 {
@@ -255,8 +265,8 @@ steps:
         weight: 3
       - prefab: b
 `)
-	base := plain.Points(20, 20)
-	got := styled.Points(20, 20)
+	base := pointsT(t, plain, 20, 20)
+	got := pointsT(t, styled, 20, 20)
 	if len(got) != len(base) {
 		t.Fatalf("rotation, scale and spawn changed the point count from %d to %d", len(base), len(got))
 	}
@@ -279,7 +289,7 @@ steps:
 		}
 	}
 	jittered := parsePlacementT(t, "version: 1\nseed: 11\nsteps:\n  - id: s\n    sampler: grid\n    spacing: 5\n    jitter: 1\n    prefab: p\n")
-	for _, pt := range jittered.Points(20, 20) {
+	for _, pt := range pointsT(t, jittered, 20, 20) {
 		cx, cy := math.Round(float64(pt.X)/5)*5, math.Round(float64(pt.Y)/5)*5
 		if math.Hypot(float64(pt.X)-cx, float64(pt.Y)-cy) > 1 {
 			t.Fatalf("jitter 1 moved %v more than 1 from its lattice point", pt)
@@ -296,7 +306,7 @@ func TestPlacementPipelineStepsAreIndependent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := byStep(p.Points(40, 30), "roadside-rocks")
+	want := byStep(pointsT(t, p, 40, 30), "roadside-rocks")
 	// Dropping the trees branch must leave the rocks where they were.
 	pruned := &procgen.Placement{Version: 1, Seed: p.Seed}
 	for _, s := range p.Steps {
@@ -304,7 +314,7 @@ func TestPlacementPipelineStepsAreIndependent(t *testing.T) {
 			pruned.Steps = append(pruned.Steps, s)
 		}
 	}
-	if got := byStep(pruned.Points(40, 30), "roadside-rocks"); !slices.Equal(got, want) {
+	if got := byStep(pointsT(t, pruned, 40, 30), "roadside-rocks"); !slices.Equal(got, want) {
 		t.Fatalf("removing the trees steps moved the rocks")
 	}
 }
@@ -346,6 +356,17 @@ func TestParsePlacementPipelineErrors(t *testing.T) {
 		{"spawn without prefab", "version: 1\nsteps:\n  - id: a\n    sampler: grid\n    spawn:\n      - weight: 2\n", "steps[0].spawn[0].prefab"},
 		{"negative weight", "version: 1\nsteps:\n  - id: a\n    sampler: grid\n    spawn:\n      - prefab: q\n        weight: -1\n", "steps[0].spawn[0].weight"},
 		{"weights overflow", "version: 1\nsteps:\n  - id: a\n    sampler: grid\n    spawn:\n      - prefab: q\n        weight: 1e308\n      - prefab: r\n        weight: 1e308\n", "steps[0].spawn[1].weight"},
+		{"tiles without layer", "version: 1\nsteps:\n  - id: a\n    sampler: tiles\n    prefab: p\n", "steps[0].layer"},
+		{"tile ID zero", "version: 1\nsteps:\n  - id: a\n    sampler: tiles\n    layer: ground\n    tiles: [3, 0]\n    prefab: p\n", "steps[0].tiles[1]"},
+		{"tile ID with flip flags", "version: 1\nsteps:\n  - id: a\n    sampler: tiles\n    layer: ground\n    tiles: [2147483651]\n    prefab: p\n", "steps[0].tiles[0]"},
+		{"tiles on a grid", "version: 1\nsteps:\n  - id: a\n    sampler: grid\n    tiles: [1]\n    prefab: p\n", "steps[0].tiles"},
+		{"layer on a density filter", grid + "  - id: a\n    filter: density\n    input: g\n    density: 0.5\n    layer: ground\n    prefab: p\n", "steps[1].layer"},
+		{"attribute without layer", grid + "  - id: a\n    filter: attribute\n    input: g\n    attribute: biome\n    values: [grass]\n    prefab: p\n", "steps[1].layer"},
+		{"attribute without attribute", grid + "  - id: a\n    filter: attribute\n    input: g\n    layer: ground\n    values: [grass]\n    prefab: p\n", "steps[1].attribute"},
+		{"attribute without values", grid + "  - id: a\n    filter: attribute\n    input: g\n    layer: ground\n    attribute: biome\n    prefab: p\n", "steps[1].values"},
+		{"attribute value null", grid + "  - id: a\n    filter: attribute\n    input: g\n    layer: ground\n    attribute: biome\n    values: [grass, null]\n    prefab: p\n", "steps[1].values[1]"},
+		{"attribute value list", grid + "  - id: a\n    filter: attribute\n    input: g\n    layer: ground\n    attribute: biome\n    values: [[grass]]\n    prefab: p\n", "steps[1].values[0]"},
+		{"attribute value not finite", grid + "  - id: a\n    filter: attribute\n    input: g\n    layer: ground\n    attribute: height\n    values: [.nan]\n    prefab: p\n", "steps[1].values[0]"},
 		{"nothing spawns", "version: 1\nsteps:\n  - id: a\n    sampler: grid\n", "steps"},
 	}
 	for _, c := range cases {
@@ -357,13 +378,10 @@ func TestParsePlacementPipelineErrors(t *testing.T) {
 	}
 }
 
-func TestPlacementPointsPanicsOnInvalidPlacement(t *testing.T) {
+func TestPlacementPointsRefusesInvalidPlacement(t *testing.T) {
 	// A poisson step without a minDistance would add points forever; Points refuses it instead.
 	p := &procgen.Placement{Version: 1, Steps: []procgen.PlacementStep{{ID: "s", Sampler: procgen.SamplerPoisson, Prefab: "p"}}}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("Points on a poisson step without minDistance did not panic")
-		}
-	}()
-	p.Points(10, 10)
+	if pts, err := p.Points(procgen.PlacementInput{Width: 10, Height: 10}); err == nil {
+		t.Fatalf("Points on a poisson step without minDistance returned %d points and no error", len(pts))
+	}
 }

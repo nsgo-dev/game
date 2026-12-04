@@ -207,7 +207,7 @@ lvl, err := procgen.GenerateRooms(random.New(seed), procgen.RoomsConfig{
 
 ## 程序化放置
 
-放置文件（`*.placement.yaml`）是一串有序的步骤。每个步骤写出一个以其 `id` 命名的点集：采样步骤在区域或形状上采样，过滤步骤从 `input` 指定的某个先前步骤的点集中保留一部分点。任何步骤都可以旋转、缩放和抖动自己的点；带 `prefab` 或带权重 `spawn` 列表的步骤会把它的点加入结果，两者都没有的步骤只供后续步骤读取：
+放置文件（`*.placement.yaml`）是一串有序的步骤。每个步骤写出一个以其 `id` 命名的点集：采样步骤在区域、形状或瓦片地图图层上采样，过滤步骤从 `input` 指定的某个先前步骤的点集中保留一部分点。任何步骤都可以旋转、缩放和抖动自己的点；带 `prefab` 或带权重 `spawn` 列表的步骤会把它的点加入结果，两者都没有的步骤只供后续步骤读取：
 
 ```yaml
 version: 1
@@ -255,18 +255,44 @@ steps:
 | `filter: density` | `input`、`density`、`noiseFrequency` | 以概率 `density` 保留每个点；设置 `noiseFrequency` 时再乘以映射到 0–1 的带种子 simplex 噪声 |
 | `filter: distanceTo` | `input`、`to`、`minDistance`、`maxDistance` | 保留到 `to` 中最近点的距离不小于 `minDistance` 且不大于 `maxDistance` 的点 |
 | `filter: subtract` | `input`、`shapes` | 去掉落在任一 `shapes` 内的点 |
+| `sampler: tiles` | `layer`、`tiles`、`count` | 在瓦片地图的瓦片图层 `layer` 中，每个放着 `tiles` 所列全局瓦片 ID 之一（`tiles` 为空时为任意瓦片）的格子上放一个点；忽略翻转标志，`count` 为正数时随机保留这么多个 |
+| `filter: attribute` | `input`、`layer`、`attribute`、`values` | 保留所在格子在瓦片图层 `layer` 中的瓦片、其自定义数据 `attribute` 等于 `values` 之一的点；数字按数值比较 |
 
 - `version` 必须为 1（`PlacementVersion`）。未知字段、步骤的采样器或过滤器不读取的字段，以及不是先前步骤的 `input` 或 `to` 都会被拒绝。
-- 形状是 `circle`（`x`、`y`、`radius`）或至少三个 `[x, y]` 顶点的 `polygon`，按奇偶规则判断内部。坐标与距离以格为单位。grid 与 poisson 步骤在传给 `Points` 的区域上采样；shape 步骤在形状所在的位置采样。
+- 形状是 `circle`（`x`、`y`、`radius`）或至少三个 `[x, y]` 顶点的 `polygon`，按奇偶规则判断内部。坐标与距离以格为单位。grid 与 poisson 步骤在传给 `Points` 的区域上采样；shape 步骤在形状所在的位置采样。一个格子就是一块瓦片：tiles 步骤像 grid 步骤一样把点放在格子的坐标上，attribute 步骤读取点坐标向下取整所在的格子，落在空格子上、地图外或瓦片没有该属性值的点会被去掉。
 - `rotation` 与 `scale` 是逐点抽取的 `[min, max]` 范围（分别为角度和正的缩放系数），`jitter` 把每个点在该半径的圆内随机偏移。`spawn` 条目的 `weight` 默认为 1。
 - 每个步骤按自己的 `id` 从 `seed` 派生独立的 `random.Stream`，采样器直接从这个流取数，密度、噪声、变换和生成再各自从它派生子流，因此增加、删除或调整步骤顺序不会移动其他步骤的点，给步骤加上变换或生成列表不会移动它的点，同一文件和区域在任何机器上（amd64 与 arm64 一样）都得到逐位相同的点。
 
-```go
-p, err := procgen.ParsePlacement(data)
-points := p.Points(width, height) // []PlacementPoint{X, Y, Rotation, Scale, ID, Step, Prefab}
+tiles 步骤和 attribute 步骤读取传给 `Points` 的瓦片地图，因此一个放置文件可以把贝壳放在地图的沙地上、把灌木放在开花的草地上：
+
+```yaml
+version: 1
+seed: 11
+steps:
+  - id: bushes
+    sampler: tiles
+    count: 2
+    layer: ground
+    tiles: [3]
+    prefab: bush
+  - id: scatter
+    sampler: poisson
+    minDistance: 1.5
+  - id: beach
+    filter: attribute
+    input: scatter
+    layer: ground
+    attribute: biome
+    values: [sand]
+    prefab: shell
 ```
 
-`Points` 按步骤顺序返回生成步骤的点，每个步骤内部先按 Y 再按 X 排序，ID 形如 `trees-0`。生成 prefab 由游戏自己完成。`ParsePlacement` 与 `EncodePlacement` 以规范的 2 空格缩进 YAML 逐字节往返。
+```go
+p, err := procgen.ParsePlacement(data)
+points, err := p.Points(procgen.PlacementInput{Width: m.Width, Height: m.Height, Tilemap: m}) // []PlacementPoint{X, Y, Rotation, Scale, ID, Step, Prefab}
+```
+
+`Points` 按步骤顺序返回生成步骤的点，每个步骤内部先按 Y 再按 X 排序，ID 形如 `trees-0`。放置文件无效、tiles 或 attribute 步骤没有 `Tilemap`、`layer` 不是地图的瓦片图层或没有有限的尺寸，或者没有图块集声明该 `attribute` 时，它返回一个指明步骤字段的错误。生成 prefab 由游戏自己完成。`ParsePlacement` 与 `EncodePlacement` 以规范的 2 空格缩进 YAML 逐字节往返。
 
 ## 种子
 

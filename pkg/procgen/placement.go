@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/tilemap"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -24,6 +25,8 @@ const (
 	SamplerPoisson = "poisson"
 	// SamplerShape places count random points inside the union of the step's shapes, optionally no closer than minDistance to each other.
 	SamplerShape = "shape"
+	// SamplerTiles places a point on every cell of the input tilemap's layer that holds a tile, or one of the step's tiles when it lists them, optionally keeping count of them.
+	SamplerTiles = "tiles"
 )
 
 // Filter names: a step with one of these as its filter reads the point set of an earlier step named by input and keeps some of its points.
@@ -34,6 +37,8 @@ const (
 	FilterDistanceTo = "distanceTo"
 	// FilterSubtract drops the points inside any of the step's shapes.
 	FilterSubtract = "subtract"
+	// FilterAttribute keeps the points whose cell in the input tilemap's layer holds a tile whose custom data attribute equals one of the step's values.
+	FilterAttribute = "attribute"
 )
 
 // Placement is a procedural placement file, usually named *.placement.yaml: an ordered list of steps that each write a named point set, either by sampling an area or shapes or by filtering an earlier step's set, and optionally transform its points and name the prefabs to spawn at them, for example:
@@ -52,7 +57,7 @@ const (
 //	    rotation: [0, 360]
 //	    prefab: tree
 //
-// Points runs the steps over an area.
+// Points runs the steps over an area and, for tiles and attribute steps, a tilemap.
 type Placement struct {
 	// Version is the schema version; it must equal PlacementVersion.
 	Version int `yaml:"version"`
@@ -66,9 +71,9 @@ type Placement struct {
 type PlacementStep struct {
 	// ID names the step and the point set it writes; it must be non-empty and unique. It prefixes the IDs of the step's points and names the step's random stream.
 	ID string `yaml:"id"`
-	// Sampler selects how the step samples points: SamplerGrid, SamplerPoisson or SamplerShape.
+	// Sampler selects how the step samples points: SamplerGrid, SamplerPoisson, SamplerShape or SamplerTiles.
 	Sampler string `yaml:"sampler,omitempty"`
-	// Filter selects how the step filters the set named by Input: FilterDensity, FilterDistanceTo or FilterSubtract.
+	// Filter selects how the step filters the set named by Input: FilterDensity, FilterDistanceTo, FilterSubtract or FilterAttribute.
 	Filter string `yaml:"filter,omitempty"`
 	// Input names the earlier step whose set a filter reads; filters only, required.
 	Input string `yaml:"input,omitempty"`
@@ -76,7 +81,7 @@ type PlacementStep struct {
 	To string `yaml:"to,omitempty"`
 	// Spacing is the distance in cells between neighboring lattice points of a grid step, at least 1; 0 means 1. Grid only.
 	Spacing int `yaml:"spacing,omitempty"`
-	// Count is how many points to keep or place. A grid step keeps Count of its lattice points chosen at random (0 keeps all, and a Count above the lattice size keeps all); a shape step places Count points and requires it.
+	// Count is how many points to keep or place. A grid or tiles step keeps Count of its points chosen at random (0 keeps all, and a Count above the number of points keeps all); a shape step places Count points and requires it.
 	Count int `yaml:"count,omitempty"`
 	// MinDistance is a distance in cells: the minimum spacing between a poisson step's points (required, positive), an optional minimum spacing between a shape step's points, or the distance below which FilterDistanceTo drops a point.
 	MinDistance float64 `yaml:"minDistance,omitempty"`
@@ -84,6 +89,14 @@ type PlacementStep struct {
 	MaxDistance float64 `yaml:"maxDistance,omitempty"`
 	// Shapes are the areas a shape step samples inside (their union) or a subtract filter removes points from; required by both.
 	Shapes []PlacementShape `yaml:"shapes,omitempty"`
+	// Layer names the tile layer of the input tilemap that SamplerTiles samples and FilterAttribute reads; required by both.
+	Layer string `yaml:"layer,omitempty"`
+	// Tiles lists the global tile IDs (GIDs, without flip flags) whose cells SamplerTiles samples; empty means every cell that holds a tile. Tiles only.
+	Tiles []uint32 `yaml:"tiles,omitempty,flow"`
+	// Attribute names the custom data layer, declared by the input tilemap's tilesets, whose value FilterAttribute compares; required there.
+	Attribute string `yaml:"attribute,omitempty"`
+	// Values lists the strings, numbers or booleans FilterAttribute accepts: a point is kept when its cell's attribute equals one of them, numbers comparing by value whether written as integers or not. Required there.
+	Values []any `yaml:"values,omitempty,flow"`
 	// Density is the probability in (0, 1] that FilterDensity keeps a point; required there.
 	Density float64 `yaml:"density,omitempty"`
 	// NoiseFrequency, when positive, scales FilterDensity's probability at each point by seeded simplex noise sampled at the point times NoiseFrequency and mapped to [0, 1], so points thin out in patches instead of evenly.
@@ -189,7 +202,7 @@ func EncodePlacement(p *Placement) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// Validate checks p against the version 1 schema: the version, at least one step and one that spawns, unique non-empty step IDs, exactly one known sampler or filter per step with the fields it reads and no others, inputs that name earlier steps, finite numbers in range, well-formed shapes, and either a prefab or a weighted spawn list of named prefabs.
+// Validate checks p against the version 1 schema: the version, at least one step and one that spawns, unique non-empty step IDs, exactly one known sampler or filter per step with the fields it reads and no others, inputs that name earlier steps, finite numbers in range, well-formed shapes, tile layers named where read, global tile IDs, attribute values that are strings, finite numbers or booleans, and either a prefab or a weighted spawn list of named prefabs. It does not check a tilemap, which Points receives.
 func (p *Placement) Validate() error {
 	if p.Version != PlacementVersion {
 		return loaderr.Errorf("version", fmt.Sprintf("set version to %d", PlacementVersion), "procgen: unsupported placement version %d (want %d)", p.Version, PlacementVersion)
@@ -239,6 +252,10 @@ func (s *PlacementStep) kindFields() []stepField {
 		{"shapes", len(s.Shapes) > 0},
 		{"density", s.Density != 0},
 		{"noiseFrequency", s.NoiseFrequency != 0},
+		{"layer", s.Layer != ""},
+		{"tiles", len(s.Tiles) > 0},
+		{"attribute", s.Attribute != ""},
+		{"values", len(s.Values) > 0},
 	}
 }
 
@@ -247,9 +264,11 @@ var kindReads = map[string][]string{
 	SamplerGrid:      {"spacing", "count"},
 	SamplerPoisson:   {"minDistance"},
 	SamplerShape:     {"shapes", "count", "minDistance"},
+	SamplerTiles:     {"layer", "tiles", "count"},
 	FilterDensity:    {"input", "density", "noiseFrequency"},
 	FilterDistanceTo: {"input", "to", "minDistance", "maxDistance"},
 	FilterSubtract:   {"input", "shapes"},
+	FilterAttribute:  {"input", "layer", "attribute", "values"},
 }
 
 func (s *PlacementStep) validate(sPath string, earlier map[string]bool) error {
@@ -263,13 +282,13 @@ func (s *PlacementStep) validate(sPath string, earlier map[string]bool) error {
 		return errf(at("filter"), "keep either sampler or filter, not both", "has both a sampler and a filter")
 	case s.Sampler != "":
 		kind = s.Sampler
-		if kind != SamplerGrid && kind != SamplerPoisson && kind != SamplerShape {
-			return errf(at("sampler"), fmt.Sprintf("set sampler to %s, %s or %s", SamplerGrid, SamplerPoisson, SamplerShape), "has unknown sampler %q", kind)
+		if kind != SamplerGrid && kind != SamplerPoisson && kind != SamplerShape && kind != SamplerTiles {
+			return errf(at("sampler"), fmt.Sprintf("set sampler to %s, %s, %s or %s", SamplerGrid, SamplerPoisson, SamplerShape, SamplerTiles), "has unknown sampler %q", kind)
 		}
 	case s.Filter != "":
 		kind = s.Filter
-		if kind != FilterDensity && kind != FilterDistanceTo && kind != FilterSubtract {
-			return errf(at("filter"), fmt.Sprintf("set filter to %s, %s or %s", FilterDensity, FilterDistanceTo, FilterSubtract), "has unknown filter %q", kind)
+		if kind != FilterDensity && kind != FilterDistanceTo && kind != FilterSubtract && kind != FilterAttribute {
+			return errf(at("filter"), fmt.Sprintf("set filter to %s, %s, %s or %s", FilterDensity, FilterDistanceTo, FilterSubtract, FilterAttribute), "has unknown filter %q", kind)
 		}
 	default:
 		return errf(at("sampler"), "give the step a sampler, or a filter with an input", "has neither a sampler nor a filter")
@@ -328,6 +347,26 @@ func (s *PlacementStep) validate(sPath string, earlier map[string]bool) error {
 		if s.MaxDistance != 0 && s.MaxDistance < s.MinDistance {
 			return errf(at("maxDistance"), "set maxDistance to at least minDistance", "maxDistance %v is below minDistance %v", s.MaxDistance, s.MinDistance)
 		}
+	case FilterAttribute:
+		if s.Attribute == "" {
+			return errf(at("attribute"), "name the tileset custom data layer to compare", "has no attribute")
+		}
+		if len(s.Values) == 0 {
+			return errf(at("values"), "list the attribute values to keep", "attribute filter needs values")
+		}
+		for j, v := range s.Values {
+			if !validAttributeValue(v) {
+				return errf(at("values", j), "use a string, a finite number or true or false; quote text that YAML reads as something else", "value %d %v is not a string, finite number or boolean", j, v)
+			}
+		}
+	}
+	if (kind == SamplerTiles || kind == FilterAttribute) && s.Layer == "" {
+		return errf(at("layer"), "name the tilemap tile layer to read", "%s needs a layer", kind)
+	}
+	for j, id := range s.Tiles {
+		if id == 0 || id > tilemap.TileIDMask {
+			return errf(at("tiles", j), fmt.Sprintf("list global tile IDs from 1 to %d, without flip flags", tilemap.TileIDMask), "tile %d is not a global tile ID", id)
+		}
 	}
 	if (kind == SamplerShape || kind == FilterSubtract) && len(s.Shapes) == 0 {
 		return errf(at("shapes"), "add at least one circle or polygon under shapes", "%s needs shapes", kind)
@@ -360,6 +399,17 @@ func (s *PlacementStep) validate(sPath string, earlier map[string]bool) error {
 		}
 	}
 	return nil
+}
+
+// validAttributeValue reports whether v is a value FilterAttribute can compare: a string, a boolean, an integer or a finite float, the scalars YAML decodes into an any and the types tileset custom data holds.
+func validAttributeValue(v any) bool {
+	switch v := v.(type) {
+	case string, bool, int:
+		return true
+	case float64:
+		return !math.IsNaN(v) && !math.IsInf(v, 0)
+	}
+	return false
 }
 
 // validRange reports what is wrong with an optional [min, max] range, or "" when it is absent or valid.

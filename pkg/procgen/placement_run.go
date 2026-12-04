@@ -7,7 +7,9 @@ import (
 	"slices"
 
 	"github.com/nsgo-dev/game/internal/detmath"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/random"
+	"github.com/nsgo-dev/game/pkg/tilemap"
 )
 
 // poissonAttempts is how many candidates Bridson's algorithm tries around an active point before retiring it, and shapeAttempts how many darts per requested point a shape step throws before giving up on reaching its count.
@@ -22,16 +24,24 @@ type placed struct {
 	prefab           string
 }
 
-// Points runs p's steps over an area of width by height cells and returns the points of the steps that spawn (those with a prefab or a spawn list): the steps' points in step order, and each step's points ordered by Y and then X.
+// PlacementInput is what Placement.Points runs a placement over.
+type PlacementInput struct {
+	// Width and Height are the size in cells of the area that grid and poisson steps fill, [0, Width) × [0, Height); an area with no cells gives them no points.
+	Width, Height int
+	// Tilemap is the map whose tile layers tiles steps sample and attribute steps read, with one cell of the placement per tile; required when the placement has either.
+	Tilemap *tilemap.Tilemap
+}
+
+// Points runs p's steps over in and returns the points of the steps that spawn (those with a prefab or a spawn list): the steps' points in step order, and each step's points ordered by Y and then X.
 //
-// Every step samples from a random.Stream forked from Seed by the step's ID and draws the rest of its randomness from children of that stream forked by purpose (density, noise, transform, spawn), so the same file and area give the same points on every machine, and adding a transform or a spawn list to a step does not move its points. Grid and poisson steps sample the area; shape steps sample their shapes wherever they lie, so their points may fall outside the area. An area with no cells gives no grid or poisson points.
+// Every step samples from a random.Stream forked from Seed by the step's ID and draws the rest of its randomness from children of that stream forked by purpose (density, noise, transform, spawn), so the same file and input give the same points on every machine, and adding a transform or a spawn list to a step does not move its points. Grid and poisson steps sample the area and tiles steps their layer; shape steps sample their shapes wherever they lie, so their points may fall outside the area.
 //
 // Points follows the steps' arithmetic without fused multiply-add, so a file gives bit-identical points on amd64 and arm64.
 //
-// p must pass Validate, as every Placement ParsePlacement returns does; Points panics with Validate's error otherwise, since a step such as a poisson sampler without a minDistance would never finish.
-func (p *Placement) Points(width, height int) []PlacementPoint {
+// Points returns Validate's error when p is invalid, which a Placement built in code can be, and an error naming the step's field when a tiles or attribute step has no Tilemap in in, names a tile layer the map does not have or one with no bounded size, or names an attribute no tileset of the map declares.
+func (p *Placement) Points(in PlacementInput) ([]PlacementPoint, error) {
 	if err := p.Validate(); err != nil {
-		panic(err)
+		return nil, err
 	}
 	var out []PlacementPoint
 	sets := make(map[string][]placed, len(p.Steps))
@@ -40,21 +50,29 @@ func (p *Placement) Points(width, height int) []PlacementPoint {
 		s := &p.Steps[i]
 		stream := root.Fork(s.ID)
 		var pts []placed
+		var err error
 		switch {
 		case s.Sampler == SamplerGrid:
-			pts = sampleGrid(stream, s, width, height)
+			pts = sampleGrid(stream, s, in.Width, in.Height)
 		case s.Sampler == SamplerPoisson:
-			pts = samplePoisson(stream, s.MinDistance, float64(width), float64(height))
+			pts = samplePoisson(stream, s.MinDistance, float64(in.Width), float64(in.Height))
 		case s.Sampler == SamplerShape:
 			pts = sampleShapes(stream, s)
+		case s.Sampler == SamplerTiles:
+			pts, err = sampleTiles(stream, s, i, in.Tilemap)
 		case s.Filter == FilterDensity:
 			pts = filterDensity(stream, s, sets[s.Input])
 		case s.Filter == FilterDistanceTo:
 			pts = filterDistanceTo(s, sets[s.Input], sets[s.To])
 		case s.Filter == FilterSubtract:
 			pts = slices.DeleteFunc(slices.Clone(sets[s.Input]), func(pt placed) bool { return insideAny(s.Shapes, pt.x, pt.y) })
+		case s.Filter == FilterAttribute:
+			pts, err = filterAttribute(s, i, in.Tilemap, sets[s.Input])
 		default:
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		pts = transform(stream.Fork("transform"), s, pts)
 		if s.spawns() {
@@ -65,7 +83,7 @@ func (p *Placement) Points(width, height int) []PlacementPoint {
 		}
 		sets[s.ID] = pts
 	}
-	return out
+	return out, nil
 }
 
 func newPlaced(x, y float64) placed { return placed{x: x, y: y, scale: 1} }
@@ -258,6 +276,97 @@ func (sh PlacementShape) contains(x, y float64) bool {
 		}
 	}
 	return inside
+}
+
+// stepLayer returns the index of the tile layer the step at index i of the placement names, with an error naming the step's field when there is no map or no such layer.
+func stepLayer(s *PlacementStep, i int, m *tilemap.Tilemap) (int, error) {
+	at := loaderr.Join(loaderr.Path("steps", i), "layer")
+	if m == nil {
+		return 0, loaderr.Errorf(at, "pass the tilemap in PlacementInput.Tilemap", "procgen: placement step %q reads tile layer %q but no tilemap was given", s.ID, s.Layer)
+	}
+	for li := range m.Layers {
+		if m.Layers[li].Name == s.Layer {
+			return li, nil
+		}
+	}
+	return 0, loaderr.Errorf(at, "name a tile layer of the tilemap", "procgen: placement step %q names tile layer %q, which the tilemap does not have", s.ID, s.Layer)
+}
+
+// sampleTiles places a point at each cell of the step's layer that holds a tile, or one of the step's Tiles when it lists them, at the cell's coordinates as a grid step does, then keeps Count of them chosen with the step's own stream. A layer covers [0, Width) × [0, Height) of its own size, or the map's where its own is unset.
+func sampleTiles(stream *random.Stream, s *PlacementStep, i int, m *tilemap.Tilemap) ([]placed, error) {
+	li, err := stepLayer(s, i, m)
+	if err != nil {
+		return nil, err
+	}
+	l := &m.Layers[li]
+	w, h := l.Width, l.Height
+	if w <= 0 {
+		w = m.Width
+	}
+	if h <= 0 {
+		h = m.Height
+	}
+	if w <= 0 || h <= 0 {
+		return nil, loaderr.Errorf(loaderr.Join(loaderr.Path("steps", i), "layer"), "give the tilemap or the layer a width and height", "procgen: placement step %q samples tile layer %q, which has no bounded size", s.ID, s.Layer)
+	}
+	var cells [][2]int
+	for row := range h {
+		for col := range w {
+			gid := m.TileAt(li, col, row) & tilemap.TileIDMask
+			if gid == 0 || (len(s.Tiles) > 0 && !slices.Contains(s.Tiles, gid)) {
+				continue
+			}
+			cells = append(cells, [2]int{col, row})
+		}
+	}
+	if s.Count > 0 && s.Count < len(cells) {
+		random.Shuffle(stream, cells)
+		cells = cells[:s.Count]
+	}
+	pts := make([]placed, len(cells))
+	for j, c := range cells {
+		pts[j] = newPlaced(float64(c[0]), float64(c[1]))
+	}
+	sortPlaced(pts)
+	return pts, nil
+}
+
+// filterAttribute keeps the points of in whose cell, the one whose column and row are the point's coordinates rounded down, holds a tile in the step's layer whose custom data Attribute equals one of the step's Values. A cell that is empty or whose tile has no value for the attribute drops its point.
+func filterAttribute(s *PlacementStep, i int, m *tilemap.Tilemap, in []placed) ([]placed, error) {
+	li, err := stepLayer(s, i, m)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := m.CustomDataLayer(s.Attribute); !ok {
+		return nil, loaderr.Errorf(loaderr.Join(loaderr.Path("steps", i), "attribute"), "name a custom data layer the tilemap's tilesets declare", "procgen: placement step %q compares attribute %q, which no tileset of the tilemap declares", s.ID, s.Attribute)
+	}
+	var out []placed
+	for _, pt := range in {
+		v, ok := m.TileDataAt(li, int(math.Floor(pt.x)), int(math.Floor(pt.y)), s.Attribute)
+		if ok && slices.ContainsFunc(s.Values, func(want any) bool { return attributeEqual(v, want) }) {
+			out = append(out, pt)
+		}
+	}
+	return out, nil
+}
+
+// attributeEqual reports whether a tile's custom data value equals a value from a placement file: strings and booleans by equality, and integers and floats by numeric value, since YAML writes 2.0 as 2 and a float custom data layer may hold either.
+func attributeEqual(got, want any) bool {
+	if g, ok := number(got); ok {
+		w, ok := number(want)
+		return ok && g == w
+	}
+	return got == want
+}
+
+func number(v any) (float64, bool) {
+	switch v := v.(type) {
+	case int:
+		return float64(v), true
+	case float64:
+		return v, true
+	}
+	return 0, false
 }
 
 // filterDensity keeps each point with probability Density, times noise mapped to [0, 1] when NoiseFrequency is set. It draws one number per input point, in the input's order.

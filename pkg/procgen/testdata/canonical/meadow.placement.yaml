@@ -1,0 +1,33 @@
+version: 1
+seed: 11
+steps:
+  - id: grass
+    sampler: tiles
+    layer: ground
+    tiles: [1, 3]
+  - id: flowers
+    filter: density
+    input: grass
+    density: 0.5
+    jitter: 0.3
+    prefab: flower
+  - id: bushes
+    sampler: tiles
+    count: 2
+    layer: ground
+    tiles: [3]
+    prefab: bush
+  - id: scatter
+    sampler: poisson
+    minDistance: 1.5
+  - id: beach
+    filter: attribute
+    input: scatter
+    layer: ground
+    attribute: biome
+    values: [sand]
+    rotation: [0, 360]
+    spawn:
+      - prefab: shell
+        weight: 2
+      - prefab: rock

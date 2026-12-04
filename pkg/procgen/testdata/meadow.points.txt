@@ -1,0 +1,12 @@
+flowers-0 flower x=be09c917 y=bdd3cea7 rot=00000000 scale=3f800000 # -0.135 -0.103 0.00 1.000
+flowers-1 flower x=3fe7c3fa y=3e069e9d rot=00000000 scale=3f800000 # 1.811 0.131 0.00 1.000
+flowers-2 flower x=4001bdcb y=3f60cf11 rot=00000000 scale=3f800000 # 2.027 0.878 0.00 1.000
+flowers-3 flower x=4011fdd5 y=3ff413bc rot=00000000 scale=3f800000 # 2.281 1.907 0.00 1.000
+flowers-4 flower x=3f38ec1d y=3fffba2d rot=00000000 scale=3f800000 # 0.722 1.998 0.00 1.000
+flowers-5 flower x=40077d81 y=409cc71f rot=00000000 scale=3f800000 # 2.117 4.899 0.00 1.000
+bushes-0 bush x=3f800000 y=3f800000 rot=00000000 scale=3f800000 # 1.000 1.000 0.00 1.000
+bushes-1 bush x=40000000 y=40000000 rot=00000000 scale=3f800000 # 2.000 2.000 0.00 1.000
+beach-0 shell x=40497686 y=3e988343 rot=428c6f67 scale=3f800000 # 3.148 0.298 70.22 1.000
+beach-1 shell x=40a45ae1 y=403c5c07 rot=43990fec scale=3f800000 # 5.136 2.943 306.12 1.000
+beach-2 shell x=40c9a31c y=408e44c7 rot=43399fa9 scale=3f800000 # 6.301 4.446 185.62 1.000
+beach-3 shell x=40e6181c y=40b63a07 rot=438cffd2 scale=3f800000 # 7.190 5.695 282.00 1.000

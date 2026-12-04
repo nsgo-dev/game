@@ -36,7 +36,7 @@ func stepCells(points []procgen.PlacementPoint, step string) []cell {
 
 // TestPlacementGridGolden pins the points of the fixture, so a change to the sampler or to random.Stream that moves a point fails here on every architecture.
 func TestPlacementGridGolden(t *testing.T) {
-	points := loadForest(t).Points(10, 8)
+	points := pointsT(t, loadForest(t), 10, 8)
 	if len(points) != 12 {
 		t.Fatalf("got %d points, want 12: %+v", len(points), points)
 	}
@@ -60,28 +60,28 @@ func TestPlacementStepsHaveIndependentStreams(t *testing.T) {
 	p := loadForest(t)
 	alone := &procgen.Placement{Version: 1, Seed: p.Seed, Steps: p.Steps[:1]}
 	reordered := &procgen.Placement{Version: 1, Seed: p.Seed, Steps: []procgen.PlacementStep{p.Steps[1], p.Steps[0]}}
-	want := stepCells(p.Points(10, 8), "trees")
-	if got := stepCells(alone.Points(10, 8), "trees"); !slices.Equal(got, want) {
+	want := stepCells(pointsT(t, p, 10, 8), "trees")
+	if got := stepCells(pointsT(t, alone, 10, 8), "trees"); !slices.Equal(got, want) {
 		t.Fatalf("removing the lamps step moved the trees: %v, want %v", got, want)
 	}
-	if got := stepCells(reordered.Points(10, 8), "trees"); !slices.Equal(got, want) {
+	if got := stepCells(pointsT(t, reordered, 10, 8), "trees"); !slices.Equal(got, want) {
 		t.Fatalf("reordering the steps moved the trees: %v, want %v", got, want)
 	}
 	other := &procgen.Placement{Version: 1, Seed: p.Seed + 1, Steps: p.Steps[:1]}
-	if got := stepCells(other.Points(10, 8), "trees"); slices.Equal(got, want) {
+	if got := stepCells(pointsT(t, other, 10, 8), "trees"); slices.Equal(got, want) {
 		t.Fatalf("seeds %d and %d chose the same trees %v", p.Seed, p.Seed+1, got)
 	}
 }
 
 func TestPlacementPointsEdgeCases(t *testing.T) {
 	p := &procgen.Placement{Version: 1, Steps: []procgen.PlacementStep{{ID: "rocks", Sampler: "grid", Count: 50, Prefab: "rock"}}}
-	if got := p.Points(3, 2); len(got) != 6 {
+	if got := pointsT(t, p, 3, 2); len(got) != 6 {
 		t.Fatalf("count above the lattice size gave %d points, want all 6", len(got))
 	}
-	if got := p.Points(0, 5); len(got) != 0 {
+	if got := pointsT(t, p, 0, 5); len(got) != 0 {
 		t.Fatalf("an empty area gave %d points, want none", len(got))
 	}
-	if got := p.Points(-1, -1); len(got) != 0 {
+	if got := pointsT(t, p, -1, -1); len(got) != 0 {
 		t.Fatalf("a negative area gave %d points, want none", len(got))
 	}
 }
@@ -119,9 +119,9 @@ func TestParsePlacementErrors(t *testing.T) {
 
 func TestPlacementDeterministicAcrossRepeatedRuns(t *testing.T) {
 	p := loadForest(t)
-	first := p.Points(37, 29)
+	first := pointsT(t, p, 37, 29)
 	for i := 0; i < 20; i++ {
-		if got := p.Points(37, 29); !slices.Equal(got, first) {
+		if got := pointsT(t, p, 37, 29); !slices.Equal(got, first) {
 			t.Fatalf("run %d changed placement", i)
 		}
 	}

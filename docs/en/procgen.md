@@ -207,7 +207,7 @@ lvl, err := procgen.GenerateRooms(random.New(seed), procgen.RoomsConfig{
 
 ## Procedural placement
 
-A placement file (`*.placement.yaml`) is an ordered list of steps. Each step writes a point set named by its `id`: a sampler step samples the area or shapes, and a filter step keeps some of the points of an earlier step named by `input`. Any step may also rotate, scale and jitter its points, and a step with a `prefab` or a weighted `spawn` list adds its points to the result; a step with neither only feeds later steps:
+A placement file (`*.placement.yaml`) is an ordered list of steps. Each step writes a point set named by its `id`: a sampler step samples the area, shapes or a tilemap layer, and a filter step keeps some of the points of an earlier step named by `input`. Any step may also rotate, scale and jitter its points, and a step with a `prefab` or a weighted `spawn` list adds its points to the result; a step with neither only feeds later steps:
 
 ```yaml
 version: 1
@@ -255,18 +255,44 @@ steps:
 | `filter: density` | `input`, `density`, `noiseFrequency` | Keeps each point with probability `density`, scaled by seeded simplex noise mapped to 0–1 when `noiseFrequency` is set |
 | `filter: distanceTo` | `input`, `to`, `minDistance`, `maxDistance` | Keeps the points whose nearest point in `to` is at least `minDistance` and at most `maxDistance` away |
 | `filter: subtract` | `input`, `shapes` | Drops the points inside any of `shapes` |
+| `sampler: tiles` | `layer`, `tiles`, `count` | A point at every cell of the tilemap's tile `layer` that holds one of the global tile IDs in `tiles`, or any tile when `tiles` is empty; flip flags are ignored, and a positive `count` keeps that many, chosen at random |
+| `filter: attribute` | `input`, `layer`, `attribute`, `values` | Keeps the points whose cell in the tilemap's tile `layer` holds a tile whose custom data `attribute` equals one of `values`; numbers compare by value |
 
 - `version` must be 1 (`PlacementVersion`). Unknown fields, a field the step's sampler or filter does not read, and an `input` or `to` that is not an earlier step are refused.
-- A shape is a `circle` (`x`, `y`, `radius`) or a `polygon` of at least three `[x, y]` vertices, inside by the even-odd rule. Coordinates and distances are in cells. Grid and poisson steps sample the area passed to `Points`; shape steps sample their shapes wherever they lie.
+- A shape is a `circle` (`x`, `y`, `radius`) or a `polygon` of at least three `[x, y]` vertices, inside by the even-odd rule. Coordinates and distances are in cells. Grid and poisson steps sample the area passed to `Points`; shape steps sample their shapes wherever they lie. One cell is one tile: a tiles step puts its points at the cells' coordinates, as a grid step does, and an attribute step reads the cell its point's coordinates round down to, dropping points over empty cells, off the map, or on tiles with no value for the attribute.
 - `rotation` and `scale` are `[min, max]` ranges drawn per point (degrees, and positive factors), and `jitter` moves each point by a random offset inside a circle of that radius. A `spawn` entry's `weight` defaults to 1.
 - Each step forks its own `random.Stream` from `seed` by its `id`, samples from that stream and forks children of it for density, noise, transform and spawn, so adding, removing or reordering steps does not move the points of the others, adding a transform or a spawn list does not move a step's points, and the same file and area give bit-identical points on every machine, amd64 and arm64 alike.
 
-```go
-p, err := procgen.ParsePlacement(data)
-points := p.Points(width, height) // []PlacementPoint{X, Y, Rotation, Scale, ID, Step, Prefab}
+A tiles step and an attribute step read the tilemap passed to `Points`, so a placement can put shells on the sand of a map and bushes on its blooming grass:
+
+```yaml
+version: 1
+seed: 11
+steps:
+  - id: bushes
+    sampler: tiles
+    count: 2
+    layer: ground
+    tiles: [3]
+    prefab: bush
+  - id: scatter
+    sampler: poisson
+    minDistance: 1.5
+  - id: beach
+    filter: attribute
+    input: scatter
+    layer: ground
+    attribute: biome
+    values: [sand]
+    prefab: shell
 ```
 
-`Points` returns the spawning steps' points in step order, each step's ordered by Y and then X, with IDs such as `trees-0`. Spawning the prefabs is up to the game. `ParsePlacement` and `EncodePlacement` round-trip canonical 2-space YAML byte for byte.
+```go
+p, err := procgen.ParsePlacement(data)
+points, err := p.Points(procgen.PlacementInput{Width: m.Width, Height: m.Height, Tilemap: m}) // []PlacementPoint{X, Y, Rotation, Scale, ID, Step, Prefab}
+```
+
+`Points` returns the spawning steps' points in step order, each step's ordered by Y and then X, with IDs such as `trees-0`. It returns an error naming the step's field when the placement is invalid, a tiles or attribute step has no `Tilemap`, a `layer` is not a tile layer of the map or has no bounded size, or no tileset declares the `attribute`. Spawning the prefabs is up to the game. `ParsePlacement` and `EncodePlacement` round-trip canonical 2-space YAML byte for byte.
 
 ## Seeds
 
