@@ -90,7 +90,7 @@ type Analytics struct {
 	manager         *Consent
 	nilManager      bool
 	purpose         Purpose
-	wasAllowed      bool
+	wasAllowed      bool // last manager.Allowed(purpose) observed; read from the manager and written under mu so a stale read cannot re-arm it after a revocation purged
 	setConsentDepth int
 	unsub           func()
 	nextSubID       uint64
@@ -144,12 +144,12 @@ func NewAnalyticsWithConsent(consent *Consent, purpose Purpose, provider Analyti
 		if p != a.purpose {
 			return
 		}
-		nowAllowed := consent.Allowed(a.purpose)
 		a.mu.Lock()
 		if a.setConsentDepth > 0 {
 			a.mu.Unlock()
 			return
 		}
+		nowAllowed := consent.Allowed(a.purpose)
 		prev := a.wasAllowed
 		a.wasAllowed = nowAllowed
 		prov := a.provider
@@ -273,12 +273,12 @@ func (a *Analytics) allowed() bool {
 		return false
 	}
 	if manager != nil {
+		a.mu.Lock()
 		ok := manager.Allowed(purpose)
 		if ok {
-			a.mu.Lock()
 			a.wasAllowed = true
-			a.mu.Unlock()
 		}
+		a.mu.Unlock()
 		return ok
 	}
 	return a.consentState() == ConsentGranted
@@ -299,18 +299,17 @@ func (a *Analytics) SetConsent(state ConsentState) error {
 		return ErrInvalidConsentRecord
 	}
 	if manager != nil {
-		curAllowed := manager.Allowed(purpose)
 		a.mu.Lock()
-		if curAllowed {
+		if manager.Allowed(purpose) {
 			a.wasAllowed = true
 		}
 		a.setConsentDepth++
 		a.mu.Unlock()
 
 		setErr := manager.Set(purpose, consentStateToChoice(state), ConsentSourceSettings)
-		nowAllowed := manager.Allowed(purpose)
 
 		a.mu.Lock()
+		nowAllowed := manager.Allowed(purpose)
 		a.setConsentDepth--
 		shouldPurge := a.wasAllowed && !nowAllowed
 		a.wasAllowed = nowAllowed
