@@ -95,3 +95,45 @@ func TestWebSocketCloseAfterReadLoopClosedTheConnection(t *testing.T) {
 		t.Fatalf("second Close = %v, want nil", err)
 	}
 }
+
+func TestWebSocketCloseIsALeaveWhileTheServerIsSending(t *testing.T) {
+	// The coop2d template saw a client that closed while the server streamed it views reported as dropped, not left, about one close in thirty on Linux: Close shut the socket right after its close frame, the server's next write to it failed, and the server's writer closed the connection before its reader got to the close frame.
+	srv, err := ListenWebSocket("127.0.0.1:0", 1, Auth{GracePeriod: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	for i := range 30 {
+		client, err := DialWebSocket("ws://"+srv.Addr().String(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined := nextEvent(t, srv, srv.changed)
+		if joined.Kind != PeerJoined {
+			t.Fatalf("close %d: event = %+v, want joined", i, joined)
+		}
+		stop, sent := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(sent)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_ = srv.Send(joined.Peer, ChannelUnreliable, []byte("view"))
+				time.Sleep(50 * time.Microsecond)
+			}
+		}()
+		recvOn(t, client, client.changed)
+		closeErr := client.Close()
+		close(stop)
+		<-sent
+		if closeErr != nil {
+			t.Fatalf("close %d: Close = %v", i, closeErr)
+		}
+		if ev := nextEvent(t, srv, srv.changed); ev != (PeerEvent{Kind: PeerLeft, Peer: joined.Peer}) {
+			t.Fatalf("close %d: event = %+v, want the client to have left", i, ev)
+		}
+	}
+}

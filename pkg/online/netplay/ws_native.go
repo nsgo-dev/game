@@ -24,7 +24,7 @@ import (
 const (
 	maxWSHandshakeSize = 1 << 20 // 1 MiB cap on the HTTP upgrade request's headers
 	wsWriteTimeout     = 10 * time.Second
-	// wsCloseFlushTimeout bounds how long WebSocketServer.Kick and Close let a client's writer flush the frames already queued for it, and the close frame after them, before they cut the connection.
+	// wsCloseFlushTimeout bounds how long WebSocketServer.Kick and Close let a client's writer flush the frames already queued for it, and the close frame after them, before they cut the connection, and how long WebSocketTransport.Close waits for the server to answer its close frame.
 	wsCloseFlushTimeout = time.Second
 	wsDialTimeout       = 10 * time.Second
 	wsHandshakeTimeout  = 10 * time.Second
@@ -170,6 +170,7 @@ type WebSocketTransport struct {
 	mu          sync.Mutex
 	conn        stdnet.Conn
 	br          *bufio.Reader
+	readDone    <-chan struct{} // closed when conn's read loop returns; Close waits on it for the server to answer the close frame
 	metrics     *wsLinkMetrics
 	localID     PeerID
 	serverID    PeerID
@@ -323,7 +324,8 @@ func (wt *WebSocketTransport) connect() error {
 		return ErrClosed
 	}
 	metrics := &wsLinkMetrics{}
-	wt.conn, wt.br, wt.metrics = conn, br, metrics
+	stop := make(chan struct{})
+	wt.conn, wt.br, wt.metrics, wt.readDone = conn, br, metrics, stop
 	wt.deflate = deflate
 	wt.localID, wt.serverID = w.peer, w.server
 	wt.resume = resumeState{peer: w.peer, secret: w.secret}
@@ -336,7 +338,6 @@ func (wt *WebSocketTransport) connect() error {
 	wt.state = ConnOpen
 	wt.err = nil
 	wt.mu.Unlock()
-	stop := make(chan struct{})
 	go wsPingLoop(conn, &wt.writeMu, &wt.closing, true, wt.ka.ping, metrics, stop)
 	go wt.readLoop(conn, br, deflate, metrics, stop)
 	return nil
@@ -442,7 +443,7 @@ func (wt *WebSocketTransport) readLoop(conn stdnet.Conn, br *bufio.Reader, defla
 		close(stop)
 		wt.mu.Lock()
 		if wt.conn == conn {
-			wt.conn, wt.br, wt.metrics = nil, nil, nil
+			wt.conn, wt.br, wt.metrics, wt.readDone = nil, nil, nil, nil
 			wt.deflate = false
 			if wt.state == ConnOpen {
 				wt.state = ConnDisconnected
@@ -704,7 +705,7 @@ func (wt *WebSocketTransport) rpcResumes() uint64 {
 	return wt.resumes
 }
 
-// Close sends a WebSocket close frame and closes the underlying connection. The server reports PeerLeft at once rather than holding the session for a reconnect.
+// Close sends a WebSocket close frame, waits up to a second for the server to answer it, and closes the underlying connection. The server reports PeerLeft at once rather than holding the session for a reconnect.
 func (wt *WebSocketTransport) Close() error {
 	wt.mu.Lock()
 	if wt.state == ConnClosed {
@@ -712,8 +713,8 @@ func (wt *WebSocketTransport) Close() error {
 		return nil
 	}
 	wt.state = ConnClosed
-	conn := wt.conn
-	wt.conn, wt.br = nil, nil
+	conn, readDone := wt.conn, wt.readDone
+	wt.conn, wt.br, wt.readDone = nil, nil, nil
 	wt.mu.Unlock()
 	if conn == nil {
 		return nil
@@ -724,8 +725,17 @@ func (wt *WebSocketTransport) Close() error {
 	_ = conn.SetWriteDeadline(time.Now())
 	wt.writeMu.Lock()
 	_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
-	_ = writeWSFrame(conn, wsOpClose, true, nil)
+	closeErr := writeWSFrame(conn, wsOpClose, true, nil)
 	wt.writeMu.Unlock()
+	// Closing the socket right after the close frame can turn the leave into a drop: a server still sending to the client fails its next write, and its writer closes the connection before its reader gets to the close frame. So, as RFC 6455 has a client do, keep reading until the server answers the close frame, which it does only once it took it as a leave, for at most wsCloseFlushTimeout.
+	if closeErr == nil && readDone != nil {
+		timer := time.NewTimer(wsCloseFlushTimeout)
+		select {
+		case <-readDone:
+		case <-timer.C:
+		}
+		timer.Stop()
+	}
 	// The read loop closes the connection when the server answers the close frame or drops it, and the ping loop when a ping cannot be written, so either may have closed it already: the connection is closed as Close wants, and net.ErrClosed is no failure to report.
 	if err := conn.Close(); err != nil && !errors.Is(err, stdnet.ErrClosed) {
 		return err
