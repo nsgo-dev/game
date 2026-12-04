@@ -300,7 +300,7 @@ go tool game new [flags] <dir>
 | `-list` |  | list the templates, each with a line describing it, instead of creating a project |
 | `-module string` |  | the module path in go.mod (default: the name in lower case with its words joined by -) |
 | `-name string` |  | the game's display name in game.yaml and nsgo.yaml: letters, digits, spaces, - and \_ (default: the directory's name) |
-| `-template string` | `starter` | the template to start from: starter, action3d, cards2d, coop2d, fighting2d, fps3d, idle, match3, merge2d, tap2d, platformer2d, puzzle2d, racing3d, rhythm, roguelike2d, rpg2d, rts2d, shmup2d, towerdefense2d, visualnovel; -list describes each |
+| `-template string` | `starter` | the template to start from: starter, action3d, cards2d, coop2d, farm2d, fighting2d, fps3d, idle, match3, merge2d, tap2d, platformer2d, puzzle2d, racing3d, rhythm, roguelike2d, rpg2d, rts2d, shmup2d, towerdefense2d, visualnovel; -list describes each |
 | `-version string` |  | the version of github.com/nsgo-dev/game to require, such as v0.4.0, a commit or latest (default: this command's own version, or main for a development build) |
 
 ## game project
@@ -496,18 +496,24 @@ go tool game index [flags] [dir]
 
 ## game library
 
-Find asset, editor plugin and template packs and Go plugins in a library, install packs into a project, remove them, or print a pack's digest for the library's index.
+Find asset, editor plugin and template packs and Go plugins in a library, install packs into a project, remove them, print a pack's digest for the library's index, or make publisher keys, sign entries and revoke releases.
 
 ```sh
-go tool game library [flags] list [words] | install <pack>... | remove <pack>... | digest <pack-dir>
+go tool game library [flags] list [words] | install <pack>... | remove <pack>... | digest <pack-dir> | keygen -publisher <id> | sign -key <file> -cert <file> <pack>... | revoke -key <file> <publisher> <key-id-or-digest>...
 ```
 
 | Flag | Default | Description |
 | --- | --- | --- |
+| `-cert string` |  | sign: the release key's certificate file |
 | `-dir string` |  | install the pack into this directory of the project instead of the one it is installed in or its manifest names (one pack at a time) |
 | `-index string` | `https://raw.githubusercontent.com/nsgo-dev/game/main/library/index.yaml` | the library's index: an https URL, an index file, or a directory holding index.yaml |
+| `-key string` |  | sign: the release key file; revoke: the root key file |
 | `-kind string` |  | list only packs of this kind, without Go plugins: asset, plugin, template |
+| `-out string` | `.` | keygen: the directory to write the key files to |
 | `-project string` | `.` | the project directory holding game.yaml, which install and remove change and list marks installed packs from |
+| `-publisher string` |  | keygen: the publisher's ID, which the index lists under publishers and names the key files |
+| `-root string` |  | keygen: certify a new release key with this existing root key file instead of making a new root |
+| `-valid duration` | `17520h0m0s` | keygen: how long the release key may sign entries, from now |
 
 ## game credits
 
