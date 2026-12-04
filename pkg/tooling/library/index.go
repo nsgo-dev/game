@@ -21,7 +21,7 @@ import (
 // IndexFileName is the index's file name, which Open reads from a directory.
 const IndexFileName = "index.yaml"
 
-// IndexVersion is the newest index schema version, which a new index states: version 2 adds the plugins list and the packs' optional authors, homepage, icon and screenshots.
+// IndexVersion is the newest index schema version, which a new index states: version 2 adds the plugins list, the publishers list, the packs' optional authors, homepage, icon and screenshots, and the packs' publisher, certificate, signature and review.
 const IndexVersion = 2
 
 // IndexMinVersion is the oldest index schema version ParseIndex reads; an index keeps the version it was read with, and EncodeIndex writes it back.
@@ -46,6 +46,8 @@ const DefaultIndex = "https://raw.githubusercontent.com/nsgo-dev/game/main/libra
 type Index struct {
 	// Version is the schema version: IndexMinVersion (1) or IndexVersion (2).
 	Version int `yaml:"version" schema:"required"`
+	// Publishers are the publishers whose root keys the signed entries are checked against, in the order the index lists them (version 2).
+	Publishers []Publisher `yaml:"publishers,omitempty"`
 	// Packs are the library's packs, in the order the index lists them.
 	Packs []Entry `yaml:"packs,omitempty"`
 	// Plugins are the Go plugins the library lists, in the order the index lists them (version 2). An entry holds a plugin's metadata only: its code stays in the author's Go module, which game plugin add fetches.
@@ -78,6 +80,14 @@ type Entry struct {
 	Source string `yaml:"source" schema:"required"`
 	// SHA256 is the pack's digest (Digest), 64 lower-case hexadecimal digits; a fetched pack whose digest differs is refused.
 	SHA256 string `yaml:"sha256" schema:"required"`
+	// Publisher is the ID of the publisher, listed under publishers, whose release key signed the entry (version 2). It is set together with certificate and signature, and all three are empty for an unsigned entry.
+	Publisher string `yaml:"publisher,omitempty"`
+	// Certificate is the base64 certificate in which the publisher's root certifies the release key that signed the entry, as game library keygen writes it (version 2).
+	Certificate string `yaml:"certificate,omitempty"`
+	// Signature is the base64 signature of the release key over the entry's publisher, name, kind, version and digest, as game library sign writes it (version 2). The display metadata (description, tags, license, authors, homepage, icon and screenshots) is not signed.
+	Signature string `yaml:"signature,omitempty"`
+	// Review is the entry's review tier, one of ReviewTiers (version 2). Only the official index's tier counts; Library.Review shows every other index's entries as community.
+	Review string `yaml:"review,omitempty" schema:"enum=official|reviewed|community"`
 }
 
 // PluginEntry is one Go plugin of a library (version 2): what a search shows of it, the module to fetch it from and the digest of the plugin.yaml that module must hold.
@@ -140,6 +150,21 @@ func ValidateIndex(idx *Index) error {
 	if idx.Version < IndexMinVersion || idx.Version > IndexVersion {
 		return loaderr.Errorf("version", fmt.Sprintf("set version: %d at the top of the library index", IndexVersion), "library: index: unsupported version %d (want %d to %d)", idx.Version, IndexMinVersion, IndexVersion)
 	}
+	if idx.Version == 1 && len(idx.Publishers) > 0 {
+		return loaderr.Errorf("publishers", "set version: 2 to list publishers", "library: index: version 1 has no publishers")
+	}
+	publishers := make(map[string]struct{}, len(idx.Publishers))
+	for i := range idx.Publishers {
+		p := &idx.Publishers[i]
+		pPath := fmt.Sprintf("publishers[%d]", i)
+		if err := validatePublisher(pPath, p); err != nil {
+			return err
+		}
+		if _, dup := publishers[p.ID]; dup {
+			return loaderr.Errorf(pPath+".id", "give each publisher in the index a unique id", "library: index: publisher %q is listed twice", p.ID)
+		}
+		publishers[p.ID] = struct{}{}
+	}
 	names := make(map[string]struct{}, len(idx.Packs))
 	for i := range idx.Packs {
 		e := &idx.Packs[i]
@@ -151,6 +176,9 @@ func ValidateIndex(idx *Index) error {
 			if field := entryV2Field(e); field != "" {
 				return loaderr.Errorf(pPath+"."+field, "set version: 2 at the top of the library index, or remove "+field, "library: index: pack %d: %s: %s needs index version 2", i, e.Name, field)
 			}
+		}
+		if err := validateEntryTrust(pPath, idx.Version, e, publishers); err != nil {
+			return err
 		}
 		if _, dup := names[e.Name]; dup {
 			return loaderr.Errorf(pPath+".name", "give each pack in the index a unique name", "library: index: pack %q is listed twice", e.Name)
@@ -219,6 +247,51 @@ func validateEntry(pPath string, idx int, e *Entry) error {
 	}
 	if !project.IsSHA256(e.SHA256) {
 		return loaderr.Errorf(pPath+".sha256", "set sha256 to 64 lower-case hexadecimal digits (compute with game library digest)", "library: index: pack %d: %s: sha256 %q must be 64 lower-case hexadecimal digits", idx, e.Name, e.SHA256)
+	}
+	return nil
+}
+
+func validatePublisher(pPath string, p *Publisher) error {
+	if err := validatePublisherID(p.ID); err != nil {
+		return loaderr.Errorf(pPath+".id", "set id to a lowercase name (letters, digits, hyphens)", "library: index: %w", err)
+	}
+	if _, err := p.RootKey(); err != nil {
+		return loaderr.Errorf(pPath+".root", "set root to the publisher's root public key as game library keygen prints it ("+PublicKeyPrefix+"<base64>)", "library: index: publisher %s: %w", p.ID, err)
+	}
+	if p.Revocations != "" {
+		if !isSigned(p.Revocations) {
+			return loaderr.Errorf(pPath+".revocations", "set revocations to the list game library revoke writes, or leave it out", "library: index: publisher %s: revocations is not a signed document game library writes", p.ID)
+		}
+	}
+	return nil
+}
+
+// validateEntryTrust checks an entry's publisher, certificate, signature and review fields: none in a version 1 index, and publisher, certificate and signature all set or all empty, naming a listed publisher.
+func validateEntryTrust(pPath string, version int, e *Entry, publishers map[string]struct{}) error {
+	if version == 1 {
+		for _, f := range [][2]string{{"publisher", e.Publisher}, {"certificate", e.Certificate}, {"signature", e.Signature}, {"review", e.Review}} {
+			if field, v := f[0], f[1]; v != "" {
+				return loaderr.Errorf(pPath+"."+field, "set version: 2 at the top of the library index", "library: index: pack %s: version 1 has no %s", e.Name, field)
+			}
+		}
+		return nil
+	}
+	if e.Review != "" && !slices.Contains(ReviewTiers, e.Review) {
+		return loaderr.Errorf(pPath+".review", "set review to one of "+strings.Join(ReviewTiers, ", "), "library: index: pack %s: review %q must be one of %s", e.Name, e.Review, strings.Join(ReviewTiers, ", "))
+	}
+	if e.Publisher == "" && e.Certificate == "" && e.Signature == "" {
+		return nil
+	}
+	if e.Publisher == "" || e.Certificate == "" || e.Signature == "" {
+		return loaderr.Errorf(pPath+".signature", "sign the entry with game library sign, which sets publisher, certificate and signature together", "library: index: pack %s: publisher, certificate and signature must all be set or all be empty", e.Name)
+	}
+	if _, ok := publishers[e.Publisher]; !ok {
+		return loaderr.Errorf(pPath+".publisher", "list the publisher under publishers", "library: index: pack %s: publisher %q is not listed under publishers", e.Name, e.Publisher)
+	}
+	for _, f := range [][2]string{{"certificate", e.Certificate}, {"signature", e.Signature}} {
+		if field, v := f[0], f[1]; !isSigned(v) {
+			return loaderr.Errorf(pPath+"."+field, "set "+field+" as game library keygen and sign write it", "library: index: pack %s: %s is not a signed document game library writes", e.Name, field)
+		}
 	}
 	return nil
 }
@@ -430,6 +503,15 @@ func (idx *Index) Find(name string) (Entry, bool) {
 		return Entry{}, false
 	}
 	return idx.Packs[i], true
+}
+
+// FindPublisher returns the publisher with ID id, or false.
+func (idx *Index) FindPublisher(id string) (*Publisher, bool) {
+	i := slices.IndexFunc(idx.Publishers, func(p Publisher) bool { return p.ID == id })
+	if i < 0 {
+		return nil, false
+	}
+	return &idx.Publishers[i], true
 }
 
 // FindPlugin returns the plugin called name, or false.

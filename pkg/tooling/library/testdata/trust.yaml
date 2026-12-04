@@ -1,0 +1,6 @@
+# Written by game library: the newest revocation list seen of each publisher root.
+version: 1
+revocations:
+  - root: 34750f98bd59fcfc
+    publisher: example
+    sequence: 1

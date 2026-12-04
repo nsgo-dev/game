@@ -563,6 +563,46 @@ plugins:
     manifestSHA256: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
 ```
 
+版本 2 还增加了 `publishers`，每项有 `id`、`root` 公钥和可选的已签名 `revocations` 列表，并允许条目带 `publisher`、`certificate`、`signature` 和 `review`；这些字段由 `game library sign` 和 `game library revoke` 写入。
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/library.v2.json
+version: 2
+publishers:
+  - id: example
+    root: ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=
+    revocations: eyJib2R5IjoiZXlKbWIzSnRZWFFpT2pFc0luQjFZbXhwYzJobGNpSTZJbVY0WVcxd2JHVWlMQ0p6WlhGMVpXNWpaU0k2TVN3aWFYTnpkV1ZrUVhRaU9qRTNPVFl4TmprMk1EQXNJbXRsZVhNaU9sdGRMQ0prYVdkbGMzUnpJanBiSWpKak1qWmlORFppTmpobVptTTJPR1ptT1RsaU5EVXpZekZrTXpBME1UTTBNVE0wTWpKa056QTJORGd6WW1aaE1HWTVPR0UxWlRnNE5qSTJObVUzWVdVaVhYMD0iLCJzaWduZXIiOiIzNDc1MGY5OGJkNTlmY2ZjIiwic2lnbmF0dXJlIjoiOStBWWNFUUFsTkpZT2JxNW5nQ2IxcTZycDh3RG4zRS9Nb1VneDE2R0xWS29halpwYkFpRHFkUkM1dU15WlZnbWZQVHZMOXNpdC9qSytpemF2Sm1DRHc9PSJ9
+packs:
+  - name: dungeon-tiles
+    kind: asset
+    packVersion: 1.0.0
+    description: Stone tiles.
+    tags: [2d, tiles]
+    license: CC0-1.0
+    source: b
+    sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+    publisher: example
+    certificate: eyJib2R5IjoiZXlKbWIzSnRZWFFpT2pFc0luQjFZbXhwYzJobGNpSTZJbVY0WVcxd2JHVWlMQ0pyWlhraU9pSm5WR3d6UkhGb09VWXhPVmR2TVZKdGR6QjRLM3BOZFU1cGNFY3dOMnBsYVZobVdWQlhOQzlLY3pWUlBTSXNJbTV2ZEVKbFptOXlaU0k2TVRjNU5qQTRNekl3TUN3aWJtOTBRV1owWlhJaU9qRTROVGt5TkRFMk1EQjkiLCJzaWduZXIiOiIzNDc1MGY5OGJkNTlmY2ZjIiwic2lnbmF0dXJlIjoiaEZOejk0ZTkvVVBzWU5Ec2luZkxtWk5CODVlZEptaWsyNkZwS1hGdjQ1YWloV3Jjc2FoazhZdHVUVm0rU3NpNEVSelRiSTZ4bm1OdnhRTjJvUnJlQmc9PSJ9
+    signature: eyJib2R5IjoiZXlKbWIzSnRZWFFpT2pFc0luQjFZbXhwYzJobGNpSTZJbVY0WVcxd2JHVWlMQ0p1WVcxbElqb2laSFZ1WjJWdmJpMTBhV3hsY3lJc0ltdHBibVFpT2lKaGMzTmxkQ0lzSW5CaFkydFdaWEp6YVc5dUlqb2lNUzR3TGpBaUxDSnphR0V5TlRZaU9pSTVaamcyWkRBNE1UZzROR00zWkRZMU9XRXlabVZoWVRCak5UVmhaREF4TldFelltWTBaakZpTW1Jd1lqZ3lNbU5rTVRWa05tTXhOV0l3WmpBd1lUQTRJaXdpYzJsbmJtVmtRWFFpT2pFM09UWXlOVFl3TURCOSIsInNpZ25lciI6IjZhMzgwM2Q1ZjA1OTkwMmEiLCJzaWduYXR1cmUiOiJXSVVvaFVIT0lwaksxSm52TDRrUTBtbEFpZStBaHVXU0FJT2VMcU0zaW1UaWJJcUFUQjBtSEdUaEtKUFU4clk4a3dDc3h0bUliNWFUNER5Tyt2L1VEUT09In0=
+    review: community
+```
+
+<!-- format: tooling/library#trust -->
+### 资源库信任状态
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 项目中的 `.game/library-trust.yaml`，由 `game library install` 和编辑器的资源库面板写入 | `version: 1` | `library.ParseTrustState`、`library.EncodeTrustState` | [资源与插件库](library.md#签名条目) |
+
+```yaml
+# Written by game library: the newest revocation list seen of each publisher root.
+version: 1
+revocations:
+  - root: 34750f98bd59fcfc
+    publisher: example
+    sequence: 1
+```
+
 <!-- format: l10n -->
 ### 本地化资源清单
 

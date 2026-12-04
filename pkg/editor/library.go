@@ -147,6 +147,18 @@ func (e *Editor) installFromLibrary(cx *core.Scope, name string) {
 	if lib == nil || e.fetch != nil {
 		return
 	}
+	// The index is already in memory, so verifying the entry's signature reads only the project's trust state.
+	var verr error
+	if e.Project != nil && e.ProjectPath != "" {
+		_, verr = lib.VerifyInProject(filepath.Dir(e.ProjectPath), e.Project, name)
+	} else {
+		// Without a project directory there is no trust state to keep, but the signature, the revocations and the project's requireSigned still apply.
+		_, verr = lib.Verify(name, nil, e.Project != nil && e.Project.RequireSigned)
+	}
+	if verr != nil {
+		e.report(verr)
+		return
+	}
 	if !lib.Remote() {
 		p, err := lib.Fetch(context.Background(), name)
 		if err == nil {

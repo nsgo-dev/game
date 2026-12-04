@@ -3,6 +3,7 @@ package gamecli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -31,7 +32,7 @@ func TestLibraryInstallsListsAndRemovesAPack(t *testing.T) {
 		return stdout.String()
 	}
 
-	if got, want := game("list", "dungeon"), "PACK           KIND   VERSION  INSTALLED  DESCRIPTION\ndungeon-tiles  asset  1.0.0    -          A 16x16 stone floor tile and brick wall tile with a TexturePacker atlas.\n"; got != want {
+	if got, want := game("list", "dungeon"), "PACK           KIND   VERSION  INSTALLED  REVIEW     PUBLISHER  DESCRIPTION\ndungeon-tiles  asset  1.0.0    -          community  -          A 16x16 stone floor tile and brick wall tile with a TexturePacker atlas.\n"; got != want {
 		t.Fatalf("list = %q, want %q", got, want)
 	}
 	if got, want := game("install", "dungeon-tiles"), "installed dungeon-tiles 1.0.0 into packs/dungeon-tiles (3 files)\n"; got != want {
@@ -198,6 +199,122 @@ func TestLibraryInstallCharacterPackIntoAction3D(t *testing.T) {
 	}
 }
 
+func TestLibraryKeygenSignRevoke(t *testing.T) {
+	lib := filepath.Join(t.TempDir(), "library")
+	if err := os.CopyFS(lib, os.DirFS(repoLibrary)); err != nil {
+		t.Fatal(err)
+	}
+	keys := filepath.Join(t.TempDir(), "keys")
+	plain, strict := t.TempDir(), t.TempDir()
+	writeFiles(t, plain, map[string]string{project.FileName: libraryProject})
+	writeFiles(t, strict, map[string]string{project.FileName: libraryProject + "requireSigned: true\n"})
+	game := func(code int, args ...string) (string, string) {
+		t.Helper()
+		a, stdout, stderr := newTestApp(t)
+		if got := run(append([]string{"library"}, args...), a); got != code {
+			t.Fatalf("%q exit %d, want %d (stdout: %s, stderr: %s)", args, got, code, stdout, stderr)
+		}
+		return stdout.String(), stderr.String()
+	}
+
+	// Unsigned: a warning without requireSigned, refused with it.
+	if _, stderr := game(0, "-index", lib, "-project", plain, "install", "dungeon-tiles"); !strings.Contains(stderr, "is not signed") {
+		t.Fatalf("installing an unsigned pack warns %q", stderr)
+	}
+	if _, stderr := game(1, "-index", lib, "-project", strict, "install", "dungeon-tiles"); !strings.Contains(stderr, "not signed") {
+		t.Fatalf("requireSigned: %q", stderr)
+	}
+
+	out, _ := game(0, "keygen", "-publisher", "example", "-out", keys)
+	if !strings.Contains(out, "  - id: example\n    root: ed25519:") {
+		t.Fatalf("keygen printed %q", out)
+	}
+	for _, name := range []string{"example.root.key", "example.release.key"} {
+		info, err := os.Stat(filepath.Join(keys, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Windows reports no Unix permission bits for a file, only whether it is read-only.
+		if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("%s is readable by others: %v", name, info.Mode())
+		}
+	}
+	if _, stderr := game(1, "keygen", "-publisher", "example", "-out", keys); !strings.Contains(stderr, "already exists") {
+		t.Fatalf("keygen over existing keys: %q", stderr)
+	}
+	root := out[strings.Index(out, "root: ")+len("root: "):]
+	root = root[:strings.IndexByte(root, '\n')]
+
+	// sign refuses a publisher the index does not list, then signs once it does.
+	sign := []string{"-index", lib, "sign", "-key", filepath.Join(keys, "example.release.key"), "-cert", filepath.Join(keys, "example.release.cert"), "dungeon-tiles"}
+	if _, stderr := game(1, sign...); !strings.Contains(stderr, "does not list publisher example") {
+		t.Fatalf("signing without the publisher listed: %q", stderr)
+	}
+	indexFile := filepath.Join(lib, library.IndexFileName)
+	data, err := os.ReadFile(indexFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = []byte(strings.Replace(strings.Replace(string(data), "library.v1.json", "library.v2.json", 1), "version: 1\n", "version: 2\npublishers:\n  - id: example\n    root: "+root+"\n", 1))
+	if err := os.WriteFile(indexFile, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	game(0, sign...)
+	signed, err := os.ReadFile(indexFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(signed), "    publisher: example\n    certificate: ") {
+		t.Fatalf("the signed index:\n%s", signed)
+	}
+
+	if out, _ := game(0, "-index", lib, "-project", strict, "install", "dungeon-tiles"); !strings.Contains(out, "dungeon-tiles is signed by publisher example") || !strings.Contains(out, "installed dungeon-tiles 1.0.0") {
+		t.Fatalf("installing the signed pack: %q", out)
+	}
+	if out, _ := game(0, "-index", lib, "-project", strict, "list", "dungeon"); !strings.Contains(out, "community  example") {
+		t.Fatalf("list after signing: %q", out)
+	}
+	if _, err := os.Stat(filepath.Join(strict, filepath.FromSlash(library.TrustStateFile))); !os.IsNotExist(err) {
+		t.Fatalf("a publisher without revocations wrote the trust state: %v", err)
+	}
+
+	// Revoking the installed release's digest marks it in list and refuses installing it again.
+	l, err := library.Open(t.Context(), lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, _ := l.Index.Find("dungeon-tiles")
+	if out, _ := game(0, "-index", lib, "revoke", "-key", filepath.Join(keys, "example.root.key"), "example", entry.SHA256); !strings.Contains(out, "revocation list 1") {
+		t.Fatalf("revoke printed %q", out)
+	}
+	out, stderr := game(0, "-index", lib, "-project", strict, "list", "dungeon")
+	if !strings.Contains(out, "1.0.0 (revoked)") || !strings.Contains(stderr, "revoked by publisher example") {
+		t.Fatalf("list after revoking: %q, %q", out, stderr)
+	}
+	if _, stderr := game(1, "-index", lib, "-project", plain, "install", "dungeon-tiles"); !strings.Contains(stderr, "revoked") {
+		t.Fatalf("installing a revoked pack: %q", stderr)
+	}
+
+	// The project remembers list 1, so the index without it is refused as a replay.
+	if err := os.WriteFile(indexFile, signed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr := game(1, "-index", lib, "-project", plain, "install", "dungeon-tiles"); !strings.Contains(stderr, "older than one seen before") {
+		t.Fatalf("a replayed index: %q", stderr)
+	}
+
+	// revoke refuses another root's key.
+	if _, stderr := game(1, "-index", lib, "revoke", "-key", filepath.Join(keys, "example.release.key"), "example", entry.SHA256); !strings.Contains(stderr, "not publisher example's root key") {
+		t.Fatalf("revoking with the release key: %q", stderr)
+	}
+	if _, stderr := game(2, "-index", lib, "revoke", "-key", filepath.Join(keys, "example.root.key"), "example", "abc"); !strings.Contains(stderr, "neither a release key ID") {
+		t.Fatalf("revoking a malformed ID: %q", stderr)
+	}
+	if _, stderr := game(2, "-key", "x", "list"); !strings.Contains(stderr, "-key is for sign and revoke") {
+		t.Fatalf("-key on list: %q", stderr)
+	}
+}
+
 func TestLibraryListsGoPlugins(t *testing.T) {
 	const sum = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
 	libDir, dir := t.TempDir(), t.TempDir()
@@ -221,8 +338,8 @@ plugins:
 		}
 		return stdout.String()
 	}
-	want := "PACK      KIND   VERSION  INSTALLED  DESCRIPTION\n" +
-		"ward-art  asset  1.0.0    -          Ward sprites.\n" +
+	want := "PACK      KIND   VERSION  INSTALLED  REVIEW     PUBLISHER  DESCRIPTION\n" +
+		"ward-art  asset  1.0.0    -          community  -          Ward sprites.\n" +
 		"\n" +
 		"PLUGIN     MODULE                 VERSION  INSTALLED  DESCRIPTION\n" +
 		"healthkit  example.com/healthkit  1.3.0    1.2.0      Health component and ward panel.\n"

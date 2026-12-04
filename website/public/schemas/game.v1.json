@@ -156,6 +156,10 @@
         "$ref": "#/definitions/Pack"
       }
     },
+    "requireSigned": {
+      "description": "RequireSigned refuses to install a library entry its publisher has not signed (see the tooling/library package). Without it an unsigned entry installs with a warning; a signed entry is verified, and refused when its signature does not verify or its publisher revoked it, either way.",
+      "type": "boolean"
+    },
     "overrides": {
       "description": "Overrides maps feature tags (built-in platform/build features such as mobile, desktop, web, debug, release, or custom preset features) to partial game.yaml sections merged over the base settings by File.For in feature order.",
       "type": "object",

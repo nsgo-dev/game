@@ -1541,11 +1541,16 @@ func TestAuthoredSchemaDocsExamplesValidate(t *testing.T) {
 			if !ok {
 				continue
 			}
-			s := schemaAt(t, url)
 			for i, block := range entry.Blocks {
 				if block.Lang != "yaml" {
 					continue
 				}
+				// An entry showing several versions names each example's schema in its first line, as the encoder writes it.
+				url := url
+				if first, _, _ := strings.Cut(string(block.Data), "\n"); strings.HasPrefix(first, "# yaml-language-server: $schema=") {
+					url = strings.TrimPrefix(first, "# yaml-language-server: $schema=")
+				}
+				s := schemaAt(t, url)
 				if err := s.ValidateYAML(block.Data); err != nil {
 					t.Errorf("docs/%s/formats.md:%d: example %d of %s does not match %s: %v", lang, block.Line, i+1, entry.ID, url, err)
 				}

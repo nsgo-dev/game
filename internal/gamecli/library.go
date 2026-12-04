@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/tooling/library"
@@ -18,18 +19,22 @@ import (
 )
 
 // libraryVerbs are what follows game library's flags.
-var libraryVerbs = []string{"list", "install", "remove", "digest"}
+var libraryVerbs = []string{"list", "install", "remove", "digest", "keygen", "sign", "revoke"}
 
 // libraryCommand finds packs in a library and installs them into a project, or removes them.
 var libraryCommand = &command{
 	name:    "library",
-	args:    "list [words] | install <pack>... | remove <pack>... | digest <pack-dir>",
-	summary: "Find asset, editor plugin and template packs and Go plugins in a library, install packs into a project, remove them, or print a pack's digest for the library's index",
+	args:    "list [words] | install <pack>... | remove <pack>... | digest <pack-dir> | keygen -publisher <id> | sign -key <file> -cert <file> <pack>... | revoke -key <file> <publisher> <key-id-or-digest>...",
+	summary: "Find asset, editor plugin and template packs and Go plugins in a library, install packs into a project, remove them, print a pack's digest for the library's index, or make publisher keys, sign entries and revoke releases",
 	define:  defineLibrary,
 	complete: map[string]completion{
 		"index":   filePaths,
 		"project": filePaths,
 		"dir":     filePaths,
+		"out":     filePaths,
+		"root":    filePaths,
+		"key":     filePaths,
+		"cert":    filePaths,
 		"kind":    oneOf(project.PackKinds...),
 		"":        oneOf(libraryVerbs...),
 	},
@@ -40,17 +45,44 @@ func defineLibrary(a *app, fs *flag.FlagSet) func() error {
 	dir := fs.String("project", ".", "the project directory holding game.yaml, which install and remove change and list marks installed packs from")
 	kind := fs.String("kind", "", "list only packs of this kind, without Go plugins: "+strings.Join(project.PackKinds, ", "))
 	into := fs.String("dir", "", "install the pack into this directory of the project instead of the one it is installed in or its manifest names (one pack at a time)")
+	publisher := fs.String("publisher", "", "keygen: the publisher's ID, which the index lists under publishers and names the key files")
+	out := fs.String("out", ".", "keygen: the directory to write the key files to")
+	root := fs.String("root", "", "keygen: certify a new release key with this existing root key file instead of making a new root")
+	valid := fs.Duration("valid", 2*365*24*time.Hour, "keygen: how long the release key may sign entries, from now")
+	key := fs.String("key", "", "sign: the release key file; revoke: the root key file")
+	cert := fs.String("cert", "", "sign: the release key's certificate file")
 
 	return func() error {
 		if fs.NArg() == 0 {
 			return usagef("expected one of %s", strings.Join(libraryVerbs, ", "))
 		}
-		verb, args := fs.Arg(0), fs.Args()[1:]
+		// Flags may also follow the verb, as in game library keygen -publisher example.
+		verb := fs.Arg(0)
+		if err := fs.Parse(fs.Args()[1:]); err != nil {
+			return usagef("%v", err)
+		}
+		args := fs.Args()
 		if *kind != "" && verb != "list" {
 			return usagef("-kind is for list")
 		}
 		if *into != "" && verb != "install" {
 			return usagef("-dir is for install")
+		}
+		for _, f := range []struct {
+			name string
+			set  bool
+			verb []string
+		}{
+			{"publisher", *publisher != "", []string{"keygen"}},
+			{"out", *out != ".", []string{"keygen"}},
+			{"root", *root != "", []string{"keygen"}},
+			{"valid", *valid != 2*365*24*time.Hour, []string{"keygen"}},
+			{"key", *key != "", []string{"sign", "revoke"}},
+			{"cert", *cert != "", []string{"sign"}},
+		} {
+			if f.set && !slices.Contains(f.verb, verb) {
+				return usagef("-%s is for %s", f.name, strings.Join(f.verb, " and "))
+			}
 		}
 		ctx := context.Background()
 		switch verb {
@@ -89,6 +121,33 @@ func defineLibrary(a *app, fs *flag.FlagSet) func() error {
 			}
 			fmt.Fprintln(a.stdout, p.Digest())
 			return nil
+		case "keygen":
+			if len(args) != 0 {
+				return usagef("keygen takes no arguments; name the publisher with -publisher")
+			}
+			if *publisher == "" {
+				return usagef("keygen needs -publisher")
+			}
+			if *valid <= 0 {
+				return usagef("-valid must be positive")
+			}
+			return libraryKeygen(a, *publisher, *out, *root, *valid)
+		case "sign":
+			if len(args) == 0 {
+				return usagef("sign needs the name of a pack in the index")
+			}
+			if *key == "" || *cert == "" {
+				return usagef("sign needs -key and -cert")
+			}
+			return librarySign(a, *index, *key, *cert, args)
+		case "revoke":
+			if len(args) < 2 {
+				return usagef("revoke needs a publisher and the release key IDs or pack digests it revokes")
+			}
+			if *key == "" {
+				return usagef("revoke needs -key, the publisher's root key file")
+			}
+			return libraryRevoke(a, *index, *key, args[0], args[1:])
 		default:
 			return usagef("unknown verb %q; use %s", verb, strings.Join(libraryVerbs, ", "))
 		}
@@ -116,15 +175,30 @@ func libraryList(ctx context.Context, a *app, index, dir, kind, query string) er
 	}
 	tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
 	if len(entries) > 0 {
-		fmt.Fprintln(tw, "PACK\tKIND\tVERSION\tINSTALLED\tDESCRIPTION")
+		fmt.Fprintln(tw, "PACK\tKIND\tVERSION\tINSTALLED\tREVIEW\tPUBLISHER\tDESCRIPTION")
 		for _, e := range entries {
+			v, verr := lib.Verify(e.Name, nil, false)
+			publisher := "-"
+			switch {
+			case verr != nil:
+				publisher = "invalid"
+				if errors.Is(verr, library.ErrRevoked) {
+					publisher = "revoked"
+				}
+			case v.Signed:
+				publisher = v.Publisher
+			}
 			installed := "-"
 			if proj != nil {
 				if p := proj.FindPack(e.Name); p != nil {
 					installed = p.PackVersion
+					if lib.RevokedDigest(e.Publisher, p.SHA256) || p.SHA256 == e.SHA256 && errors.Is(verr, library.ErrRevoked) {
+						installed += " (revoked)"
+						fmt.Fprintf(a.stderr, "warning: %s %s installed in %s is revoked by publisher %s; remove it or install a release that is not revoked\n", e.Name, p.PackVersion, dir, e.Publisher)
+					}
 				}
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.Name, e.Kind, e.PackVersion, installed, e.Description)
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.Name, e.Kind, e.PackVersion, installed, lib.Review(e), publisher, e.Description)
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -193,6 +267,15 @@ func libraryInstall(ctx context.Context, a *app, index, dir, into string, names 
 		var before *project.Pack
 		if p := proj.FindPack(name); p != nil {
 			before = p
+		}
+		v, err := lib.VerifyInProject(dir, proj, name)
+		if err != nil {
+			return err
+		}
+		if v.Signed {
+			fmt.Fprintf(a.stdout, "%s is signed by publisher %s with release key %s (review: %s)\n", name, v.Publisher, v.ReleaseKey, v.Review)
+		} else {
+			fmt.Fprintf(a.stderr, "warning: %s is not signed by a publisher (review: %s); set requireSigned: true in %s to refuse unsigned packs\n", name, v.Review, project.FileName)
 		}
 		p, err := lib.Fetch(ctx, name)
 		if err != nil {

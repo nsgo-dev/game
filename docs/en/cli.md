@@ -681,9 +681,12 @@ go tool game library list tiles
 go tool game library install dungeon-tiles
 go tool game library remove dungeon-tiles
 go tool game library digest library/packs/dungeon-tiles
+go tool game library keygen -publisher example -out keys
+go tool game library -index library sign -key keys/example.release.key -cert keys/example.release.cert dungeon-tiles
+go tool game library -index library revoke -key keys/example.root.key example 6a3803d5f059902a
 ```
 
-Lists the packs of a library that match the words given (`-kind` keeps one kind), with the version the project has installed; installs packs into the project in the working directory (or `-project`), writing their files and recording them and the autoload entries and editor plugins they add in `game.yaml`; installs a newer release over an older one; removes an installed pack; and prints a pack directory's digest for the library's index. The library is the shared one in this repository unless `-index` names another. The index and pack formats, what an install may and may not overwrite, and how to add a pack are in [Asset and Plugin Library](library.md).
+Lists the packs of a library that match the words given (`-kind` keeps one kind), with the version the project has installed, each entry's review tier and the publisher whose signature verified; verifies each pack's signature and its publisher's revocations, warning about an unsigned pack or refusing it when `game.yaml` sets `requireSigned: true`, and installs packs into the project in the working directory (or `-project`), writing their files and recording them and the autoload entries and editor plugins they add in `game.yaml`; installs a newer release over an older one; removes an installed pack; prints a pack directory's digest for the library's index; and, for publishers, makes a root key, a release key and its certificate (`keygen`, with `-publisher`, `-out`, `-root` and `-valid`), signs entries of a local index (`sign`, with `-key` and `-cert`) and adds release keys or pack digests to a publisher's revocation list (`revoke`, with `-key`). The library is the shared one in this repository unless `-index` names another. The index and pack formats, signing and key handling, what an install may and may not overwrite, and how to add a pack are in [Asset and Plugin Library](library.md).
 
 ### credits
 

@@ -10,6 +10,13 @@
       "type": "integer",
       "const": 2
     },
+    "publishers": {
+      "description": "Publishers are the publishers whose root keys the signed entries are checked against, in the order the index lists them (version 2).",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Publisher"
+      }
+    },
     "packs": {
       "description": "Packs are the library's packs, in the order the index lists them.",
       "type": "array",
@@ -90,6 +97,27 @@
         "sha256": {
           "description": "SHA256 is the pack's digest (Digest), 64 lower-case hexadecimal digits; a fetched pack whose digest differs is refused.",
           "type": "string"
+        },
+        "publisher": {
+          "description": "Publisher is the ID of the publisher, listed under publishers, whose release key signed the entry (version 2). It is set together with certificate and signature, and all three are empty for an unsigned entry.",
+          "type": "string"
+        },
+        "certificate": {
+          "description": "Certificate is the base64 certificate in which the publisher's root certifies the release key that signed the entry, as game library keygen writes it (version 2).",
+          "type": "string"
+        },
+        "signature": {
+          "description": "Signature is the base64 signature of the release key over the entry's publisher, name, kind, version and digest, as game library sign writes it (version 2). The display metadata (description, tags, license, authors, homepage, icon and screenshots) is not signed.",
+          "type": "string"
+        },
+        "review": {
+          "description": "Review is the entry's review tier, one of ReviewTiers (version 2). Only the official index's tier counts; Library.Review shows every other index's entries as community.",
+          "type": "string",
+          "enum": [
+            "official",
+            "reviewed",
+            "community"
+          ]
         }
       },
       "required": [
@@ -173,6 +201,29 @@
         "description",
         "license",
         "manifestSHA256"
+      ],
+      "additionalProperties": false
+    },
+    "Publisher": {
+      "description": "Publisher is one publisher an index's signed entries name: the root key that certifies its release keys, and its newest revocation list.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID names the publisher, as a pack name is written (project.ValidatePackName); it is unique in the index and entries name it in their publisher field.",
+          "type": "string"
+        },
+        "root": {
+          "description": "Root is the publisher's root public key, PublicKeyPrefix followed by the base64 of the 32-byte Ed25519 key. Its secret half stays offline and only certifies release keys and signs revocation lists.",
+          "type": "string"
+        },
+        "revocations": {
+          "description": "Revocations is the publisher's newest revocation list as game library revoke writes it: the base64 of a document its root signed, naming release keys and pack digests that must not install. Empty when the publisher has revoked nothing.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "root"
       ],
       "additionalProperties": false
     }

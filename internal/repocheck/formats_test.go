@@ -362,6 +362,7 @@ var formatVersions = map[string]string{
 	"tooling/hotreload.MaterialVersion":             "tooling/hotreload",
 	"tooling/library.IndexMinVersion":               "tooling/library#index",
 	"tooling/library.IndexVersion":                  "tooling/library#index",
+	"tooling/library.TrustStateVersion":             "tooling/library#trust",
 	"tooling/library.ManifestVersion":               "tooling/library",
 	"undo.LogVersion":                               "undo",
 	"vehicle3d.ConfigVersion":                       "vehicle3d",

@@ -51,7 +51,7 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | 骨骼绑定，版本 1 | `https://nsgo.games/schemas/skeletal.v1.json` | `*.skel.yaml`，由 `skeletal.Load` 读取（见 [skeletal](skeletal.md)） |
 | 资源包清单，版本 1 | `https://nsgo.games/schemas/pack.v1.json` | 资源包或插件包根目录的 `pack.yaml`，由 `library.ParseManifest` 读取（见 [library](library.md)） |
 | 包库索引，版本 1 | `https://nsgo.games/schemas/library.v1.json` | 包库根目录的 `index.yaml`，由 `library.ParseIndex` 读取（见 [library](library.md)） |
-| 包库索引，版本 2 | `https://nsgo.games/schemas/library.v2.json` | 带 Go 插件 `plugins` 列表、包可带作者、主页、图标和截图的 `index.yaml`，由 `library.ParseIndex` 读取（见 [library](library.md)） |
+| 包库索引，版本 2 | `https://nsgo.games/schemas/library.v2.json` | 带 Go 插件 `plugins` 列表、包可带作者、主页、图标和截图，并带发布者和签名条目的 `index.yaml`，由 `library.ParseIndex` 读取（见 [library](library.md)） |
 | 属性文件，版本 1 | `https://nsgo.games/schemas/stats.v1.json` | 带扁平 `immuneTo` 标签列表的游戏属性 YAML，由 `stats.Parse` 读取（见 [stats](stats.md)） |
 | 属性文件，版本 2 | `https://nsgo.games/schemas/stats.v2.json` | 带 `tags`、`require`、`ongoing`、`stacking` 等玩法效果字段的属性 YAML，由 `stats.Parse` 读取（见 [stats](stats.md)） |
 | 物品目录，版本 1 | `https://nsgo.games/schemas/inventory.v1.json` | 仅含物品的目录，由 `inventory.Parse` 读取（见 [inventory](inventory.md)） |
@@ -81,7 +81,7 @@ version: 1
 name: Cave Room
 ```
 
-YAML 语言服务器（`yaml-language-server`）会读取这条注释，VS Code 的 YAML 扩展（`redhat.vscode-yaml`）运行的就是它，配置了它的 Neovim、Helix 和 Zed 也一样，因此文件无需其他配置即可校验。`Parse` 会像对待其他注释一样忽略它。每个格式一旦发布了 Schema，其编码函数都会在文件开头写一行同样的注释，指向文档自身版本的 Schema：`importsettings.Encode` 写 `import.v1.json`，`modding.EncodeManifest` 写 `mod.v1.json` 或 `mod.v2.json`，`resource.Encode` 为内置类型写 `resource.v1.json`，`quest.Encode` 写 `quest.v1.json` 或 `quest.v2.json`，`inventory.Catalog.Encode` 写 `inventory.v1.json` 或 `inventory.v2.json`，`stats.Encode` 写 `stats.v1.json` 或 `stats.v2.json`。
+YAML 语言服务器（`yaml-language-server`）会读取这条注释，VS Code 的 YAML 扩展（`redhat.vscode-yaml`）运行的就是它，配置了它的 Neovim、Helix 和 Zed 也一样，因此文件无需其他配置即可校验。`Parse` 会像对待其他注释一样忽略它。每个格式一旦发布了 Schema，其编码函数都会在文件开头写一行同样的注释，指向文档自身版本的 Schema：`importsettings.Encode` 写 `import.v1.json`，`modding.EncodeManifest` 写 `mod.v1.json` 或 `mod.v2.json`，`resource.Encode` 为内置类型写 `resource.v1.json`，`quest.Encode` 写 `quest.v1.json` 或 `quest.v2.json`，`inventory.Catalog.Encode` 写 `inventory.v1.json` 或 `inventory.v2.json`，`stats.Encode` 写 `stats.v1.json` 或 `stats.v2.json`，`library.EncodeIndex` 写 `library.v1.json` 或 `library.v2.json`。
 
 没有这条注释的文件，可以在编辑器设置里把文件模式映射到 Schema，例如 VS Code 的 `.vscode/settings.json`：
 

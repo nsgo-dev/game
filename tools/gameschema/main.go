@@ -173,7 +173,7 @@ func cutsceneV1Field(f reflect.StructField) jsonschema.Field {
 }
 
 // libraryIndexV2Fields names the Go fields of library.Index and library.Entry that index version 2 added; the version 1 schema leaves them out, since ValidateIndex refuses them in a version 1 index.
-var libraryIndexV2Fields = map[string]bool{"Plugins": true, "Authors": true, "Homepage": true, "Icon": true, "Screenshots": true}
+var libraryIndexV2Fields = map[string]bool{"Plugins": true, "Publishers": true, "Authors": true, "Homepage": true, "Icon": true, "Screenshots": true, "Publisher": true, "Certificate": true, "Signature": true, "Review": true}
 
 // libraryIndexV1Field maps a library index field as jsonschema.YAMLField does, skipping the fields version 2 added.
 func libraryIndexV1Field(f reflect.StructField) jsonschema.Field {

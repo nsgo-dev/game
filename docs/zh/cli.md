@@ -681,9 +681,12 @@ go tool game library list tiles
 go tool game library install dungeon-tiles
 go tool game library remove dungeon-tiles
 go tool game library digest library/packs/dungeon-tiles
+go tool game library keygen -publisher example -out keys
+go tool game library -index library sign -key keys/example.release.key -cert keys/example.release.cert dungeon-tiles
+go tool game library -index library revoke -key keys/example.root.key example 6a3803d5f059902a
 ```
 
-列出库中与给定词匹配的包（`-kind` 只保留一种类型），并显示项目已安装的版本；把包安装到当前目录（或 `-project`）的项目中，写入包的文件，并在 `game.yaml` 中记录它们以及它们新增的自动加载条目和编辑器插件；用新版本覆盖旧版本；移除已安装的包；以及为库索引打印包目录的摘要。除非 `-index` 指定了其他库，否则使用本仓库中的共享库。索引和包的格式、安装可以覆盖和不能覆盖什么，以及如何添加包，见[资源与插件库](library.md)。
+列出库中与给定词匹配的包（`-kind` 只保留一种类型），并显示项目已安装的版本、条目的审核等级和签名通过校验的发布者；校验每个包的签名和发布者的撤销列表，对未签名的包给出警告，`game.yaml` 设置了 `requireSigned: true` 时则拒绝它，然后把包安装到当前目录（或 `-project`）的项目中，写入包的文件，并在 `game.yaml` 中记录它们以及它们新增的自动加载条目和编辑器插件；用新版本覆盖旧版本；移除已安装的包；为库索引打印包目录的摘要；以及供发布者使用的：生成根密钥、发布密钥及其证书（`keygen`，配合 `-publisher`、`-out`、`-root` 和 `-valid`），为本地索引中的条目签名（`sign`，配合 `-key` 和 `-cert`），以及把发布密钥或包摘要加入发布者的撤销列表（`revoke`，配合 `-key`）。除非 `-index` 指定了其他库，否则使用本仓库中的共享库。索引和包的格式、签名与密钥管理、安装可以覆盖和不能覆盖什么，以及如何添加包，见[资源与插件库](library.md)。
 
 ### credits
 

@@ -170,6 +170,7 @@ assets:
 | `tags` | 项目的 [Gameplay 标签注册表](tags.md)：`file` 为项目内以斜杠分隔的 1 版 YAML 标签注册表路径（如 `data/tags.yaml`）。省略时若项目根目录存在 `tags.yaml` 则自动使用。`game check` 会据此检查各玩法 YAML 文件中的标签，移动注册表文件时 `game mv` 也会同步更新 `tags.file`。 |
 | `l10n` | 项目的本地化配置：`assetManifests` 为项目内以斜杠分隔且不重复的 1 版 YAML [本地化资源清单](l10n.md#资源清单)路径列表（如 `l10n/assets.yaml`）。`game check` 会校验每份清单、以错误报告缺失的变体文件，并以警告列出 `CheckMissing` 对照项目字符串表语言发现的缺失变体；`game mv` 会同步更新清单路径及清单内的变体路径；`game index` 会在 `game.index.yaml` 中索引它们。 |
 | `packs` | 从[资源与插件库](library.md)安装的包，每项包含 `name`、`kind`（`asset`、`plugin` 或 `template`）、`packVersion`（不带前导 `v` 的严格语义化版本，如 `1.0.0`）、`sha256` 摘要、写入 `files` 的目录 `dir`、安装时新增的自动加载 `scenes` 和 `resources`，以及包所依赖的 `plugins`（引用 `plugins[].name`），这些条目都必须仍在文件中。`game library` 和编辑器的库面板负责写入它；两个包不能占用同一个文件或自动加载条目，若包引用了未在 `plugins:` 中列出的插件，则会拒绝安装并提示运行 `game plugin add`。 |
+| `requireSigned` | 为 `true` 时拒绝安装发布者未签名的库包；不写时未签名的包会带警告安装。带签名的包无论如何都会校验（见[签名条目](library.md#签名条目)）。 |
 
 `Parse` 会拒绝未知字段、其他版本、多余的 YAML 文档、重复名称、轴读取了却未声明的动作、未被自动加载的主场景、跳出项目目录的路径、属于其他平台的目标、越界的值，以及写入同一文件、覆盖 `game.yaml` 或某个目标读取的文件、或写入其他目标扫描目录的资源目标，并在错误里指明出错的字段。`Encode` 先校验 `File`，再按固定字段顺序输出 2 空格缩进的 YAML，`Parse` 读回后内容不变。手写时可以使用任意 YAML 风格并加注释；`game project fmt` 会把文件改写为规范形式，规范形式不保留注释。
 

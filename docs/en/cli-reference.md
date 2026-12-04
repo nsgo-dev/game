@@ -496,18 +496,24 @@ go tool game index [flags] [dir]
 
 ## game library
 
-Find asset, editor plugin and template packs and Go plugins in a library, install packs into a project, remove them, or print a pack's digest for the library's index.
+Find asset, editor plugin and template packs and Go plugins in a library, install packs into a project, remove them, print a pack's digest for the library's index, or make publisher keys, sign entries and revoke releases.
 
 ```sh
-go tool game library [flags] list [words] | install <pack>... | remove <pack>... | digest <pack-dir>
+go tool game library [flags] list [words] | install <pack>... | remove <pack>... | digest <pack-dir> | keygen -publisher <id> | sign -key <file> -cert <file> <pack>... | revoke -key <file> <publisher> <key-id-or-digest>...
 ```
 
 | Flag | Default | Description |
 | --- | --- | --- |
+| `-cert string` |  | sign: the release key's certificate file |
 | `-dir string` |  | install the pack into this directory of the project instead of the one it is installed in or its manifest names (one pack at a time) |
 | `-index string` | `https://raw.githubusercontent.com/nsgo-dev/game/main/library/index.yaml` | the library's index: an https URL, an index file, or a directory holding index.yaml |
+| `-key string` |  | sign: the release key file; revoke: the root key file |
 | `-kind string` |  | list only packs of this kind, without Go plugins: asset, plugin, template |
+| `-out string` | `.` | keygen: the directory to write the key files to |
 | `-project string` | `.` | the project directory holding game.yaml, which install and remove change and list marks installed packs from |
+| `-publisher string` |  | keygen: the publisher's ID, which the index lists under publishers and names the key files |
+| `-root string` |  | keygen: certify a new release key with this existing root key file instead of making a new root |
+| `-valid duration` | `17520h0m0s` | keygen: how long the release key may sign entries, from now |
 
 ## game credits
 

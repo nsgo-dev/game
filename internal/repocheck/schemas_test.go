@@ -110,6 +110,7 @@ var programWrittenDocs = map[string]string{
 	"tooling/bench":                     programWrittenFile,
 	"tooling/gamedebug#movie":           programWrittenFile,
 	"tooling/genjob":                    programWrittenFile,
+	"tooling/library#trust":             programWrittenFile,
 	"tooling/playtest#report":           programWrittenFile,
 	"tooling/storecapture":              programWrittenFile,
 	"undo":                              programWrittenFile,

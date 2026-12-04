@@ -40,10 +40,12 @@ go tool game library remove dungeon-tiles
 `list` 列出名称、描述或标签包含所有给定词的包，并显示当前目录（或 `-project` 指定目录）中的项目已安装的版本：
 
 ```text
-PACK             KIND   VERSION  INSTALLED  DESCRIPTION
-cc0-adventurers  asset  1.1.0    -          Two CC0 rigged low-poly glTF characters sharing a 12-clip animation inventory and locomotion graph.
-dungeon-tiles    asset  1.0.0    -          A 16x16 stone floor tile and brick wall tile with a TexturePacker atlas.
+PACK             KIND   VERSION  INSTALLED  REVIEW     PUBLISHER  DESCRIPTION
+cc0-adventurers  asset  1.1.0    -          community  -          Two CC0 rigged low-poly glTF characters sharing a 12-clip animation inventory and locomotion graph.
+dungeon-tiles    asset  1.0.0    -          community  -          A 16x16 stone floor tile and brick wall tile with a TexturePacker atlas.
 ```
+
+`REVIEW` 是条目的审核等级，`PUBLISHER` 是签名通过校验的发布者；未签名的条目显示 `-`，会被拒绝的条目显示 `revoked` 或 `invalid`（见[签名条目](#签名条目)）。已安装的包若被发布者撤销，版本后会显示 `(revoked)` 并给出警告。
 
 不带 `-kind` 时，`list` 接着列出索引中名称、模块、描述或标签包含所有给定词的 Go 插件，并对 `game.yaml` 的 `plugins:` 中列出的插件显示项目 `go.mod` 要求的版本：
 
@@ -54,7 +56,7 @@ healthkit  example.com/healthkit  1.2.0    -          Health component, ward pan
 
 插件的代码留在它自己的 Go 模块中：用 `go tool game plugin add example.com/healthkit` 添加（见[插件](plugins.md)），索引只负责让人找到它。
 
-`install` 获取每个指定的包，按索引校验后安装到项目中；`-dir` 把包的文件放到项目里另一个目录，而不是包清单指定的目录；之后再次安装该包以更新它时，除非 `-dir` 指定了别的目录，否则仍保留在这个目录中。动画图以项目根目录起的路径指定模型，所以当包里的 `*.animgraph.yaml` 指向包自带的模型、而 `-dir` 把包放到别处时，安装会把这个 `model:` 路径改写到新目录。`remove` 把已安装的包移除。除非 `-index` 指定了其他库，否则使用本仓库 [`library`](https://github.com/nsgo-dev/game/tree/main/library) 目录中的共享库：`-index` 可以是索引文件的 https URL、索引文件，或包含 `index.yaml` 的目录。
+`install` 校验每个指定包的签名，获取它，按索引校验后安装到项目中；`-dir` 把包的文件放到项目里另一个目录，而不是包清单指定的目录；之后再次安装该包以更新它时，除非 `-dir` 指定了别的目录，否则仍保留在这个目录中。动画图以项目根目录起的路径指定模型，所以当包里的 `*.animgraph.yaml` 指向包自带的模型、而 `-dir` 把包放到别处时，安装会把这个 `model:` 路径改写到新目录。`remove` 把已安装的包移除。除非 `-index` 指定了其他库，否则使用本仓库 [`library`](https://github.com/nsgo-dev/game/tree/main/library) 目录中的共享库：`-index` 可以是索引文件的 https URL、索引文件，或包含 `index.yaml` 的目录。
 
 共享库中有两个包。`dungeon-tiles` 是一套 2D 图块。`cc0-adventurers` 为 3D 模板提供两个 CC0-1.0 蒙皮低模角色 `knight.gltf` 和 `mage.gltf`，共用一副 12 块骨骼的人形骨架（`Hips`、`Spine`、`Chest`、`Head`、`LeftUpperArm`、`LeftLowerArm`、`RightUpperArm`、`RightLowerArm`、`LeftUpperLeg`、`LeftLowerLeg`、`RightUpperLeg`、`RightLowerLeg`）以及 `Attack`、`AttackHeavy`、`Block`、`Death`、`Defeat`、`Dodge`、`Hit`、`Idle`、`Jump`、`Run`、`Victory` 和 `Walk` 十二个片段。每个模型都配有 `*.gltf.import.yaml` 附属文件记录 CC0-1.0 署名和逐片段导入设置，`adventurer.animgraph.yaml` 把这十二个片段接成带 `Spine` 遮罩单次攻击层的移动状态机。包内的 [`README.md`](https://github.com/nsgo-dev/game/tree/main/library/packs/cc0-adventurers/README.md) 列出每个模型的网格、皮肤、骨骼数、三角形数和片段时长；它由 `go run ./tools/clipinventory` 从模型生成，过期时 CI（`-check`）和 tools 模块的测试会失败。
 
@@ -92,7 +94,7 @@ packs:
 
 ## 在编辑器中
 
-`go tool game editor -library <索引> <项目>` 会在资源浏览器旁显示库面板，列出库中每个包的类型、版本、描述以及打开的项目已安装的版本。Install（安装）、Update（更新）和 Remove（移除）与命令行的作用相同，之后会保存 `game.yaml`，因此项目有未保存的修改时会被拒绝，请先保存或撤销这些修改。安装写入的文件无法通过撤销历史恢复，所以安装后会清空撤销历史，与打开项目时一样。从 https 库获取包时不会阻塞编辑器；包到达之前面板的按钮不可用，打开另一个项目会取消这次获取。在 Go 中，把 `Editor.Library` 设为 `*library.Library`，并调用 `Editor.InstallPack` 和 `Editor.RemovePack`。
+`go tool game editor -library <索引> <项目>` 会在资源浏览器旁显示库面板，列出库中每个包的类型、版本、描述以及打开的项目已安装的版本。Install（安装）、Update（更新）和 Remove（移除）与命令行的作用相同（包括签名校验），之后会保存 `game.yaml`，因此项目有未保存的修改时会被拒绝，请先保存或撤销这些修改。安装写入的文件无法通过撤销历史恢复，所以安装后会清空撤销历史，与打开项目时一样。从 https 库获取包时不会阻塞编辑器；包到达之前面板的按钮不可用，打开另一个项目会取消这次获取。在 Go 中，把 `Editor.Library` 设为 `*library.Library`，并调用 `Editor.InstallPack` 和 `Editor.RemovePack`。
 
 ## 索引
 
@@ -123,7 +125,7 @@ plugins:
     manifestSHA256: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
 ```
 
-`version` 为 `1` 或 `2`。版本 2 增加了 `plugins` 列表，以及包可选的 `authors`、`homepage`、`icon` 和 `screenshots`；版本 1 的索引使用它们会被拒绝。`library.ParseIndex` 两个版本都能读取，`EncodeIndex` 按读入时的版本写回索引。
+`version` 为 `1` 或 `2`。版本 2 增加了 `plugins` 列表、包可选的 `authors`、`homepage`、`icon` 和 `screenshots`，以及[签名条目](#签名条目)的 `publishers` 列表和签名字段；版本 1 的索引使用它们会被拒绝。`library.ParseIndex` 两个版本都能读取，`EncodeIndex` 按读入时的版本写回索引。
 
 `packs` 的每一项：
 
@@ -152,7 +154,63 @@ plugins:
 | `engine` | 插件在 `version` 版本的 `plugin.yaml` 中对 `github.com/nsgo-dev/game` 的版本约束，例如 `>=0.4.0 <0.5.0`。 |
 | `manifestSHA256` | 插件在 `version` 版本的 `plugin.yaml` 的 SHA-256，小写十六进制。 |
 
-`library.ParseIndex` 拒绝未知字段、其他版本和重复名称，`EncodeIndex` 写出 `ParseIndex` 读回后不变的格式。获取到的包如果清单中的名称、类型或版本与索引条目不同，或摘要与 `sha256` 不同，会被拒绝。
+`library.ParseIndex` 拒绝未知字段、其他版本和重复名称，`EncodeIndex` 按读入时的版本写出 `ParseIndex` 读回后不变的格式。获取到的包如果清单中的名称、类型或版本与索引条目不同，或摘要与 `sha256` 不同，会被拒绝。
+
+## 签名条目
+
+摘要只能证明包的字节与索引条目一致，不能证明条目是谁写的。在版本 2 的索引中，发布者为自己的条目签名，并能在发布后撤回某个版本：
+
+```yaml
+version: 2
+publishers:
+  - id: example
+    root: ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=
+    revocations: eyJib2R5Ijoi...
+packs:
+  - name: dungeon-tiles
+    # ……版本 1 的字段……
+    publisher: example
+    certificate: eyJib2R5Ijoi...
+    signature: eyJib2R5Ijoi...
+    review: community
+```
+
+| 字段 | 内容 |
+| --- | --- |
+| `publishers[].id` | 发布者名称，写法与包名相同；在索引中唯一。 |
+| `publishers[].root` | 发布者的根公钥，`ed25519:` 加上其 base64。 |
+| `publishers[].revocations` | 发布者最新的撤销列表，由根密钥签名：不得安装的发布密钥和包摘要，以及一个序号。 |
+| `publisher` | 为条目签名的发布者，须列在 `publishers` 中。 |
+| `certificate` | 根密钥为签名所用发布密钥出具的证书，限定该密钥可以签名的时间段。 |
+| `signature` | 发布密钥对条目的发布者、名称、类型、版本和摘要的签名。 |
+| `review` | `official`、`reviewed` 或 `community`。只有官方索引（`game library` 默认读取的那个）可以把条目标为 `official` 或 `reviewed`；其他索引的条目不论写了什么都显示为 `community`。 |
+
+`publisher`、`certificate` 和 `signature` 要么都设置，要么都不写。签名覆盖决定安装哪些字节的内容，即发布者、名称、类型、版本和摘要；它不覆盖条目的描述、标签、许可证、作者、主页、图标和截图，也不覆盖索引的 `plugins` 列表，因此能修改索引的人仍可改动这些内容而不破坏签名。证书、签名和撤销列表都是 [NSGo 包签名](https://github.com/nsgo-dev/nsgo/tree/main/tsx/pkg)的文档，经 base64 编码，使索引仍是文本：使用同样的 Ed25519 根密钥和发布密钥，但各有专属的签名上下文，彼此之间、以及与 NSGo 包之间都不能互相冒充。
+
+无论从命令行还是编辑器安装，带签名的条目在以下情况会被拒绝：
+
+- 证书不是由其发布者的根密钥签发，或签名不是证书所指发布密钥做出的，或签名针对的是另一个条目、签名时间不在证书有效期内；
+- 发布者的撤销列表包含其发布密钥或其摘要；
+- 发布者的撤销列表比项目之前见过的更旧，或者见过之后又消失了。项目在 `.game/library-trust.yaml` 中记住每个根密钥见过的最新列表，因此对见过新列表的检出，索引重放旧列表也无法撤销一次撤销。
+
+未签名的条目会带警告安装，除非项目的 `game.yaml` 设置了 `requireSigned: true`，此时会被拒绝。
+
+### 发布签名条目
+
+```sh
+go tool game library keygen -publisher example -out keys
+go tool game library -index library sign -key keys/example.release.key -cert keys/example.release.cert dungeon-tiles
+go tool game library -index library revoke -key keys/example.root.key example 6a3803d5f059902a
+```
+
+`keygen` 写出三个文件，并打印要加入索引的 `publishers` 条目：根密钥 `example.root.key`、发布密钥 `example.release.key`，以及根密钥为它出具的证书 `example.release.cert`，有效期两年或由 `-valid` 指定。`-root` 用已有的根密钥为新的发布密钥出证，而不新建根密钥，用于轮换发布密钥。`sign` 用发布密钥为本地索引中指定的条目签名，先确认签名能按索引列出的发布者通过校验，再把索引按版本 2 写回。`revoke` 把发布密钥 ID（16 位十六进制）和包摘要（64 位）加入发布者的撤销列表，用根密钥以下一个序号签名，并写回索引。
+
+不要把密钥放进仓库：
+
+- 根密钥离线保存在不做构建和发布的机器或硬件加密的存储上，并做好备份：只有它能为新的发布密钥出证、撤销任何东西。丢失后只能换一个新的根密钥发布，每个项目都要重新信任它。
+- 发布密钥放在发布发生的地方，例如 CI 的密钥（secret），并在证书到期前用 `keygen -root` 轮换。
+- 发布密钥泄露时，用根密钥撤销它的 ID，再换新的密钥重新签名；它签过的条目将无法再安装。某个版本有问题或含恶意内容时，撤销它的摘要。
+- 密钥文件是以 `ed25519-secret:` 开头的文本；`keygen` 写出的文件只有所有者可读，索引也会拒绝误贴到公钥位置的私钥。
 
 ## 包
 
@@ -195,4 +253,4 @@ autoload:
 
 ## 在 Go 中使用
 
-`library.Open(ctx, location)` 读取索引，`Library.Fetch(ctx, name)` 获取并校验包；`Index.Search(kind, query)` 查找包，`Index.SearchPlugins(query)` 查找插件，`Index.Find` 和 `Index.FindPlugin` 按名称查找一项。`library.Install(projectDir, pack, dir)` 和 `library.Remove(projectDir, name)` 修改项目目录。`PlanInstall` 和 `PlanRemove` 根据 `fs.FS` 和 `project.File` 计算同样的改动而不写入，`Change.Apply` 负责写入。
+`library.Open(ctx, location)` 读取索引，`Library.Fetch(ctx, name)` 获取并校验包；`Index.Search(kind, query)` 查找包，`Index.SearchPlugins(query)` 查找插件，`Index.Find` 和 `Index.FindPlugin` 按名称查找一项。`library.Install(projectDir, pack, dir)` 和 `library.Remove(projectDir, name)` 修改项目目录。`PlanInstall` 和 `PlanRemove` 根据 `fs.FS` 和 `project.File` 计算同样的改动而不写入，`Change.Apply` 负责写入。`Library.Verify(name, state, requireSigned)` 依据 `TrustState` 校验条目的签名和撤销情况，`Library.VerifyInProject` 对项目目录做同样的校验，从其 `game.yaml` 读取 `requireSigned` 并维护其 `.game/library-trust.yaml`；`GenerateKey`、`Certify`、`SignEntry` 和 `Revoke` 生成 `keygen`、`sign` 和 `revoke` 命令写出的内容。

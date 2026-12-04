@@ -40,10 +40,12 @@ go tool game library remove dungeon-tiles
 `list` prints the packs whose name, description or tags hold every word given, with the version the project in the working directory (or `-project`) has installed:
 
 ```text
-PACK             KIND   VERSION  INSTALLED  DESCRIPTION
-cc0-adventurers  asset  1.1.0    -          Two CC0 rigged low-poly glTF characters sharing a 12-clip animation inventory and locomotion graph.
-dungeon-tiles    asset  1.0.0    -          A 16x16 stone floor tile and brick wall tile with a TexturePacker atlas.
+PACK             KIND   VERSION  INSTALLED  REVIEW     PUBLISHER  DESCRIPTION
+cc0-adventurers  asset  1.1.0    -          community  -          Two CC0 rigged low-poly glTF characters sharing a 12-clip animation inventory and locomotion graph.
+dungeon-tiles    asset  1.0.0    -          community  -          A 16x16 stone floor tile and brick wall tile with a TexturePacker atlas.
 ```
+
+`REVIEW` is the entry's review tier and `PUBLISHER` the publisher whose signature verified, `-` for an unsigned entry, or `revoked` or `invalid` for one that would be refused ([Signed entries](#signed-entries)). An installed pack its publisher revoked shows `(revoked)` after its version, with a warning.
 
 Without `-kind`, `list` then shows the Go plugins the index lists whose name, module, description or tags hold every word, with the version the project's `go.mod` requires of each one `game.yaml` lists under `plugins:`:
 
@@ -54,7 +56,7 @@ healthkit  example.com/healthkit  1.2.0    -          Health component, ward pan
 
 A plugin's code stays in its Go module: `go tool game plugin add example.com/healthkit` adds it (see [Plugins](plugins.md)), and the index only helps you find it.
 
-`install` fetches each pack named, checks it against the index and installs it into the project; `-dir` puts a pack's files in another directory of the project than the one its manifest names; installing the pack again later, to update it, keeps it in that directory unless `-dir` names another. An animation graph names its model by a path from the project root, so when a pack's `*.animgraph.yaml` names one of the pack's own models and `-dir` moves the pack, the install rewrites that `model:` path to the new directory. `remove` takes an installed pack out again. The library is the shared one in this repository's [`library`](https://github.com/nsgo-dev/game/tree/main/library) directory unless `-index` names another: an https URL of an index file, an index file, or a directory holding `index.yaml`.
+`install` verifies each pack's signature, fetches it, checks it against the index and installs it into the project; `-dir` puts a pack's files in another directory of the project than the one its manifest names; installing the pack again later, to update it, keeps it in that directory unless `-dir` names another. An animation graph names its model by a path from the project root, so when a pack's `*.animgraph.yaml` names one of the pack's own models and `-dir` moves the pack, the install rewrites that `model:` path to the new directory. `remove` takes an installed pack out again. The library is the shared one in this repository's [`library`](https://github.com/nsgo-dev/game/tree/main/library) directory unless `-index` names another: an https URL of an index file, an index file, or a directory holding `index.yaml`.
 
 The shared library holds two packs. `dungeon-tiles` is a 2D tile set. `cc0-adventurers` holds two CC0-1.0 rigged low-poly characters for the 3D templates, `knight.gltf` and `mage.gltf`, sharing a 12-bone humanoid skeleton (`Hips`, `Spine`, `Chest`, `Head`, `LeftUpperArm`, `LeftLowerArm`, `RightUpperArm`, `RightLowerArm`, `LeftUpperLeg`, `LeftLowerLeg`, `RightUpperLeg`, `RightLowerLeg`) and the twelve clips `Attack`, `AttackHeavy`, `Block`, `Death`, `Defeat`, `Dodge`, `Hit`, `Idle`, `Jump`, `Run`, `Victory` and `Walk`. Each model ships with a `*.gltf.import.yaml` sidecar holding its CC0-1.0 credit and per-clip import settings, and `adventurer.animgraph.yaml` wires all twelve clips into a locomotion state machine with `Spine`-masked one-shot attacks. The pack's [`README.md`](https://github.com/nsgo-dev/game/tree/main/library/packs/cc0-adventurers/README.md) lists each model's meshes, skins, bones, triangles and clip durations; `go run ./tools/clipinventory` generates it from the models, and CI (`-check`) and the tools module's tests fail when it is stale.
 
@@ -92,7 +94,7 @@ Installing a pack the project already has updates it, in the directory the insta
 
 ## In the editor
 
-`go tool game editor -library <index> <project>` shows a library panel beside the asset browser listing every pack in the library with its kind, version and description and the version the open project has installed. Install, Update and Remove do what the command does and then save `game.yaml`, so they are refused while the project has unsaved edits; save or undo them first. Installing writes files the undo history cannot take back, so it empties the history, as opening a project does. A pack from a library over https is fetched without blocking the editor; the panel's buttons wait until it arrives, and opening another project cancels the fetch. In Go, set `Editor.Library` to a `*library.Library` and call `Editor.InstallPack` and `Editor.RemovePack`.
+`go tool game editor -library <index> <project>` shows a library panel beside the asset browser listing every pack in the library with its kind, version and description and the version the open project has installed. Install, Update and Remove do what the command does, signature checks included, and then save `game.yaml`, so they are refused while the project has unsaved edits; save or undo them first. Installing writes files the undo history cannot take back, so it empties the history, as opening a project does. A pack from a library over https is fetched without blocking the editor; the panel's buttons wait until it arrives, and opening another project cancels the fetch. In Go, set `Editor.Library` to a `*library.Library` and call `Editor.InstallPack` and `Editor.RemovePack`.
 
 ## The index
 
@@ -123,7 +125,7 @@ plugins:
     manifestSHA256: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
 ```
 
-`version` is `1` or `2`. Version 2 adds the `plugins` list and the optional `authors`, `homepage`, `icon` and `screenshots` of a pack; a version 1 index that uses them is refused. `library.ParseIndex` reads both, and `EncodeIndex` writes an index back in the version it was read with.
+`version` is `1` or `2`. Version 2 adds the `plugins` list, the optional `authors`, `homepage`, `icon` and `screenshots` of a pack, and the `publishers` list and signature fields of [signed entries](#signed-entries); a version 1 index that uses them is refused. `library.ParseIndex` reads both, and `EncodeIndex` writes an index back in the version it was read with.
 
 Each entry of `packs`:
 
@@ -152,7 +154,63 @@ Each entry of `plugins` describes a Go plugin whose code stays in its author's m
 | `engine` | The constraint on `github.com/nsgo-dev/game` that the plugin's `plugin.yaml` states at `version`, such as `>=0.4.0 <0.5.0`. |
 | `manifestSHA256` | The SHA-256 of the plugin's `plugin.yaml` at `version`, in lower-case hexadecimal. |
 
-`library.ParseIndex` refuses unknown fields, other versions and duplicate names, and `EncodeIndex` writes the form `ParseIndex` reads back unchanged. A fetched pack whose manifest's name, kind or version differs from its entry, or whose digest differs from `sha256`, is refused.
+`library.ParseIndex` refuses unknown fields, other versions and duplicate names, and `EncodeIndex` writes the form `ParseIndex` reads back unchanged, in the version it read. A fetched pack whose manifest's name, kind or version differs from its entry, or whose digest differs from `sha256`, is refused.
+
+## Signed entries
+
+A digest proves a pack's bytes match its index entry, not who wrote the entry. In a version 2 index a publisher signs its entries, and can withdraw a release after publishing it:
+
+```yaml
+version: 2
+publishers:
+  - id: example
+    root: ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=
+    revocations: eyJib2R5Ijoi...
+packs:
+  - name: dungeon-tiles
+    # ... the version 1 fields ...
+    publisher: example
+    certificate: eyJib2R5Ijoi...
+    signature: eyJib2R5Ijoi...
+    review: community
+```
+
+| Field | What it holds |
+| --- | --- |
+| `publishers[].id` | The publisher's name, written as a pack name is; unique in the index. |
+| `publishers[].root` | The publisher's root public key, `ed25519:` and its base64. |
+| `publishers[].revocations` | The publisher's newest revocation list, signed by its root: the release keys and pack digests that must not install, and a sequence number. |
+| `publisher` | The publisher that signed the entry, listed under `publishers`. |
+| `certificate` | The root's certificate for the release key that signed the entry, which bounds when the key may sign. |
+| `signature` | The release key's signature over the entry's publisher, name, kind, version and digest. |
+| `review` | `official`, `reviewed` or `community`. Only the official index, the one `game library` reads by default, may mark entries `official` or `reviewed`; entries of every other index show as `community` whatever they say. |
+
+`publisher`, `certificate` and `signature` are all set or all left out. The signature covers what decides which bytes install, the publisher, name, kind, version and digest; it does not cover the entry's description, tags, license, authors, homepage, icon or screenshots, nor the index's `plugins` list, so whoever can change the index can still change those without breaking the signature. The certificate, signature and revocation list are [NSGo package signing](https://github.com/nsgo-dev/nsgo/tree/main/tsx/pkg) documents, base64-encoded so the index stays text: the same Ed25519 root and release keys, in signing contexts of their own so none of them passes for another or for an NSGo package.
+
+Installing, from the command or the editor, checks a signed entry and refuses it when:
+
+- its certificate is not signed by its publisher's root, or its signature is not by the release key the certificate names, or covers another entry or a time outside the certificate;
+- its publisher's revocation list names its release key or its digest;
+- its publisher's revocation list is older than one the project saw before, or gone after one was seen. The project remembers the newest list of each root in `.game/library-trust.yaml`, so an index replaying an old list cannot undo a revocation for a checkout that saw the newer one.
+
+An unsigned entry installs with a warning, unless the project's `game.yaml` sets `requireSigned: true`, which refuses it.
+
+### Publishing signed entries
+
+```sh
+go tool game library keygen -publisher example -out keys
+go tool game library -index library sign -key keys/example.release.key -cert keys/example.release.cert dungeon-tiles
+go tool game library -index library revoke -key keys/example.root.key example 6a3803d5f059902a
+```
+
+`keygen` writes three files and prints the `publishers` entry to add to the index: `example.root.key`, the root key; `example.release.key`, a release key; and `example.release.cert`, the root's certificate for it, valid for two years or for `-valid`. `-root` certifies a new release key with an existing root instead of making one, to rotate release keys. `sign` signs the named entries of a local index with the release key and writes the index back as version 2, after checking the signatures verify against the publisher it lists. `revoke` adds release key IDs (16 hexadecimal digits) and pack digests (64) to the publisher's revocation list, signs it with the root key under the next sequence number, and writes the index back.
+
+Keep the keys out of the repository:
+
+- Keep the root key offline, on a machine or a hardware-encrypted drive that does not build or publish, and back it up: it is the only way to certify new release keys and to revoke anything. Losing it means publishing under a new root that every project must take on trust again.
+- Keep the release key where publishing happens, such as a CI secret, and rotate it with `keygen -root` before its certificate ends.
+- When a release key leaks, revoke its ID with the root key and sign again with a new one; entries it signed stop installing. When a release is broken or malicious, revoke its digest.
+- Key files are text starting with `ed25519-secret:`; `keygen` writes them readable only by their owner, and the index refuses one pasted where a public key belongs.
 
 ## A pack
 
@@ -195,4 +253,4 @@ A team can keep a library of its own anywhere it can serve files over https, or 
 
 ## In Go
 
-`library.Open(ctx, location)` reads an index and `Library.Fetch(ctx, name)` fetches and checks a pack; `Index.Search(kind, query)` finds packs and `Index.SearchPlugins(query)` plugins, and `Index.Find` and `Index.FindPlugin` look one up by name. `library.Install(projectDir, pack, dir)` and `library.Remove(projectDir, name)` change a project directory. `PlanInstall` and `PlanRemove` work out the same change without writing, from an `fs.FS` and a `project.File`, and `Change.Apply` writes it.
+`library.Open(ctx, location)` reads an index and `Library.Fetch(ctx, name)` fetches and checks a pack; `Index.Search(kind, query)` finds packs and `Index.SearchPlugins(query)` plugins, and `Index.Find` and `Index.FindPlugin` look one up by name. `library.Install(projectDir, pack, dir)` and `library.Remove(projectDir, name)` change a project directory. `PlanInstall` and `PlanRemove` work out the same change without writing, from an `fs.FS` and a `project.File`, and `Change.Apply` writes it. `Library.Verify(name, state, requireSigned)` checks an entry's signature and revocations against a `TrustState`, and `Library.VerifyInProject` does so for a project directory, reading `requireSigned` from its `game.yaml` and keeping its `.game/library-trust.yaml`; `GenerateKey`, `Certify`, `SignEntry` and `Revoke` make what the `keygen`, `sign` and `revoke` verbs write.

@@ -51,7 +51,7 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | Skeletal rig, version 1 | `https://nsgo.games/schemas/skeletal.v1.json` | `*.skel.yaml`, read by `skeletal.Load` ([skeletal](skeletal.md)) |
 | Library pack manifest, version 1 | `https://nsgo.games/schemas/pack.v1.json` | `pack.yaml` at the root of an asset or plugin pack, read by `library.ParseManifest` ([library](library.md)) |
 | Library index, version 1 | `https://nsgo.games/schemas/library.v1.json` | `index.yaml` at the root of a pack library, read by `library.ParseIndex` ([library](library.md)) |
-| Library index, version 2 | `https://nsgo.games/schemas/library.v2.json` | `index.yaml` with a `plugins` list of Go plugins and optional authors, homepage, icon and screenshots on packs, read by `library.ParseIndex` ([library](library.md)) |
+| Library index, version 2 | `https://nsgo.games/schemas/library.v2.json` | `index.yaml` with a `plugins` list of Go plugins, optional authors, homepage, icon and screenshots on packs, and publishers with signed entries, read by `library.ParseIndex` ([library](library.md)) |
 | Stats file, version 1 | `https://nsgo.games/schemas/stats.v1.json` | a game's stats YAML with a flat `immuneTo` tag list, read by `stats.Parse` ([stats](stats.md)) |
 | Stats file, version 2 | `https://nsgo.games/schemas/stats.v2.json` | a stats YAML with gameplay effect fields such as `tags`, `require`, `ongoing` and `stacking`, read by `stats.Parse` ([stats](stats.md)) |
 | Item catalog, version 1 | `https://nsgo.games/schemas/inventory.v1.json` | an items-only catalog, read by `inventory.Parse` ([inventory](inventory.md)) |
@@ -81,7 +81,7 @@ version: 1
 name: Cave Room
 ```
 
-The comment is read by the YAML language server (`yaml-language-server`) that VS Code's YAML extension (`redhat.vscode-yaml`) runs, as do Neovim, Helix and Zed when set up with it, so the file validates with nothing else to set up. `Parse` ignores it like any other comment. Every encoder whose format has a published schema writes the same kind of line, naming the schema of the document's own version: `importsettings.Encode` writes `import.v1.json`, `modding.EncodeManifest` writes `mod.v1.json` or `mod.v2.json`, `resource.Encode` writes `resource.v1.json` for a built-in kind, `quest.Encode` writes `quest.v1.json` or `quest.v2.json`, `inventory.Catalog.Encode` writes `inventory.v1.json` or `inventory.v2.json`, and `stats.Encode` writes `stats.v1.json` or `stats.v2.json`.
+The comment is read by the YAML language server (`yaml-language-server`) that VS Code's YAML extension (`redhat.vscode-yaml`) runs, as do Neovim, Helix and Zed when set up with it, so the file validates with nothing else to set up. `Parse` ignores it like any other comment. Every encoder whose format has a published schema writes the same kind of line, naming the schema of the document's own version: `importsettings.Encode` writes `import.v1.json`, `modding.EncodeManifest` writes `mod.v1.json` or `mod.v2.json`, `resource.Encode` writes `resource.v1.json` for a built-in kind, `quest.Encode` writes `quest.v1.json` or `quest.v2.json`, `inventory.Catalog.Encode` writes `inventory.v1.json` or `inventory.v2.json`, `stats.Encode` writes `stats.v1.json` or `stats.v2.json`, and `library.EncodeIndex` writes `library.v1.json` or `library.v2.json`.
 
 For files without the comment, map a pattern to the schema in the editor's settings instead, such as VS Code's `.vscode/settings.json`:
 

@@ -84,6 +84,8 @@ type File struct {
 	EOS *EOS `yaml:"eos,omitempty"`
 	// Packs records the library packs installed into the project, in the order they were first installed: the files each wrote and the autoload entries and editor plugins each added, so that a later install of the pack can update it and a removal can undo it (see the tooling/library package). nil records none.
 	Packs []Pack `yaml:"packs,omitempty"`
+	// RequireSigned refuses to install a library entry its publisher has not signed (see the tooling/library package). Without it an unsigned entry installs with a warning; a signed entry is verified, and refused when its signature does not verify or its publisher revoked it, either way.
+	RequireSigned bool `yaml:"requireSigned,omitempty"`
 	// Overrides maps feature tags (built-in platform/build features such as mobile, desktop, web, debug, release, or custom preset features) to partial game.yaml sections merged over the base settings by File.For in feature order.
 	Overrides map[string]Override `yaml:"overrides,omitempty"`
 }
