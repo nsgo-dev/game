@@ -104,23 +104,29 @@ function checkPlugin(value: unknown, at: string): LibraryPlugin {
 
 // metadata checks what packs and plugins share for a listing: tags, authors, homepage, icon and screenshots.
 function metadata(e: Record<string, unknown>, at: string): Pick<LibraryPack, 'tags' | 'authors' | 'homepage' | 'icon' | 'screenshots'> {
+  // Each value is checked and then compared with the ones before it, as ValidateIndex does, so a list with several faults names the same index in both.
   const tags = strings(e, 'tags', at)
+  const seenTags = new Set<string>()
   tags.forEach((tag, i) => {
-    if (tag === '' || /[\s\p{Cc}\p{Lu}]/u.test(tag)) throw new Error(`${at}.tags[${i}]: tag ${JSON.stringify(tag)} must be a lower-case word without spaces`)
+    if (tag === '' || GO_SPACE.test(tag) || /[\p{Cc}\p{Lu}]/u.test(tag)) throw new Error(`${at}.tags[${i}]: tag ${JSON.stringify(tag)} must be a lower-case word without spaces`)
+    once(seenTags, tag, `${at}.tags[${i}]`, 'tag')
   })
-  unique(tags, (i) => `${at}.tags[${i}]`, 'tag')
   const authors = strings(e, 'authors', at)
-  authors.forEach((author, i) => checkLine(author, `${at}.authors[${i}]`))
-  unique(authors, (i) => `${at}.authors[${i}]`, 'author')
+  const seenAuthors = new Set<string>()
+  authors.forEach((author, i) => {
+    checkLine(author, `${at}.authors[${i}]`)
+    once(seenAuthors, author, `${at}.authors[${i}]`, 'author')
+  })
   const homepage = optionalText(e, 'homepage', at)
   if (homepage !== undefined && !isUrl(homepage, ['http:', 'https:'])) throw new Error(`${at}.homepage: ${JSON.stringify(homepage)} must be an http or https URL with a host and without credentials`)
   const icon = optionalText(e, 'icon', at)
   if (icon !== undefined && !isImageUrl(icon)) throw new Error(`${at}.icon: ${JSON.stringify(icon)} must be an https URL without credentials or fragment`)
   const screenshots = strings(e, 'screenshots', at)
+  const seenShots = new Set<string>()
   screenshots.forEach((shot, i) => {
     if (!isImageUrl(shot)) throw new Error(`${at}.screenshots[${i}]: ${JSON.stringify(shot)} must be an https URL without credentials or fragment`)
+    once(seenShots, shot, `${at}.screenshots[${i}]`, 'screenshot')
   })
-  unique(screenshots, (i) => `${at}.screenshots[${i}]`, 'screenshot')
   return { tags, authors, ...(homepage !== undefined ? { homepage } : {}), ...(icon !== undefined ? { icon } : {}), screenshots }
 }
 
@@ -167,9 +173,17 @@ function line(e: Record<string, unknown>, field: string, at: string): string {
   return value
 }
 
+// GO_SPACE matches what Go's unicode.IsSpace, and so strings.TrimSpace and strings.Fields, take as space. JavaScript's \s and trim also take U+FEFF, which Go does not.
+const GO_SPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/
+
+// goTrim mirrors Go's strings.TrimSpace.
+function goTrim(s: string): string {
+  return s.replace(new RegExp(`^${GO_SPACE.source}+|${GO_SPACE.source}+$`, 'g'), '')
+}
+
 function checkLine(value: string, at: string) {
   if (value === '') throw new Error(`${at}: is required`)
-  if (value.trim() !== value || /\p{Cc}/u.test(value)) throw new Error(`${at}: ${JSON.stringify(value)} must have no surrounding spaces or control characters`)
+  if (goTrim(value) !== value || /\p{Cc}/u.test(value)) throw new Error(`${at}: ${JSON.stringify(value)} must have no surrounding spaces or control characters`)
 }
 
 // name is a pack's or plugin's name: 1 to 64 lower-case ASCII letters, digits and '-', starting with a letter or digit.
@@ -216,11 +230,11 @@ const CONSTRAINT_OPERATORS = ['>=', '<=', '>', '<', '=', '^', '~']
 
 // constraintError mirrors internal/semver's ParseConstraint: "*" or clauses of an operator and a whole or partial version, separated by spaces or commas. It returns why s is not a constraint, or undefined.
 function constraintError(s: string): string | undefined {
-  const trimmed = s.trim()
+  const trimmed = goTrim(s)
   if (trimmed === '' || trimmed === '*') return undefined
   for (const group of trimmed.split(',')) {
-    if (group.trim() === '') return `invalid constraint ${JSON.stringify(s)}: empty clause`
-    for (const token of group.trim().split(/\s+/)) {
+    if (goTrim(group) === '') return `invalid constraint ${JSON.stringify(s)}: empty clause`
+    for (const token of goTrim(group).split(new RegExp(`${GO_SPACE.source}+`))) {
       if (token === '*') continue
       const op = CONSTRAINT_OPERATORS.find((prefix) => token.startsWith(prefix)) ?? ''
       const rest = token.slice(op.length)
@@ -243,12 +257,10 @@ function sha256(e: Record<string, unknown>, field: string, at: string): string {
   return value
 }
 
-function unique(values: string[], at: (i: number) => string, what: string) {
-  const seen = new Set<string>()
-  values.forEach((value, i) => {
-    if (seen.has(value)) throw new Error(`${at(i)}: ${what} ${JSON.stringify(value)} is listed twice`)
-    seen.add(value)
-  })
+// once refuses a value already in seen, and adds it.
+function once(seen: Set<string>, value: string, at: string, what: string) {
+  if (seen.has(value)) throw new Error(`${at}: ${what} ${JSON.stringify(value)} is listed twice`)
+  seen.add(value)
 }
 
 // isModulePath accepts a Go module path as the plugin manifest's ValidateModulePath does: slash-separated elements of letters, digits and -._~, lower-case in the first, none empty, starting or ending with '.', a name Windows reserves or a Windows short name (a '~' and digits ending the part before the first '.'), and no last element v0, v1 or a major version with a leading zero.

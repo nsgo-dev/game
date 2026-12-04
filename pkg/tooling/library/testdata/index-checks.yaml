@@ -1,4 +1,4 @@
-# Library indexes that ParseIndex (index_checks_test.go) and the website's loader (website/plugins/library.spec.ts) must both accept, when field is empty, or both refuse at field, so the website's checks of library/index.yaml cannot drift from the Go package's. Each refused index differs from an accepted one in one value.
+# Library indexes that ParseIndex (index_checks_test.go) and the website's loader (website/plugins/library.spec.ts) must both accept, when field is empty, or both refuse at field, so the website's checks of library/index.yaml cannot drift from the Go package's. Each refused index differs from an accepted one in one value, except the cases at the end, whose several faults check that both readers name the one ValidateIndex finds first.
 cases:
   - name: a version 1 pack
     index: |
@@ -311,3 +311,44 @@ cases:
       plugins:
         - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
         - {name: other, module: example.com/healthkit, version: 1.0.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a description and a tag holding a byte order mark, which Go does not take as space
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: "\uFEFFD.", tags: ["a\uFEFFb"], license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an engine constraint split by a byte order mark, which Go does not take as space
+    field: plugins[0].engine
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: ">=1.0.0\uFEFF<2", description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a duplicate tag before an upper-case one
+    field: plugins[0].tags[1]
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., tags: [a, a, B], license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a duplicate author before an empty one
+    field: plugins[0].authors[1]
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, authors: [Jane, Jane, ''], manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a duplicate screenshot before an http one
+    field: plugins[0].screenshots[1]
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, screenshots: ['https://example.com/a.png', 'https://example.com/a.png', 'http://example.com/b.png'], manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a version outside the module's major version and an engine that is not a constraint
+    field: plugins[0].version
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 2.0.0, engine: '>=banana', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: version 2 metadata in a version 1 index and an upper-case digest
+    field: packs[0].sha256
+    index: |
+      version: 1
+      packs:
+        - {name: tiles, kind: asset, packVersion: 1.0.0, description: Tiles., license: CC0-1.0, icon: 'https://example.com/i.png', source: packs/tiles, sha256: 9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08}
