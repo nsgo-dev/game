@@ -6,7 +6,7 @@ tool github.com/nsgo-dev/nsgo/cmd/nsgo
 
 require (
 	github.com/nsgo-dev/game v0.0.0
-	github.com/nsgo-dev/nsgo v0.4.1-0.20261201083214-6e65ef6838d3
+	github.com/nsgo-dev/nsgo v0.4.1-nightly.20261201
 )
 
 require (
