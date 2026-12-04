@@ -120,8 +120,17 @@ func TestUDPServerClientFastRetransmit(t *testing.T) {
 	}
 	defer func() { _ = cli.Close() }()
 
-	// Send 6 spaced messages so each leaves in its own datagram; datagram #2 is dropped, #3-#5 trigger fast retransmit well under initial 200ms RTO.
-	start := time.Now()
+	// Hold the client's retransmission timeout at its longest, so no segment sent below falls due within the test; only the three later acknowledgements can then resend the dropped one.
+	cli.mu.Lock()
+	if cli.peer == nil {
+		cli.peer = &udpPeerState{}
+		cli.peer.initPacer(cli.congestion, cli.channels)
+	}
+	lane := cli.peer.pacedLane(ChannelReliableOrdered)
+	lane.stream.minRTO, lane.stream.rto = reliableMaxRTO, reliableMaxRTO
+	cli.mu.Unlock()
+
+	// Send 6 spaced messages so each leaves in its own datagram; datagram #2 is dropped, and #3-#5 trigger its fast retransmit.
 	for i := range 6 {
 		msg := bytes.Repeat([]byte{byte(i)}, 20)
 		if err := cli.Send(srv.LocalID(), ChannelReliableOrdered, msg); err != nil {
@@ -129,8 +138,14 @@ func TestUDPServerClientFastRetransmit(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	// Push every unacknowledged segment's timer out of reach, so a slow run cannot let the timer resend the dropped segment before the acknowledgements do.
+	cli.mu.Lock()
+	for _, seg := range lane.stream.unacked {
+		seg.due = time.Now().Add(time.Hour)
+	}
+	cli.mu.Unlock()
 	var got [][]byte
-	awaitUDPCheck(t, 2*time.Second, "fast retransmit recovery of 6 messages", func() bool {
+	awaitUDPCheck(t, 10*time.Second, "fast retransmit recovery of 6 messages", func() bool {
 		for {
 			pkt, ok := srv.Recv()
 			if !ok {
@@ -140,7 +155,6 @@ func TestUDPServerClientFastRetransmit(t *testing.T) {
 		}
 		return len(got) == 6
 	})
-	elapsed := time.Since(start)
 	if !dropped.Load() {
 		t.Fatal("proxy never saw/dropped reliable datagram #2")
 	}
@@ -148,9 +162,6 @@ func TestUDPServerClientFastRetransmit(t *testing.T) {
 		if got[i][0] != byte(i) {
 			t.Fatalf("got[%d][0] = %d, want %d", i, got[i][0], i)
 		}
-	}
-	if elapsed >= reliableInitialRTO {
-		t.Fatalf("fast retransmit took %v >= initial RTO %v", elapsed, reliableInitialRTO)
 	}
 }
 

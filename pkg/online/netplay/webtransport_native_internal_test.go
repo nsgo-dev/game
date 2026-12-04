@@ -798,10 +798,27 @@ func TestWebTransportFallbackToWebSocket(t *testing.T) {
 		t.Fatalf("fallback pkt = %+v", pkt)
 	}
 
-	// Auth rejection on WebTransport must NOT fall back to WebSocket.
-	clock := newFakeClock()
-	_, wtURL, opts := listenWT(t, tokenAuth(clock, 0, nil), nil)
-	if _, err := DialWebTransportWithFallback(wtURL, wsURL, []byte("forged"), opts); !errors.Is(err, ErrRejected) {
-		t.Fatalf("rejected fallback err = %v, want ErrRejected", err)
+	// Auth rejection on WebTransport must NOT fall back to WebSocket. Both servers refuse the token, as a deployment's would, and count the hellos they verify, so a fallback shows as a hello on the WebSocket server rather than depending on that server's answer.
+	var wtHellos, wsHellos atomic.Int32
+	refuse := func(hellos *atomic.Int32) Auth {
+		return Auth{Verify: func(PeerID, []byte) error {
+			hellos.Add(1)
+			return errors.New("bad token")
+		}}
+	}
+	_, refusingWSURL := listenWS(t, refuse(&wsHellos))
+	_, wtURL, opts := listenWT(t, refuse(&wtHellos), nil)
+	// A dial whose QUIC handshake fails before the server reads its hello is not refused, so falling back is right for it, and it says nothing about refusals: dial again until one reaches the server.
+	for attempt := 1; wtHellos.Load() == 0; attempt++ {
+		if attempt > 3 {
+			t.Fatal("no WebTransport dial reached the server in 3 attempts")
+		}
+		wsHellos.Store(0)
+		if _, err := DialWebTransportWithFallback(wtURL, refusingWSURL, []byte("forged"), opts); !errors.Is(err, ErrRejected) {
+			t.Fatalf("rejected fallback err = %v, want ErrRejected", err)
+		}
+	}
+	if n := wsHellos.Load(); n != 0 {
+		t.Fatalf("WebSocket server verified %d hellos after the WebTransport server refused the token, want no fallback", n)
 	}
 }

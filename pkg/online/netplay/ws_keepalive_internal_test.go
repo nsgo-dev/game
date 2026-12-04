@@ -187,16 +187,21 @@ func TestReadWSFrameAllocatesOnlyWhatArrives(t *testing.T) {
 	frame.Write([]byte{0x82, 127})
 	_ = binary.Write(&frame, binary.BigEndian, uint64(maxWSMessageSize))
 	frame.Write(make([]byte, 1000)) // then the connection ends
+	raw := frame.Bytes()
 
+	if _, _, _, _, err := readWSFrame(bufio.NewReader(bytes.NewReader(raw))); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("err = %v, want io.ErrUnexpectedEOF for a truncated frame", err)
+	}
+	// MemStats counts every goroutine's allocations, including those other tests left running, so average over many reads: what the rest of the process allocates meanwhile is then spread over all of them, while a read that allocated the announced length would still average 4 MiB.
+	const reads = 64
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	_, _, _, _, err := readWSFrame(bufio.NewReader(&frame))
-	runtime.ReadMemStats(&after)
-	if !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatalf("err = %v, want io.ErrUnexpectedEOF for a truncated frame", err)
+	for range reads {
+		_, _, _, _, _ = readWSFrame(bufio.NewReader(bytes.NewReader(raw)))
 	}
-	if got := after.TotalAlloc - before.TotalAlloc; got > 1<<20 {
+	runtime.ReadMemStats(&after)
+	if got := (after.TotalAlloc - before.TotalAlloc) / reads; got > 1<<20 {
 		t.Fatalf("reading 1000 bytes of a frame announced as %d bytes allocated %d bytes", maxWSMessageSize, got)
 	}
 }
