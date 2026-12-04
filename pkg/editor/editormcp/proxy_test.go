@@ -141,9 +141,12 @@ func TestProxyForwardsTheChangeStream(t *testing.T) {
 	}
 	// The first call connects, and connecting subscribes.
 	mustOK(t, call(t, cs, editormcp.ToolSelectionGet, nil))
-	if err := ed.MoveObject("hero", 3, 4); err != nil {
-		t.Fatal(err)
-	}
+	// The endpoint tells the editor of the proxy's session on its own goroutine, which may still be reading the scene after the call returns.
+	ed.RunHeadless(func() {
+		if err := ed.MoveObject("hero", 3, 4); err != nil {
+			t.Fatal(err)
+		}
+	})
 	n := <-got
 	if n.URI != editormcp.SceneURI || n.Meta[editormcp.MetaBy] != "person" {
 		t.Fatalf("notice %+v", n)
