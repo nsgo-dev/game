@@ -10,7 +10,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/math2d` | Stable | Shared 2D `Vec2`, `Rect`, `Circle`, `Affine` types with lossless `core` conversions |
 | `game/pkg/random` | Stable | Seeded deterministic `Stream` and named `Streams` with `SetSeed` |
 | `game/pkg/mempool` | Experimental | Zero-alloc object pools: `Pool`, `Arena` with generational `Handle`s and `SlicePool` |
-| `game/pkg/spatial` | Experimental | 2D broad phase with `Hash` and `Quadtree`, and viewport culling with `Cull` and `CullBatch` |
+| `game/pkg/spatial` | Stable | 2D broad phase with `Hash` and `Quadtree`, and viewport culling with `Cull` and `CullBatch` |
 | `game/pkg/spatial/index` | Experimental | Core-free float64 spatial indexes with deterministic `Hash` and `Quadtree` queries |
 | `game/pkg/screen` | Stable | Virtual resolution `Viewport` scaling, pixel snapping, safe areas, video settings |
 | `game/pkg/flow` | Stable | Game-clock `Timers`, `Machine[S]`, `HSM[S]`, `Seq`/`Parallel`/`Race`, typed event `Bus`, `Vars` (`vars.yaml`), and `MapEventDoc`/`Commands` resumable interpreter |
