@@ -69,7 +69,7 @@ The editor opens `scenes/town.scene.yaml`, the `town` autoloaded main scene, and
 | `item` | Something picked up by walking onto it | `item`, an item of `data/items.yaml`; `count`, optional, at least 1 |
 | `bench` | A seat the hero and the townsfolk rest on | |
 
-The game refuses maps that break the rules: an object outside the map or on a solid tile, two people on one tile, an exit to a map or entry that does not exist, a patrol that walks through a solid tile, a person or a foe that stands still, and a person, foe or item ID used twice across the maps.
+The game refuses maps that break the rules: a scene that inherits another, an object with children or that instances a scene, an object outside the map or on a solid tile, two people on one tile, an exit to a map or entry that does not exist, a patrol that walks through a solid tile, a person or a foe that stands still, and a person, foe or item ID used twice across the maps.
 
 - **A map**: add a scene with a `terrain` tile layer over `tilesets/overworld.tileset.yaml`, list it in `maps` in `data/world.yaml`, and add an exit object leading to one of its entry objects from another map. A new kind of tile goes in the tileset and its picture in `tilesets/overworld.png`; a new kind of foe goes in `foes` in `data/world.yaml`, and its picture in `art.go`.
 - **A person**: add a `person` object to a map scene, them to `data/cast.yaml` with their portraits, and give them a node in `data/dialogue.yarn`.

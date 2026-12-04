@@ -291,7 +291,7 @@ type sceneWaypoint struct {
 
 // loadWorld reads the world from file, data/world.yaml, and the map scenes it names from files, the project's files by their paths from the project root.
 //
-// Each map scene has one layer with an inline tilemap at the scene's origin whose tileset is a YAML tileset (tilemap.TilesetDoc); a tile marked solid blocks the player and foes. Every map has square tiles of the same size. Every object of a scene stands in the tile its x and y fall in and has a kind property:
+// Each map scene has one layer with an inline tilemap at the scene's origin whose tileset is a YAML tileset (tilemap.TilesetDoc); a tile marked solid blocks the player and foes. Every map has square tiles of the same size. A map scene holds its own tiles and objects: it inherits no base scene, and its objects instance no scene and have no children. Every object of a scene stands in the tile its x and y fall in and has a kind property:
 //
 //   - start: where a new game puts the player; the world has exactly one.
 //   - entry: where an exit from another map puts the player.
@@ -366,6 +366,10 @@ func loadWorld(file *WorldFile, files fs.FS) (*World, error) {
 // mapFromScene reads the map ref from doc, its scene, with the tileset it names from files, and returns it with its tile size.
 func mapFromScene(ref MapRef, doc *sceneformat.SceneDoc, files fs.FS) (*sceneMap, int, error) {
 	where := fmt.Sprintf("world: map %q", ref.ID)
+	if doc.Inherits != "" {
+		// The map is read from this file alone, so an inherited base's tiles and objects would not reach the game.
+		return nil, 0, fmt.Errorf("%s: the scene inherits %s, want a map scene that holds its own tiles and objects", where, doc.Inherits)
+	}
 	var layer *sceneformat.LayerDoc
 	for i := range doc.Layers {
 		if doc.Layers[i].Tilemap == nil {
@@ -420,6 +424,10 @@ func mapFromScene(ref MapRef, doc *sceneformat.SceneDoc, files fs.FS) (*sceneMap
 	sm := &sceneMap{def: MapDef{ID: ref.ID, Name: doc.Name, Scene: ref.Scene, width: tm.Width, height: tm.Height, terrain: terrain}, entries: map[string]Cell{}}
 	for _, dl := range doc.Layers {
 		for _, o := range dl.Objects {
+			if o.Scene != "" || len(o.Children) > 0 {
+				// Only a layer's top-level objects are read, at their own positions, so an instanced scene's or a child's objects would not reach the game.
+				return nil, 0, fmt.Errorf("%s: object %q instances a scene or has children, want each map object at the top of its layer", where, o.ID)
+			}
 			at := Cell{int(math.Floor(float64(o.X / size))), int(math.Floor(float64(o.Y / size)))}
 			kind, _ := o.Properties["kind"].(string)
 			var missing error

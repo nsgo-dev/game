@@ -255,6 +255,9 @@ func TestLoadWorldRefusesBrokenMaps(t *testing.T) {
 		{"item under a person", actors, actors + person("p", 16, 32) + "      - id: i\n        x: 16\n        \"y\": 32\n        properties: {kind: item, item: potion}\n", `item i at [1 2] is where person "p" stands`},
 		{"item count", actors, actors + "      - id: i\n        x: 16\n        \"y\": 32\n        properties: {kind: item, item: potion, count: 0}\n", `item "i": count 0 is not a whole number of at least 1`},
 		{"bench on a tree", actors, actors + "      - id: b\n        x: 50\n        \"y\": 2\n        properties: {kind: bench}\n", "bench b at [3 0] is on a solid tile"},
+		{"object with children", actors, actors + "      - id: b\n        properties: {kind: bench}\n        children:\n          - id: p\n            properties: {kind: person, art: p, node: N}\n", `object "b" instances a scene or has children`},
+		{"instanced object", actors, actors + "      - id: b\n        scene: scenes/bench.scene.yaml\n        properties: {kind: bench}\n", `object "b" instances a scene or has children`},
+		{"inherited scene", "name: A\n", "name: A\ninherits: scenes/base.scene.yaml\n", "the scene inherits scenes/base.scene.yaml"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := strings.Replace(validMapScene, tc.old, tc.new, 1)
