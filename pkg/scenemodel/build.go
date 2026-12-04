@@ -194,7 +194,7 @@ func BuildWith(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelReso
 		var objErr error
 		sceneformat.WalkObjects(l.Objects, func(o, parentObj *sceneformat.ObjectDoc) bool {
 			if err := b.object(o, parentObj, nodes.Objects[o.ID]); err != nil {
-				err = locateCSGError(err, objectDocPath([]string{"layers", strconv.Itoa(li), "objects"}, l.Objects, o))
+				err = locateBuildError(err, objectDocPath([]string{"layers", strconv.Itoa(li), "objects"}, l.Objects, o))
 				objErr = fmt.Errorf("scenemodel: layer %q object %q: %w", l.Name, o.ID, err)
 				return false
 			}
@@ -294,6 +294,8 @@ func BuildObject(o *sceneformat.ObjectDoc, parent *scene3d.Node, models ModelRes
 	var objErr error
 	sceneformat.WalkObjects(wrapper.Layers[0].Objects, func(obj, po *sceneformat.ObjectDoc) bool {
 		if err := b.object(obj, po, nodes.Objects[obj.ID]); err != nil {
+			path := objectDocPath([]string{"layers", "0", "objects"}, wrapper.Layers[0].Objects, obj)
+			err = locateBuildError(err, path)
 			objErr = fmt.Errorf("scenemodel: object %q: %w", obj.ID, err)
 			return false
 		}
@@ -495,7 +497,7 @@ func (b *builder) object(o, parentObj *sceneformat.ObjectDoc, n *scene3d.Node) e
 		}
 		mat, matID, matKey, err := b.primitiveMaterial(o.Material)
 		if err != nil {
-			return err
+			return &objectFieldError{field: "material", err: err}
 		}
 		mk := meshKey{primitive: o.Mesh, uvFrom: -1, valid: true}
 		b.attach(o.ID, n, []Part{{Mesh: mesh, MeshID: b.meshID(mk), Material: mat, MaterialID: matID, meshKey: mk, materialKey: matKey}})
@@ -636,7 +638,23 @@ func (b *builder) attach(id string, n *scene3d.Node, parts []Part) {
 var errNoModelResolver = errors.New("naming a model requires a ModelResolver")
 
 // model gives the object o, built at node n, the geometry of its model, pairing any LOD levels declared in its import sidecar or by the _LOD1/_LOD2 node-name convention.
-func (b *builder) model(o *sceneformat.ObjectDoc, n *scene3d.Node) error {
+func (b *builder) model(o *sceneformat.ObjectDoc, n *scene3d.Node) (buildErr error) {
+	defer func() {
+		if buildErr == nil {
+			return
+		}
+		var existing *objectFieldError
+		if errors.As(buildErr, &existing) {
+			return
+		}
+		var materialErr *materialBuildError
+		if errors.As(buildErr, &materialErr) {
+			buildErr = &objectFieldError{field: "material", err: buildErr}
+			return
+		}
+		buildErr = &objectFieldError{field: "model", err: buildErr}
+	}()
+
 	doc, err := b.loadModel(o.Model)
 	if err != nil {
 		return err
@@ -660,7 +678,7 @@ func (b *builder) model(o *sceneformat.ObjectDoc, n *scene3d.Node) error {
 	case o.ModelMesh != "":
 		mi := FindMesh(doc, o.ModelMesh)
 		if mi < 0 {
-			return fmt.Errorf("model %q has no mesh %q", o.Model, o.ModelMesh)
+			return &objectFieldError{field: "modelMesh", err: fmt.Errorf("model %q has no mesh %q", o.Model, o.ModelMesh)}
 		}
 		parts, err := g.meshParts(mi, nil)
 		if err != nil {
@@ -683,7 +701,7 @@ func (b *builder) model(o *sceneformat.ObjectDoc, n *scene3d.Node) error {
 	case o.ModelNode != "":
 		ni := FindNode(doc, o.ModelNode)
 		if ni < 0 {
-			return fmt.Errorf("model %q has no node %q", o.Model, o.ModelNode)
+			return &objectFieldError{field: "modelNode", err: fmt.Errorf("model %q has no node %q", o.Model, o.ModelNode)}
 		}
 		var primary map[int][]int
 		if coarse := findSiblingLODsForNode(doc, ni); len(coarse) > 0 {
@@ -1322,15 +1340,15 @@ func (b *builder) fileMaterial(path string) (Material, uint32, materialKey, erro
 	}
 	mr, ok := b.models.(sceneformat.MaterialResolver)
 	if !ok {
-		return Material{}, 0, materialKey{}, fmt.Errorf("material %q requires a ModelResolver that is also a sceneformat.MaterialResolver", path)
+		return Material{}, 0, materialKey{}, &materialBuildError{err: fmt.Errorf("material %q requires a ModelResolver that is also a sceneformat.MaterialResolver", path)}
 	}
 	rm, err := mr.Material(path)
 	if err != nil {
-		return Material{}, 0, materialKey{}, fmt.Errorf("material %q: %w", path, err)
+		return Material{}, 0, materialKey{}, &materialBuildError{err: fmt.Errorf("material %q: %w", path, err)}
 	}
 	m, err := b.materialFromFile(rm)
 	if err != nil {
-		return Material{}, 0, materialKey{}, fmt.Errorf("material %q: %w", path, err)
+		return Material{}, 0, materialKey{}, &materialBuildError{err: fmt.Errorf("material %q: %w", path, err)}
 	}
 	b.fileMats[path] = m
 	return m, b.materialID(key), key, nil

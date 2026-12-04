@@ -421,7 +421,7 @@ func (g *gltfObject) buildExplicitSidecarLODs(o *sceneformat.ObjectDoc, n *scene
 	case o.ModelMesh != "":
 		mi := FindMesh(g.doc, o.ModelMesh)
 		if mi < 0 {
-			return fmt.Errorf("model %q has no mesh %q", o.Model, o.ModelMesh)
+			return &objectFieldError{field: "modelMesh", err: fmt.Errorf("model %q has no mesh %q", o.Model, o.ModelMesh)}
 		}
 		parts, err := g.meshParts(mi, nil)
 		if err != nil {
@@ -432,7 +432,7 @@ func (g *gltfObject) buildExplicitSidecarLODs(o *sceneformat.ObjectDoc, n *scene
 	case o.ModelNode != "":
 		ni := FindNode(g.doc, o.ModelNode)
 		if ni < 0 {
-			return fmt.Errorf("model %q has no node %q", o.Model, o.ModelNode)
+			return &objectFieldError{field: "modelNode", err: fmt.Errorf("model %q has no node %q", o.Model, o.ModelNode)}
 		}
 		if err := g.nodeWithConsumed(ni, n, false, consumed, nil); err != nil {
 			return err

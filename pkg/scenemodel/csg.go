@@ -170,6 +170,9 @@ func (b *builder) csgObject(o *sceneformat.ObjectDoc, n *scene3d.Node) error {
 			}
 			mat, matID, matKey, err := b.primitiveMaterial(matPath)
 			if err != nil {
+				if rel := csgMaterialPath(o, matPath); rel != nil {
+					return &csgError{rel: rel, err: err}
+				}
 				return err
 			}
 			mk := meshKey{csgHash: key, prim: sm.MaterialID, uvFrom: -1, valid: true}
@@ -194,6 +197,31 @@ func (b *builder) csgObject(o *sceneformat.ObjectDoc, n *scene3d.Node) error {
 		})
 	}
 	return nil
+}
+
+// csgMaterialPath finds the document-relative field whose material value
+// supplies path to a CSG shape. Material values inherit from ancestors.
+func csgMaterialPath(root *sceneformat.ObjectDoc, path string) []string {
+	var walk func(*sceneformat.ObjectDoc, string, []string) []string
+	walk = func(o *sceneformat.ObjectDoc, inherited string, rel []string) []string {
+		current := o.Material
+		if current == "" {
+			current = inherited
+		}
+		if current == path && o.Material != "" {
+			return append(slices.Clone(rel), "material")
+		}
+		for i := range o.Children {
+			if o.Children[i].CSG == nil {
+				continue
+			}
+			if found := walk(&o.Children[i], current, csgAt(rel, "children", strconv.Itoa(i))); found != nil {
+				return found
+			}
+		}
+		return nil
+	}
+	return walk(root, "", nil)
 }
 
 // csgEvalPrep holds pre-resolved external dependencies (curves and meshes) and
@@ -223,7 +251,7 @@ func (b *builder) evaluateCSG(o *sceneformat.ObjectDoc, n *scene3d.Node) ([32]by
 		meshes: make(map[*sceneformat.ObjectDoc]render3d.Mesh),
 	}
 	h := sha256.New()
-	if err := b.hashCSGSubtree(h, o, nil, n, "", prep); err != nil {
+	if err := b.hashCSGSubtree(h, o, nil, n, "", nil, prep); err != nil {
 		return [32]byte{}, csgCacheEntry{}, err
 	}
 	var key [32]byte
@@ -289,16 +317,23 @@ func writeBoolHash(h interface{ Write([]byte) (int, error) }, v bool) {
 }
 
 // hashCSGSubtree hashes the CSG subtree at o, which rel leads to from the root CSG object, and resolves its Path3D curves and mesh files into prep.
-func (b *builder) hashCSGSubtree(h interface{ Write([]byte) (int, error) }, o *sceneformat.ObjectDoc, rel []string, n *scene3d.Node, inheritedMat string, prep *csgEvalPrep) error {
+func (b *builder) hashCSGSubtree(h interface{ Write([]byte) (int, error) }, o *sceneformat.ObjectDoc, rel []string, n *scene3d.Node, inheritedMat string, inheritedMatRel []string, prep *csgEvalPrep) error {
 	if o.CSG == nil {
 		return nil
 	}
 	c := o.CSG
 	matPath := o.Material
+	matRel := csgAt(rel, "material")
 	if matPath == "" {
 		matPath = inheritedMat
+		matRel = inheritedMatRel
 	}
 	if c.Shape != "" {
+		if matPath != "" {
+			if _, _, _, err := b.fileMaterial(matPath); err != nil {
+				return &csgError{rel: matRel, err: err}
+			}
+		}
 		prep.materialID(matPath)
 	}
 	writeStringHash(h, matPath)
@@ -382,7 +417,7 @@ func (b *builder) hashCSGSubtree(h interface{ Write([]byte) (int, error) }, o *s
 		for _, v := range []float32{tr.Pos.X, tr.Pos.Y, tr.Pos.Z, tr.Rot.X, tr.Rot.Y, tr.Rot.Z, tr.Rot.W, tr.Scale.X, tr.Scale.Y, tr.Scale.Z} {
 			writeFloat32Hash(h, v)
 		}
-		if err := b.hashCSGSubtree(h, ch, csgAt(rel, "children", strconv.Itoa(i)), b.built.Objects[ch.ID], matPath, prep); err != nil {
+		if err := b.hashCSGSubtree(h, ch, csgAt(rel, "children", strconv.Itoa(i)), b.built.Objects[ch.ID], matPath, matRel, prep); err != nil {
 			return err
 		}
 	}
