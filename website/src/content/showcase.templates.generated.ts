@@ -4,14 +4,14 @@
 import { repoTreeUrl } from '../links.ts'
 import type { ShowcaseEntry } from './showcase.ts'
 import cover0 from "../../../template/template/store/media/gallery-1280x720.png"
-import cover4 from "../../../template/fighting2d/template/store/media/gallery-1280x720.png"
-import cover8 from "../../../template/platformer2d/template/store/media/gallery-1280x720.png"
-import cover12 from "../../../template/roguelike2d/template/store/media/gallery-1280x720.png"
-import cover13 from "../../../template/rpg2d/template/store/media/gallery-1280x720.png"
-import cover14 from "../../../template/rts2d/template/store/media/gallery-1280x720.png"
-import cover15 from "../../../template/shmup2d/template/store/media/gallery-720x1280.png"
-import cover16 from "../../../template/tap2d/template/store/media/gallery-720x1280.png"
-import cover17 from "../../../template/towerdefense2d/template/store/media/gallery-1280x720.png"
+import cover5 from "../../../template/fighting2d/template/store/media/gallery-1280x720.png"
+import cover10 from "../../../template/platformer2d/template/store/media/gallery-1280x720.png"
+import cover14 from "../../../template/roguelike2d/template/store/media/gallery-1280x720.png"
+import cover15 from "../../../template/rpg2d/template/store/media/gallery-1280x720.png"
+import cover16 from "../../../template/rts2d/template/store/media/gallery-1280x720.png"
+import cover17 from "../../../template/shmup2d/template/store/media/gallery-720x1280.png"
+import cover18 from "../../../template/tap2d/template/store/media/gallery-720x1280.png"
+import cover19 from "../../../template/towerdefense2d/template/store/media/gallery-1280x720.png"
 
 export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
   {
@@ -211,7 +211,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Fighting"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/fighting2d/template"),
-    cover: cover4,
+    cover: cover5,
     license: "Apache-2.0",
   },
   {
@@ -377,7 +377,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Platformer"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/platformer2d/template"),
-    cover: cover8,
+    cover: cover10,
     license: "Apache-2.0",
   },
   {
@@ -510,7 +510,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Roguelike"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/roguelike2d/template"),
-    cover: cover12,
+    cover: cover14,
     license: "Apache-2.0",
   },
   {
@@ -544,7 +544,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["RPG"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/rpg2d/template"),
-    cover: cover13,
+    cover: cover15,
     license: "Apache-2.0",
   },
   {
@@ -578,7 +578,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["RTS"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/rts2d/template"),
-    cover: cover14,
+    cover: cover16,
     license: "Apache-2.0",
   },
   {
@@ -612,7 +612,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Shooter", "Portrait"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/shmup2d/template"),
-    cover: cover15,
+    cover: cover17,
     license: "Apache-2.0",
   },
   {
@@ -646,7 +646,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Arcade", "Endless", "One-Touch", "Portrait"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/tap2d/template"),
-    cover: cover16,
+    cover: cover18,
     license: "Apache-2.0",
   },
   {
@@ -680,7 +680,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Tower Defense"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/towerdefense2d/template"),
-    cover: cover17,
+    cover: cover19,
     license: "Apache-2.0",
   },
   {
