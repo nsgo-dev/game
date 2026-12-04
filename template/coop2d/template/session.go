@@ -259,13 +259,16 @@ func (s *SessionServer) onEvent(ev netplay.PeerEvent) {
 	}
 }
 
-// resume gives a peer whose session the transport resumed its held seat back at once, rather than waiting for the client to ask. The host drains a drop, the resume and the client's request in whatever passes they arrive in, so the request can come before the drop: it then finds the player still connected and changes nothing, and only this keeps the drop from holding a reconnected player out of the room until their grace period runs out.
+// resume gives a peer whose session the transport resumed its held seat back at once, rather than waiting for the client to ask. The host drains a drop, the resume and the client's request in whatever passes they arrive in, so the request can come before the drop: it then finds the player still connected and changes nothing, and only this keeps the drop from holding a reconnected player out of the room until their grace period runs out. It welcomes the peer again, as the drop let go of the input the client may have sent after its request was answered, and a welcome makes the client send it again.
 func (s *SessionServer) resume(peer netplay.PeerID) {
 	s.mu.Lock()
 	code, ok := s.seats[peer]
 	s.mu.Unlock()
-	if ok {
-		_, _ = s.seat(peer, hello{code: code})
+	if !ok {
+		return
+	}
+	if code, refusal := s.seat(peer, hello{code: code}); refusal == 0 {
+		s.send(peer, encodeWelcome(welcome{code: code, you: peer}))
 	}
 }
 

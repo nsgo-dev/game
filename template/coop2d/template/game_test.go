@@ -84,6 +84,8 @@ func TestCoopYAMLRoundTripsAndRefusesUnknownFields(t *testing.T) {
 		"no revive time":  strings.Replace(string(coopYAML), "reviveTicks: 40", "reviveTicks: 0", 1),
 		"no revive reach": strings.Replace(string(coopYAML), "reviveRadius: 24", "reviveRadius: 0", 1),
 		"standing still":  strings.Replace(string(coopYAML), "moveSpeed: 80", "moveSpeed: 0", 1),
+		"endless speed":   strings.Replace(string(coopYAML), "moveSpeed: 80", "moveSpeed: .inf", 1),
+		"endless arena":   strings.Replace(string(coopYAML), "width: 320", "width: 1e39", 1),
 		"unknown nested":  strings.Replace(string(coopYAML), "  height: 180\n", "  height: 180\n  depth: 10\n", 1),
 		"too few spawns":  strings.Replace(string(coopYAML), "  - [70, 110]\n", "", 1),
 		"spawn outside":   strings.Replace(string(coopYAML), "[70, 110]", "[70, 181]", 1),

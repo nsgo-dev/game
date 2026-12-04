@@ -490,7 +490,8 @@ func TestRoomScreenJoinsTheInviteLinksRoomOnStart(t *testing.T) {
 
 func TestResumedPeerGetsItsSeatBackWhateverTheOrderOfEvents(t *testing.T) {
 	var events []Membership
-	srv, err := NewSessionServer(nil, netConfig, func(m Membership) { events = append(events, m) })
+	tr := &sentTransport{}
+	srv, err := NewSessionServer(tr, netConfig, func(m Membership) { events = append(events, m) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -501,9 +502,13 @@ func TestResumedPeerGetsItsSeatBackWhateverTheOrderOfEvents(t *testing.T) {
 	}
 	room := srv.rooms[code]
 
-	// The resumed client's request is drained before the drop that preceded it: it finds the player connected and changes nothing.
+	// The resumed client's request is drained before the drop that preceded it: it finds the player connected and changes nothing, and the input the client sends once welcomed arrives before the drop too.
 	if _, refusal := srv.seat(peer, hello{code: code}); refusal != 0 {
 		t.Fatalf("repeated request: %v", refusal)
+	}
+	srv.route(nil, netplay.Packet{From: peer, Payload: encodeInput(MoveRight)})
+	if st, _ := srv.Rules().Room(code); st.Players[0].Input != MoveRight {
+		t.Fatalf("input before the drop: %v, want %v", st.Players[0].Input, MoveRight)
 	}
 	// The host then takes the dropped peer out of its room, and the rules hold the seat, before the resume arrives.
 	srv.Host.Rooms.Leave(room.ID(), peer)
@@ -521,7 +526,44 @@ func TestResumedPeerGetsItsSeatBackWhateverTheOrderOfEvents(t *testing.T) {
 	if !slices.Equal(events, want) {
 		t.Errorf("memberships %v, want %v", events, want)
 	}
+	// The drop let go of that input, so the resume welcomes the client again, which makes it send its input again.
+	if w, err := decodeWelcome(tr.last(peer)); err != nil || w.code != code || w.you != peer {
+		t.Errorf("last message to the resumed peer is %v (%v), want a welcome to %s", tr.last(peer), err, code)
+	}
 }
+
+// sentTransport is a server transport that keeps what was sent to each peer and receives nothing.
+type sentTransport struct {
+	mu   sync.Mutex
+	sent map[netplay.PeerID][][]byte
+}
+
+func (t *sentTransport) Send(to netplay.PeerID, _ netplay.Channel, payload []byte) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.sent == nil {
+		t.sent = map[netplay.PeerID][][]byte{}
+	}
+	t.sent[to] = append(t.sent[to], slices.Clone(payload))
+	return nil
+}
+
+// last returns the last message sent to peer, or nil.
+func (t *sentTransport) last(peer netplay.PeerID) []byte {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if s := t.sent[peer]; len(s) > 0 {
+		return s[len(s)-1]
+	}
+	return nil
+}
+
+func (*sentTransport) Recv() (netplay.Packet, bool)         { return netplay.Packet{}, false }
+func (*sentTransport) LocalID() netplay.PeerID              { return 1 }
+func (*sentTransport) Peers() []netplay.PeerID              { return nil }
+func (*sentTransport) Close() error                         { return nil }
+func (*sentTransport) NextEvent() (netplay.PeerEvent, bool) { return netplay.PeerEvent{}, false }
+func (*sentTransport) Kick(netplay.PeerID, string) error    { return nil }
 
 func TestRoomScreenResumesTheSavedSessionOnStart(t *testing.T) {
 	srv := startServer(t, netConfig)

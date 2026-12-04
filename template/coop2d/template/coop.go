@@ -110,18 +110,18 @@ func (c CoopConfig) Validate() error {
 		return fmt.Errorf("coop: rejoinGrace %s is shorter than one tick", c.RejoinGrace)
 	case c.ReviveTicks <= 0:
 		return fmt.Errorf("coop: reviveTicks %d is not positive", c.ReviveTicks)
-	case !(c.ReviveRadius > 0):
-		return fmt.Errorf("coop: reviveRadius %g is not positive", c.ReviveRadius)
+	case !inRange(c.ReviveRadius):
+		return fmt.Errorf("coop: reviveRadius %g is not a positive, finite distance", c.ReviveRadius)
 	case c.RespawnTicks <= 0:
 		return fmt.Errorf("coop: respawnTicks %d is not positive", c.RespawnTicks)
-	case !(c.MoveSpeed > 0):
-		return fmt.Errorf("coop: moveSpeed %g is not positive", c.MoveSpeed)
-	case !(c.Arena.Width > 0) || !(c.Arena.Height > 0) || math.IsInf(c.Arena.Width, 0) || math.IsInf(c.Arena.Height, 0):
-		return fmt.Errorf("coop: arena %gx%g is not a positive size", c.Arena.Width, c.Arena.Height)
+	case !inRange(c.MoveSpeed):
+		return fmt.Errorf("coop: moveSpeed %g is not a positive, finite speed", c.MoveSpeed)
+	case !inRange(c.Arena.Width) || !inRange(c.Arena.Height):
+		return fmt.Errorf("coop: arena %gx%g is not a positive, finite size", c.Arena.Width, c.Arena.Height)
 	case len(c.Spawns) < c.MaxPlayers:
 		return fmt.Errorf("coop: %d spawns for %d players", len(c.Spawns), c.MaxPlayers)
-	case !(c.Objective.Radius > 0):
-		return fmt.Errorf("coop: objective radius %g is not positive", c.Objective.Radius)
+	case !inRange(c.Objective.Radius):
+		return fmt.Errorf("coop: objective radius %g is not a positive, finite distance", c.Objective.Radius)
 	case c.Objective.HoldTicks <= 0:
 		return fmt.Errorf("coop: objective holdTicks %d is not positive", c.Objective.HoldTicks)
 	case !c.inArena(c.Objective.At):
@@ -134,6 +134,9 @@ func (c CoopConfig) Validate() error {
 	}
 	return nil
 }
+
+// inRange reports whether f is a positive number a View can carry, as positions travel as float32: an infinite speed would move a player to NaN, and a larger arena would put them at an infinite position the client refuses.
+func inRange(f float64) bool { return f > 0 && f <= math.MaxFloat32 }
 
 // inArena reports whether p is inside the arena, its edges included.
 func (c CoopConfig) inArena(p Point) bool {
