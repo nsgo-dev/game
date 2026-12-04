@@ -1,0 +1,313 @@
+# Library indexes that ParseIndex (index_checks_test.go) and the website's loader (website/plugins/library.spec.ts) must both accept, when field is empty, or both refuse at field, so the website's checks of library/index.yaml cannot drift from the Go package's. Each refused index differs from an accepted one in one value.
+cases:
+  - name: a version 1 pack
+    index: |
+      version: 1
+      packs:
+        - {name: tiles, kind: asset, packVersion: 1.0.0, description: Tiles., tags: [2d, tiles], license: CC0-1.0, source: packs/tiles, sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a version 2 pack with metadata and a plugin
+    index: |
+      version: 2
+      packs:
+        - {name: hero-kit, kind: template, packVersion: 0.2.0-beta.1+build.5, description: A hero prefab., license: MIT OR Apache-2.0, authors: [Jane Doe], homepage: 'http://example.com/hero-kit', icon: 'http://127.0.0.1:8080/icon.png', screenshots: ['https://example.com/1.png?size=2'], source: 'https://example.com/packs/hero-kit', sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '>=0.4.0 <0.5.0', description: Health component., tags: [gameplay, editor], license: MIT, authors: [Jane Doe, Studio], homepage: 'https://github.com/example/healthkit', icon: 'https://example.com/icon.png', screenshots: ['https://example.com/ward.png'], manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: plugin versions that match their module paths' major versions
+    index: |
+      version: 2
+      plugins:
+        - {name: a, module: example.com/a/v2, version: 2.0.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+        - {name: b, module: example.com/b, version: 2.1.0+incompatible, engine: '^0.4', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+        - {name: c, module: gopkg.in/c.v3, version: 3.0.1, engine: 'v1.2, <2', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+        - {name: d, module: gopkg.in/d.v1, version: 0.0.0-20161208181325-20d25e280405, engine: '=1', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+        - {name: e, module: example.com/e/v2.1, version: 3.0.0, engine: '~1.2.3-rc.1', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+        - {name: f, module: example.com/f, version: 0.3.0, engine: '>=0.4.0, <0.5.0 *', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an unsupported version
+    field: version
+    index: |
+      version: 3
+  - name: plugins in a version 1 index
+    field: plugins
+    index: |
+      version: 1
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: version 2 metadata in a version 1 index
+    field: packs[0].icon
+    index: |
+      version: 1
+      packs:
+        - {name: tiles, kind: asset, packVersion: 1.0.0, description: Tiles., license: CC0-1.0, icon: 'https://example.com/i.png', source: packs/tiles, sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a pack name with capitals
+    field: packs[0].name
+    index: |
+      version: 1
+      packs:
+        - {name: Tiles, kind: asset, packVersion: 1.0.0, description: Tiles., license: CC0-1.0, source: packs/tiles, sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an unknown pack kind
+    field: packs[0].kind
+    index: |
+      version: 1
+      packs:
+        - {name: tiles, kind: music, packVersion: 1.0.0, description: Tiles., license: CC0-1.0, source: packs/tiles, sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a pack version with a leading v
+    field: packs[0].packVersion
+    index: |
+      version: 1
+      packs:
+        - {name: tiles, kind: asset, packVersion: v1.0.0, description: Tiles., license: CC0-1.0, source: packs/tiles, sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a pack version whose major does not fit in an int
+    field: packs[0].packVersion
+    index: |
+      version: 1
+      packs:
+        - {name: tiles, kind: asset, packVersion: 99999999999999999999.0.0, description: Tiles., license: CC0-1.0, source: packs/tiles, sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a pack version with a leading zero in its prerelease
+    field: packs[0].packVersion
+    index: |
+      version: 1
+      packs:
+        - {name: tiles, kind: asset, packVersion: 1.0.0-01, description: Tiles., license: CC0-1.0, source: packs/tiles, sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a pack description on two lines
+    field: packs[0].description
+    index: |
+      version: 1
+      packs:
+        - {name: tiles, kind: asset, packVersion: 1.0.0, description: "a\nb", license: CC0-1.0, source: packs/tiles, sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a pack license that is not an SPDX expression
+    field: packs[0].license
+    index: |
+      version: 1
+      packs:
+        - {name: tiles, kind: asset, packVersion: 1.0.0, description: Tiles., license: 'MIT;rm', source: packs/tiles, sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a pack source outside the library
+    field: packs[0].source
+    index: |
+      version: 1
+      packs:
+        - {name: tiles, kind: asset, packVersion: 1.0.0, description: Tiles., license: CC0-1.0, source: ../tiles, sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a pack source URL with a query
+    field: packs[0].source
+    index: |
+      version: 1
+      packs:
+        - {name: tiles, kind: asset, packVersion: 1.0.0, description: Tiles., license: CC0-1.0, source: 'https://example.com/tiles?v=1', sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an upper-case pack digest
+    field: packs[0].sha256
+    index: |
+      version: 1
+      packs:
+        - {name: tiles, kind: asset, packVersion: 1.0.0, description: Tiles., license: CC0-1.0, source: packs/tiles, sha256: 9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08}
+  - name: a duplicate pack
+    field: packs[1].name
+    index: |
+      version: 1
+      packs:
+        - {name: tiles, kind: asset, packVersion: 1.0.0, description: Tiles., license: CC0-1.0, source: packs/tiles, sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+        - {name: tiles, kind: asset, packVersion: 1.0.0, description: Tiles., license: CC0-1.0, source: packs/tiles2, sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a plugin name with capitals
+    field: plugins[0].name
+    index: |
+      version: 2
+      plugins:
+        - {name: HealthKit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a module path with a trailing slash
+    field: plugins[0].module
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit/, version: 1.2.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a module path ending in /v1
+    field: plugins[0].module
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit/v1, version: 1.2.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a module path ending in a major version with a leading zero
+    field: plugins[0].module
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit/v02, version: 2.0.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a module path with a Windows short-name suffix
+    field: plugins[0].module
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthk~1, version: 1.2.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a module path with a name Windows reserves
+    field: plugins[0].module
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/aux.go, version: 1.2.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a plugin version with a leading v
+    field: plugins[0].version
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: v1.2.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a partial plugin version
+    field: plugins[0].version
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: '1.2', engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a plugin version 2 of a module path without a major version
+    field: plugins[0].version
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 2.0.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a plugin version 1 of a module path ending in /v2
+    field: plugins[0].version
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit/v2, version: 1.2.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a plugin version 2 of a gopkg.in path ending in .v3
+    field: plugins[0].version
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: gopkg.in/healthkit.v3, version: 2.0.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an engine constraint that is not a version
+    field: plugins[0].engine
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '>=banana', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an empty engine constraint
+    field: plugins[0].engine
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an engine constraint with an empty clause
+    field: plugins[0].engine
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '>=1.0.0,,<2', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an engine constraint with a prerelease on a partial version
+    field: plugins[0].engine
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '^1.2-beta', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an engine constraint with a leading zero
+    field: plugins[0].engine
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '>=01.0.0', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an engine constraint with an operator and no version
+    field: plugins[0].engine
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '>= 1.0.0', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an empty plugin description
+    field: plugins[0].description
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: '', license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a plugin license that is not an SPDX expression
+    field: plugins[0].license
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: 'MIT;rm', manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an upper-case tag
+    field: plugins[0].tags[0]
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., tags: [Gameplay], license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a duplicate tag
+    field: plugins[0].tags[1]
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., tags: [a, a], license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an empty author
+    field: plugins[0].authors[0]
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, authors: [''], manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a duplicate author
+    field: plugins[0].authors[1]
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, authors: [Jane, Jane], manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an ftp homepage
+    field: plugins[0].homepage
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, homepage: 'ftp://example.com', manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a homepage with credentials
+    field: plugins[0].homepage
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, homepage: 'https://me:pw@example.com', manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a javascript homepage
+    field: plugins[0].homepage
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, homepage: 'javascript:alert(1)', manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an icon over http to another host
+    field: plugins[0].icon
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, icon: 'http://example.com/icon.png', manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an icon with a fragment
+    field: plugins[0].icon
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, icon: 'https://example.com/icon.png#x', manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a screenshot with a space
+    field: plugins[0].screenshots[0]
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, screenshots: ['https://example.com/a b.png'], manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a duplicate screenshot
+    field: plugins[0].screenshots[1]
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, screenshots: ['https://example.com/a.png', 'https://example.com/a.png'], manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: an upper-case manifest digest
+    field: plugins[0].manifestSHA256
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, manifestSHA256: 9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08}
+  - name: a missing manifest digest
+    field: plugins[0].manifestSHA256
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT}
+  - name: a duplicate plugin name
+    field: plugins[1].name
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+        - {name: healthkit, module: example.com/other, version: 1.0.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+  - name: a duplicate plugin module
+    field: plugins[1].module
+    index: |
+      version: 2
+      plugins:
+        - {name: healthkit, module: example.com/healthkit, version: 1.2.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}
+        - {name: other, module: example.com/healthkit, version: 1.0.0, engine: '*', description: D., license: MIT, manifestSHA256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08}

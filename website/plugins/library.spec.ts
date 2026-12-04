@@ -1,10 +1,12 @@
 // Tests for reading the library's index and filtering the plugins page, run with `bun test`.
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, test } from 'node:test'
+import { CORE_SCHEMA, load } from 'js-yaml'
 import type { ResolvedConfig } from 'vite'
 import { filterEntries, libraryEntries, matchesQuery } from '../src/content/library.ts'
 import { siteContent } from './content.ts'
@@ -115,6 +117,24 @@ describe('parseLibraryIndex', () => {
   for (const [name, source, message] of invalid) {
     test(`refuses ${name}`, () => {
       assert.throws(() => parseLibraryIndex(source), message)
+    })
+  }
+})
+
+// The cases pkg/tooling/library's TestParseIndexSharedChecks runs through ParseIndex: the loader accepts an index when field is empty and refuses it at field otherwise, as the Go package does.
+describe('the checks shared with pkg/tooling/library', () => {
+  const { cases } = load(readFileSync(path.join(repo, 'pkg/tooling/library/testdata/index-checks.yaml'), 'utf8'), { schema: CORE_SCHEMA }) as { cases: { name: string; field?: string; index: string }[] }
+  assert.ok(cases.length > 0)
+  for (const c of cases) {
+    test(c.field ? `refuses ${c.name} at ${c.field}` : `accepts ${c.name}`, () => {
+      if (!c.field) {
+        parseLibraryIndex(c.index)
+        return
+      }
+      assert.throws(
+        () => parseLibraryIndex(c.index),
+        (error: Error) => error.message.startsWith(`library/index.yaml: ${c.field}: `),
+      )
     })
   }
 })

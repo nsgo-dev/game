@@ -41,53 +41,65 @@ function checkIndex(doc: unknown): LibraryIndex {
   refuseUnknown(top, ['version', 'packs', 'plugins'], '')
   const version = top.version
   if (version !== 1 && version !== 2) throw new Error(`version: unsupported version ${JSON.stringify(version)} (want 1 or 2)`)
-  const packs = list(top.packs, 'packs').map((value, i) => checkPack(value, `packs[${i}]`, version))
+  // The checks run in ValidateIndex's order, so an index with several faults names the field the Go package names.
+  const packNames = new Set<string>()
+  const packs = list(top.packs, 'packs').map((value, i) => {
+    const pack = checkPack(value, `packs[${i}]`, version)
+    if (packNames.has(pack.name)) throw new Error(`packs[${i}].name: pack ${JSON.stringify(pack.name)} is listed twice`)
+    packNames.add(pack.name)
+    return pack
+  })
   if (version === 1 && top.plugins !== undefined && list(top.plugins, 'plugins').length > 0) throw new Error('plugins: needs index version 2')
-  const plugins = list(top.plugins, 'plugins').map((value, i) => checkPlugin(value, `plugins[${i}]`))
-  unique(packs.map((p) => p.name), (i) => `packs[${i}].name`, 'pack')
-  unique(plugins.map((p) => p.name), (i) => `plugins[${i}].name`, 'plugin')
-  unique(plugins.map((p) => p.module), (i) => `plugins[${i}].module`, 'module')
+  const pluginNames = new Set<string>()
+  const modules = new Set<string>()
+  const plugins = list(top.plugins, 'plugins').map((value, i) => {
+    const plugin = checkPlugin(value, `plugins[${i}]`)
+    if (pluginNames.has(plugin.name)) throw new Error(`plugins[${i}].name: plugin ${JSON.stringify(plugin.name)} is listed twice`)
+    pluginNames.add(plugin.name)
+    if (modules.has(plugin.module)) throw new Error(`plugins[${i}].module: module ${JSON.stringify(plugin.module)} is listed twice`)
+    modules.add(plugin.module)
+    return plugin
+  })
   return { version, packs, plugins }
 }
 
 function checkPack(value: unknown, at: string, version: 1 | 2): LibraryPack {
   const e = record(value, at)
   refuseUnknown(e, PACK_FIELDS, at)
+  const packName = name(e, at)
+  const kind = text(e, 'kind', at)
+  if (!PACK_KINDS.includes(kind as PackKind)) throw new Error(`${at}.kind: ${JSON.stringify(kind)} must be one of ${PACK_KINDS.join(', ')}`)
+  const packVersion = semver(e, 'packVersion', at)
+  const description = line(e, 'description', at)
+  const packLicense = license(e, at)
+  const meta = metadata(e, at)
+  const source = text(e, 'source', at)
+  if (!isPackSource(source)) throw new Error(`${at}.source: ${JSON.stringify(source)} must be a slash-separated directory inside the library, or an https URL`)
+  const digest = sha256(e, 'sha256', at)
   if (version === 1) {
     const field = V2_PACK_FIELDS.find((f) => e[f] !== undefined)
     if (field) throw new Error(`${at}.${field}: needs index version 2`)
   }
-  const kind = text(e, 'kind', at)
-  if (!PACK_KINDS.includes(kind as PackKind)) throw new Error(`${at}.kind: ${JSON.stringify(kind)} must be one of ${PACK_KINDS.join(', ')}`)
-  const source = text(e, 'source', at)
-  if (!isPackSource(source)) throw new Error(`${at}.source: ${JSON.stringify(source)} must be a slash-separated directory inside the library, or an https URL`)
-  return {
-    name: name(e, at),
-    kind: kind as PackKind,
-    packVersion: semver(e, 'packVersion', at),
-    description: line(e, 'description', at),
-    license: license(e, at),
-    source,
-    sha256: sha256(e, 'sha256', at),
-    ...metadata(e, at),
-  }
+  return { name: packName, kind: kind as PackKind, packVersion, description, license: packLicense, source, sha256: digest, ...meta }
 }
 
 function checkPlugin(value: unknown, at: string): LibraryPlugin {
   const e = record(value, at)
   refuseUnknown(e, PLUGIN_FIELDS, at)
+  const pluginName = name(e, at)
   const module = text(e, 'module', at)
   if (!isModulePath(module)) throw new Error(`${at}.module: ${JSON.stringify(module)} must be a Go module path, such as example.com/healthkit`)
-  return {
-    name: name(e, at),
-    module,
-    version: semver(e, 'version', at),
-    engine: line(e, 'engine', at),
-    description: line(e, 'description', at),
-    license: license(e, at),
-    manifestSHA256: sha256(e, 'manifestSHA256', at),
-    ...metadata(e, at),
-  }
+  const version = semver(e, 'version', at)
+  const majorError = pathMajorError(version, module)
+  if (majorError !== undefined) throw new Error(`${at}.version: version ${version} does not belong to module ${module}: ${majorError}`)
+  const engine = line(e, 'engine', at)
+  const engineError = constraintError(engine)
+  if (engineError !== undefined) throw new Error(`${at}.engine: ${engineError}`)
+  const description = line(e, 'description', at)
+  const pluginLicense = license(e, at)
+  const meta = metadata(e, at)
+  const manifestSHA256 = sha256(e, 'manifestSHA256', at)
+  return { name: pluginName, module, version, engine, description, license: pluginLicense, manifestSHA256, ...meta }
 }
 
 // metadata checks what packs and plugins share for a listing: tags, authors, homepage, icon and screenshots.
@@ -167,13 +179,56 @@ function name(e: Record<string, unknown>, at: string): string {
   return value
 }
 
-// SEMVER is a strict semantic version without a leading v (semver.org's pattern).
-const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/
-
 function semver(e: Record<string, unknown>, field: string, at: string): string {
   const value = text(e, field, at)
-  if (!SEMVER.test(value)) throw new Error(`${at}.${field}: ${JSON.stringify(value)} must be a semantic version without a leading "v", such as 1.2.0`)
+  if (value.startsWith('v') || versionError(value, false) !== undefined) throw new Error(`${at}.${field}: ${JSON.stringify(value)} must be a semantic version without a leading "v", such as 1.2.0`)
   return value
+}
+
+// MAX_INT is Go's largest int on the 64-bit platforms the tools run on, above which internal/semver refuses a version's number.
+const MAX_INT = 9223372036854775807n
+
+// versionError mirrors internal/semver's parseVersion: MAJOR.MINOR.PATCH (or MAJOR or MAJOR.MINOR when partial is set) with an optional leading "v", a prerelease and build metadata, numbers without leading zeros that fit in an int. It returns why raw is not a version, or undefined.
+function versionError(raw: string, partial: boolean): string | undefined {
+  let s = raw.startsWith('v') ? raw.slice(1) : raw
+  if (s === '') return `empty version in ${JSON.stringify(raw)}`
+  let meta = false
+  const plus = s.indexOf('+')
+  if (plus >= 0) {
+    meta = true
+    if (!s.slice(plus + 1).split('.').every((id) => /^[0-9A-Za-z-]+$/.test(id))) return `invalid build metadata in ${JSON.stringify(raw)}`
+    s = s.slice(0, plus)
+  }
+  const dash = s.indexOf('-')
+  if (dash >= 0) {
+    meta = true
+    if (!s.slice(dash + 1).split('.').every((id) => /^[0-9A-Za-z-]+$/.test(id) && !/^0\d+$/.test(id))) return `invalid prerelease in ${JSON.stringify(raw)}`
+    s = s.slice(0, dash)
+  }
+  const parts = s.split('.')
+  if (partial ? parts.length > 3 || (meta && parts.length !== 3) : parts.length !== 3) return `expected MAJOR.MINOR.PATCH, got ${JSON.stringify(raw)}`
+  if (!parts.every((p) => /^(0|[1-9][0-9]*)$/.test(p) && BigInt(p) <= MAX_INT)) return `invalid numeric segment in ${JSON.stringify(raw)}`
+  return undefined
+}
+
+// CONSTRAINT_OPERATORS are internal/semver's operators, longest first, as ParseConstraint tries them.
+const CONSTRAINT_OPERATORS = ['>=', '<=', '>', '<', '=', '^', '~']
+
+// constraintError mirrors internal/semver's ParseConstraint: "*" or clauses of an operator and a whole or partial version, separated by spaces or commas. It returns why s is not a constraint, or undefined.
+function constraintError(s: string): string | undefined {
+  const trimmed = s.trim()
+  if (trimmed === '' || trimmed === '*') return undefined
+  for (const group of trimmed.split(',')) {
+    if (group.trim() === '') return `invalid constraint ${JSON.stringify(s)}: empty clause`
+    for (const token of group.trim().split(/\s+/)) {
+      if (token === '*') continue
+      const op = CONSTRAINT_OPERATORS.find((prefix) => token.startsWith(prefix)) ?? ''
+      const rest = token.slice(op.length)
+      const err = rest === '' ? 'empty version' : versionError(rest, true)
+      if (err !== undefined) return `invalid constraint clause ${JSON.stringify(token)}: ${err}`
+    }
+  }
+  return undefined
 }
 
 function license(e: Record<string, unknown>, at: string): string {
@@ -196,13 +251,49 @@ function unique(values: string[], at: (i: number) => string, what: string) {
   })
 }
 
-// isModulePath accepts a Go module path as the plugin manifest's ValidateModulePath does: slash-separated elements of letters, digits and -._~, lower-case in the first, none empty, starting or ending with '.', or a name Windows reserves.
+// isModulePath accepts a Go module path as the plugin manifest's ValidateModulePath does: slash-separated elements of letters, digits and -._~, lower-case in the first, none empty, starting or ending with '.', a name Windows reserves or a Windows short name (a '~' and digits ending the part before the first '.'), and no last element v0, v1 or a major version with a leading zero.
 function isModulePath(module: string): boolean {
-  return module.split('/').every((elem, i) => {
+  const elems = module.split('/')
+  const valid = elems.every((elem, i) => {
     if (!(i === 0 ? /^[a-z0-9._~-]+$/ : /^[A-Za-z0-9._~-]+$/).test(elem)) return false
     if (elem.startsWith('.') || elem.endsWith('.') || (i === 0 && elem.startsWith('-'))) return false
-    return !/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(elem.split('.')[0]!.toUpperCase())
+    const base = elem.split('.')[0]!
+    return !/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(base.toUpperCase()) && !/~\d+$/.test(base)
   })
+  return valid && !(elems.length > 1 && /^v(0|1|0\d+)$/.test(elems.at(-1)!))
+}
+
+// pathMajor mirrors golang.org/x/mod/module's SplitPathVersion: the major version a module path ends in (/v2, or .v3 for gopkg.in), '' for none, or undefined when the path's end is not a major version the check applies to.
+function pathMajor(module: string): string | undefined {
+  const digit = (c: string | undefined) => c !== undefined && c >= '0' && c <= '9'
+  let i = module.length
+  if (module.startsWith('gopkg.in/')) {
+    if (module.endsWith('-unstable')) i -= '-unstable'.length
+    while (i > 0 && digit(module[i - 1])) i--
+    if (i <= 1 || module[i - 1] !== 'v' || module[i - 2] !== '.') return undefined
+    const major = module.slice(i - 2)
+    return major.length <= 2 || (major[2] === '0' && major !== '.v0') ? undefined : major
+  }
+  let dot = false
+  while (i > 0 && (digit(module[i - 1]) || module[i - 1] === '.')) {
+    if (module[i - 1] === '.') dot = true
+    i--
+  }
+  if (i <= 1 || i === module.length || module[i - 1] !== 'v' || module[i - 2] !== '/') return ''
+  const major = module.slice(i - 2)
+  return dot || major.length <= 2 || major[2] === '0' || major === '/v1' ? undefined : major
+}
+
+// pathMajorError mirrors golang.org/x/mod/module's CheckPathMajor, which ValidateIndex applies to a plugin's version: Go ties a module's major version to its path, v0 or v1 (or a +incompatible build) for a path without a major version, N for one ending in /vN or .vN. It returns why version (without its v) cannot be a version of module, or undefined.
+function pathMajorError(version: string, module: string): string | undefined {
+  let major = pathMajor(module)
+  if (major === undefined) return undefined
+  if (major.startsWith('.v') && major.endsWith('-unstable')) major = major.slice(0, -'-unstable'.length)
+  if (version.startsWith('0.0.0-') && major === '.v1') return undefined
+  const m = `v${version.split('.')[0]}`
+  const plus = version.indexOf('+')
+  if (major === '') return m === 'v0' || m === 'v1' || (plus >= 0 && version.slice(plus) === '+incompatible') ? undefined : `should be v0 or v1, not ${m}`
+  return m === major.slice(1) ? undefined : `should be ${major.slice(1)}, not ${m}`
 }
 
 // isPackSource accepts what a pack's source may be: a URL the library would fetch, without query or fragment, or a slash-separated path that stays inside the index's directory.

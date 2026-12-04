@@ -20,9 +20,11 @@ Images come only from the index and must be https (or http to a loopback host, a
 
 The header links Plugins after Packages, which makes seven pages. Below 1100px they no longer fit beside the search, the language menu, GitHub and Get started in German or French, so the pages move to the row under the bar there, as they already did below 960px; GitHub and Get started still hide only below 960px. Above 1100px, `.header__nav` scrolls horizontally instead of drawing under the search when a language's names run longer than the bar, as Russian's do up to about 1280px.
 
-## Engine constraint
+## Checks shared with the Go package
 
-The loader checks that a plugin's `engine` is one line without surrounding spaces, not that it is a valid constraint; the Go package parses the constraint, and its CI checks the index that the site reads.
+The loader also checks what `ValidateIndex` gained when #3059 and its follow-up landed: a plugin's `engine` must parse as `internal/semver`'s `ParseConstraint` reads it, its `version` must belong to its module path's major version as `golang.org/x/mod/module`'s `CheckPathMajor` decides (v0 or v1, or a `+incompatible` build, without a `/vN` suffix; N with one), a module path may not end in `v0`, `v1` or a major version with a leading zero or hold a Windows short name, and a version's numbers must fit in a Go `int`. The checks run in `ValidateIndex`'s order, so an index with several faults names the same field in both.
+
+`pkg/tooling/library/testdata/index-checks.yaml` lists indexes that both readers must accept, or refuse at a named field. `TestParseIndexSharedChecks` runs it through `ParseIndex` and `website/plugins/library.spec.ts` through the loader, so a change to the Go checks that the loader does not follow fails the website's tests once a case covers it.
 
 ## Alternatives considered
 
@@ -34,4 +36,4 @@ The loader checks that a plugin's `engine` is one line without surrounding space
 
 ## Consequences
 
-The plugins page and `game library list` read the same file, so they stay in sync without a hosted service. The TypeScript checks duplicate the Go ones and can drift from them when the index schema changes; a schema change must update `website/plugins/library.ts` and its tests in the same change. `website/plugins/library.spec.ts` covers a version 1 and a version 2 index, each refusal, and a build of `virtual:library` that fails on an invalid index.
+The plugins page and `game library list` read the same file, so they stay in sync without a hosted service. The TypeScript checks duplicate the Go ones and can drift from them when the index schema changes; a schema change must update `website/plugins/library.ts` and add its cases to `pkg/tooling/library/testdata/index-checks.yaml` in the same change. `website/plugins/library.spec.ts` covers a version 1 and a version 2 index, each refusal, and a build of `virtual:library` that fails on an invalid index.
