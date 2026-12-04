@@ -88,10 +88,17 @@ func TestAutosaveCoalescesDirtyMarks(t *testing.T) {
 		},
 	}
 
+	// The autosave clock moves only when Update advances it, so whether the three marking ticks land within Every no longer depends on how fast the runner's timer fires (Windows runners can stretch 10ms ticks well past 40ms).
+	start := time.Now()
+	var elapsed atomic.Int64
+	gameserver.SetAutosaveClock(as, func() time.Time { return start.Add(time.Duration(elapsed.Load())) })
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	const settleTicks = 5
 	var ticks atomic.Int32
+	settled := make(chan struct{})
 	m := &gameserver.Match{
 		Name: "coalesce",
 		Rate: 100,
@@ -103,6 +110,13 @@ func TestAutosaveCoalescesDirtyMarks(t *testing.T) {
 				for range 5 {
 					as.MarkDirty("world.yaml")
 				}
+			}
+			// From the last marking tick on, a full interval passes per tick: the first mark comes due right after tick 3's Update, and the later ticks show a clean key is not written again.
+			if n >= 3 {
+				elapsed.Add(int64(as.Every))
+			}
+			if n == 3+settleTicks {
+				close(settled)
 			}
 		},
 	}
@@ -123,8 +137,12 @@ func TestAutosaveCoalescesDirtyMarks(t *testing.T) {
 		t.Fatal("timed out waiting for coalesced autosave write")
 	}
 
-	// Give a couple more intervals to ensure no extra redundant writes happen once clean.
-	time.Sleep(100 * time.Millisecond)
+	// Wait for several more intervals to pass on the autosave clock so a redundant write of the clean key would have been queued.
+	select {
+	case <-settled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the match to tick past the write")
+	}
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("Runner.Run: %v", err)
