@@ -79,6 +79,18 @@ func TestGPUSortRefusesWorkgroupsOverTheLimit(t *testing.T) {
 	if err := validateGPULimits3D(lim, cfg); err != nil {
 		t.Fatalf("alpha-blended 4096 slots: %v", err)
 	}
+
+	// Over the slots' own workgroup limit, the fix must also leave room for the sort, or following it meets the sort's refusal.
+	for _, tc := range []struct {
+		blend ParticleBlendMode
+		fix   string
+	}{{BlendAlpha, "4096"}, {BlendAdditive, "6400"}} {
+		cfg.Blend, cfg.MaxParticles = tc.blend, 7000
+		err := validateGPULimits3D(lim, cfg)
+		if !errors.As(err, &le) || le.Field != "maxParticles" || !strings.Contains(le.Fix, tc.fix) {
+			t.Fatalf("blend %v, 7000 slots: err = %v, want a fix lowering maxParticles to %s", tc.blend, err, tc.fix)
+		}
+	}
 }
 
 // TestGPUSortStagesCoverEveryPowerOfTwo checks the padded sort size and the number of bitonic stages an emitter records for capacities on and off a power of two.

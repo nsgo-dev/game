@@ -183,20 +183,33 @@ func validateGPULimits3D(lim gpu.Limits, cfg Emitter3DConfig) error {
 	if capacity <= 0 {
 		capacity = defaultMaxParticles
 	}
+	sorts := gpuSorts(cfg)
+	// fit is the largest maxParticles every check below passes, which each refusal suggests, so following one refusal's fix never meets another.
+	fit := uint64(math.MaxUint64)
+	if limit := lim.MaxStorageBufferBindingSize; limit > 0 {
+		fit = limit / gpuSimSpawnStride
+	}
+	if limit := lim.MaxComputeWorkgroupsPerDim; limit > 0 {
+		slots := uint64(limit) * gpuSimWorkgroup
+		if sorts {
+			slots = gpuSortFit(slots)
+		}
+		fit = min(fit, slots)
+	}
 	// A burst of every slot queues one spawn record per slot, the largest per-particle binding, so it sets the limit rather than the state.
 	if limit := lim.MaxStorageBufferBindingSize; limit > 0 && uint64(capacity)*gpuSimSpawnStride > limit {
-		return loaderr.Errorf("maxParticles", fmt.Sprintf("lower maxParticles to %d or less for this device", limit/gpuSimSpawnStride),
+		return loaderr.Errorf("maxParticles", fmt.Sprintf("lower maxParticles to %d or less for this device", fit),
 			"particles: maxParticles %d needs %d bytes of spawn records, over this device's %d-byte storage binding limit", capacity, uint64(capacity)*gpuSimSpawnStride, limit)
 	}
 	if limit := lim.MaxComputeWorkgroupsPerDim; limit > 0 && gpuSimGroups(capacity) > limit {
-		return loaderr.Errorf("maxParticles", fmt.Sprintf("lower maxParticles to %d or less for this device", uint64(limit)*gpuSimWorkgroup),
+		return loaderr.Errorf("maxParticles", fmt.Sprintf("lower maxParticles to %d or less for this device", fit),
 			"particles: maxParticles %d needs %d compute workgroups, over this device's limit of %d", capacity, gpuSimGroups(capacity), limit)
 	}
-	if gpuSorts(cfg) {
+	if sorts {
 		// The sort pads the slots to a power of two, whose workgroups may pass the dispatch limit the slots themselves stay within; its 8-byte pairs stay under the storage limit the 64-byte spawn records already checked.
 		n := gpuSortSize(capacity)
 		if limit := lim.MaxComputeWorkgroupsPerDim; limit > 0 && gpuSimGroups(n) > limit {
-			return loaderr.Errorf("maxParticles", fmt.Sprintf("lower maxParticles to %d or less, or set blend: additive, for this device", gpuSortFit(uint64(limit)*gpuSimWorkgroup)),
+			return loaderr.Errorf("maxParticles", fmt.Sprintf("lower maxParticles to %d or less, or set blend: additive, for this device", fit),
 				"particles: depth-sorting maxParticles %d needs %d compute workgroups, over this device's limit of %d", capacity, gpuSimGroups(n), limit)
 		}
 	}
