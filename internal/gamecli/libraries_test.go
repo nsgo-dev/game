@@ -54,7 +54,7 @@ func TestLibraryReadsTheProjectsLibraries(t *testing.T) {
 		t.Fatalf("list: exit %d (stderr: %s)", code, stderr)
 	}
 	rows := rowsOf(stdout.String())
-	if len(rows) != 3 || !slices.Equal(rows[0], strings.Fields("PACK KIND VERSION INSTALLED DESCRIPTION LIBRARY")) ||
+	if len(rows) != 3 || !slices.Equal(rows[0], strings.Fields("PACK KIND VERSION INSTALLED REVIEW PUBLISHER DESCRIPTION LIBRARY")) ||
 		rows[1][0] != "dungeon-tiles" || rows[1][len(rows[1])-1] != sharedIndex ||
 		rows[2][0] != "dungeon-tiles" || rows[2][len(rows[2])-1] != studioIndex {
 		t.Fatalf("list tiles =\n%s", stdout)
