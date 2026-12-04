@@ -1527,7 +1527,7 @@ func TestAuthoredSchemaDocsExamplesValidate(t *testing.T) {
 		"placement":             placement.SchemaURL,
 		"rhythm":                rhythm.SchemaURL,
 		"gameui#credits":        gameui.CreditsSchemaURL,
-		"assets#groups":          assets.GroupsSchemaURL,
+		"assets#groups":         assets.GroupsSchemaURL,
 	}
 	for _, lang := range []string{"en", "zh"} {
 		data, err := os.ReadFile(filepath.Join(root, "docs", lang, "formats.md"))

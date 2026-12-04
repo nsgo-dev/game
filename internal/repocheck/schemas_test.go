@@ -9,7 +9,7 @@ import (
 
 // schemaDocs maps each format's entry on docs/en/formats.md that has a published JSON Schema to the schema URL, or URLs when one format reads several versions. The test checks each file in website/public/schemas and its $id, and TestFormatsPage already checks that the entry exists on both pages, so a schema entry added here names a schema the Check workflow also verifies against the Go types.
 var schemaDocs = map[string][]string{
-	"assets#groups":              {"https://nsgo.games/schemas/assets-groups.v1.json"},
+	"assets#groups":               {"https://nsgo.games/schemas/assets-groups.v1.json"},
 	"project":                     {"https://nsgo.games/schemas/game.v1.json", "https://nsgo.games/schemas/game.v2.json"},
 	"project#brief":               {"https://nsgo.games/schemas/brief.v1.json"},
 	"project#assets-plan":         {"https://nsgo.games/schemas/assets-plan.v1.json"},
