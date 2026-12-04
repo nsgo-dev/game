@@ -259,6 +259,8 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/pixelfx/weather` | Experimental | [pixelfx](pixelfx.md) |
 | `game/pkg/placeholder` | Experimental | [Placeholder Assets](placeholder.md) |
 | `game/pkg/placement` | Experimental | [placement](placement.md) |
+| `game/pkg/placement/gridmapterrain` | Experimental | [placement](placement.md) |
+| `game/pkg/placement/tileterrain` | Experimental | [placement](placement.md) |
 | `game/pkg/platformer` | Experimental | [platformer](platformer.md) |
 | `game/pkg/postfx` | Experimental | [postfx](postfx.md) |
 | `game/pkg/procgen` | Experimental | [procgen](procgen.md) |

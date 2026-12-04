@@ -9,7 +9,7 @@ import (
 	"slices"
 )
 
-// Terrain is the map under a grid: which cells exist and which tags each has. A game implements it over its tilemap, its 3D grid map or its own data, so tags can come from tile flags, typed tile data, or the game's state, such as the road its player built. [Area] is a Terrain held in memory.
+// Terrain is the map under a grid: which cells exist and which tags each has. Packages tileterrain and gridmapterrain implement it over a tilemap, with tags from tile flags and typed tile data, and over a 3D grid map; [Area] is a Terrain held in memory; and a game implements it over its own data, or wraps one of these, for tags from its state, such as the road its player built.
 type Terrain interface {
 	// Contains reports whether c is on the map. An object may cover only cells the map contains.
 	Contains(c Cell) bool
@@ -191,7 +191,14 @@ type Grid[ID cmp.Ordered] struct {
 	objects map[ID]Placement
 }
 
-// NewGrid returns an empty grid over terrain whose objects take their shapes from doc. It returns doc's validation error, and an error when terrain is nil.
+// LatticeTerrain is a Terrain whose cells are of one lattice, such as a tilemap's, which are hex cells on a hexagonal map and square cells on any other.
+type LatticeTerrain interface {
+	Terrain
+	// Lattice returns the lattice of the terrain's cells.
+	Lattice() Lattice
+}
+
+// NewGrid returns an empty grid over terrain whose objects take their shapes from doc. It returns doc's validation error, an error when terrain is nil, and an error when terrain is a LatticeTerrain of another lattice than doc's.
 func NewGrid[ID cmp.Ordered](doc *Document, terrain Terrain) (*Grid[ID], error) {
 	cat, err := compile(doc)
 	if err != nil {
@@ -199,6 +206,9 @@ func NewGrid[ID cmp.Ordered](doc *Document, terrain Terrain) (*Grid[ID], error) 
 	}
 	if terrain == nil {
 		return nil, errors.New("placement: nil terrain")
+	}
+	if lt, ok := terrain.(LatticeTerrain); ok && lt.Lattice() != cat.lattice {
+		return nil, fmt.Errorf("placement: the footprint document's lattice is %s and the terrain's is %s", cat.lattice, lt.Lattice())
 	}
 	return &Grid[ID]{cat: cat, terrain: terrain, cells: make(map[Cell]ID), objects: make(map[ID]Placement)}, nil
 }

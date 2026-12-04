@@ -197,7 +197,7 @@ func (m *Tilemap) WorldToTile(p core.Point) (col, row int) {
 			qf := (px - x0) / colW
 			rf := (py-y0)/th - 0.5*qf
 			q, r := cubeRound(qf, rf)
-			return m.axialToOffset(q, r)
+			return m.AxialToOffset(q, r)
 		}
 		rowH := (th + s) / 2
 		if rowH <= 0 {
@@ -211,7 +211,7 @@ func (m *Tilemap) WorldToTile(p core.Point) (col, row int) {
 		rf := (py - y0) / rowH
 		qf := (px-x0)/tw - 0.5*rf
 		q, r := cubeRound(qf, rf)
-		return m.axialToOffset(q, r)
+		return m.AxialToOffset(q, r)
 
 	default:
 		return int(math.Floor(px / tw)), int(math.Floor(py / th))
@@ -234,7 +234,8 @@ func cubeRound(qf, rf float64) (int, int) {
 	return int(q), int(r)
 }
 
-func (m *Tilemap) offsetToAxial(col, row int) (q, r int) {
+// OffsetToAxial converts hexagonal cell (col, row), in the offset coordinates the map indexes its tiles by, to axial coordinates (q, r) for the map's StaggerAxis and StaggerIndex. In axial coordinates a cell's six neighbors are (q±1, r), (q, r±1), (q+1, r-1) and (q-1, r+1) on every row or column, which offset coordinates cannot say. AxialToOffset converts back.
+func (m *Tilemap) OffsetToAxial(col, row int) (q, r int) {
 	if m.StaggerAxis == StaggerX {
 		if m.StaggerIndex == StaggerEven {
 			return col, row - (col+(col&1))/2
@@ -247,7 +248,8 @@ func (m *Tilemap) offsetToAxial(col, row int) (q, r int) {
 	return col - (row-(row&1))/2, row
 }
 
-func (m *Tilemap) axialToOffset(q, r int) (col, row int) {
+// AxialToOffset converts axial coordinates (q, r) to the hexagonal cell (col, row) the map indexes its tiles by, undoing OffsetToAxial.
+func (m *Tilemap) AxialToOffset(q, r int) (col, row int) {
 	if m.StaggerAxis == StaggerX {
 		if m.StaggerIndex == StaggerEven {
 			return q, r + (q+(q&1))/2
@@ -271,10 +273,10 @@ var hexAxialDirections = [6][2]int{
 
 // HexNeighbors returns the 6 hexagonal neighbors of offset cell (col, row) for the map's StaggerAxis and StaggerIndex.
 func (m *Tilemap) HexNeighbors(col, row int) [6][2]int {
-	q, r := m.offsetToAxial(col, row)
+	q, r := m.OffsetToAxial(col, row)
 	var out [6][2]int
 	for i, dir := range hexAxialDirections {
-		nc, nr := m.axialToOffset(q+dir[0], r+dir[1])
+		nc, nr := m.AxialToOffset(q+dir[0], r+dir[1])
 		out[i] = [2]int{nc, nr}
 	}
 	return out
@@ -282,8 +284,8 @@ func (m *Tilemap) HexNeighbors(col, row int) [6][2]int {
 
 // HexDistance returns the grid step distance between hexagonal cells (c1, r1) and (c2, r2).
 func (m *Tilemap) HexDistance(c1, r1, c2, r2 int) int {
-	q1, r1a := m.offsetToAxial(c1, r1)
-	q2, r2a := m.offsetToAxial(c2, r2)
+	q1, r1a := m.OffsetToAxial(c1, r1)
+	q2, r2a := m.OffsetToAxial(c2, r2)
 	dq := q1 - q2
 	dr := r1a - r2a
 	ds := -dq - dr

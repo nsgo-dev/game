@@ -31,5 +31,5 @@ City builders, farming sims, base building, tower defense with large towers and 
 
 - Games get previews, undo and saves from one package, and the format is checked by `formattest` with fixtures in `pkg/placement/testdata` and entries on both formats pages.
 - The old API (`New`, `Footprint{ID, Cells}`, `Rotate`, `Failure`) is gone; the package is experimental and had no importers, and `changelog.d/placement-footprints-rules-1521.md` says how to update.
-- Not done yet, and tracked on #1521: a `Ghost` helper that snaps a world-space pointer to a cell and runs drag-then-confirm for touch, `Terrain` adapters for tilemap flags and custom data and for `world3d.GridMap`, conversion between tilemap hex offset coordinates and axial cells, and moving towerdefense2d and rts2d onto the package.
+- The ghost preview, the tilemap and grid map terrains and hex offset conversion are in [Placement ghosts and tilemap and 3D grid map terrains](2026-12-04-placement-ghost-terrains-1521.md); moving towerdefense2d and rts2d onto the package is tracked on #1521.
 - Verification: `go tool nsgo test ./pkg/placement/...` covers rotated L-shaped masks, hex rotation and adjacency, an isometric tilemap's pointer cell, every problem kind, moves over the object's own cells, an undo history replayed both ways, layout round trips and all-or-nothing loads.

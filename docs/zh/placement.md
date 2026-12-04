@@ -1,6 +1,6 @@
 # 建造网格
 
-`game/placement` 放置占据多个格子的物体，例如建筑、塔、围栏、洒水器和家具：足迹由格子遮罩、枢轴和允许的旋转组成，从带版本的 YAML 加载；在方格或六边形格上记录占用；按物体下方和周围格子的标签判断能否放置；变更可撤销；已放置的物体保存为确定性的 YAML 列表。
+`game/placement` 放置占据多个格子的物体，例如建筑、塔、围栏、洒水器和家具：足迹由格子遮罩、枢轴和允许的旋转组成，从带版本的 YAML 加载；在方格或六边形格上记录占用；按物体下方和周围格子的标签判断能否放置，标签可从瓦片地图和 3D 网格地图读取；确认前在指针或手指下预览物体的虚影；变更可撤销；已放置的物体保存为确定性的 YAML 列表。
 
 ```go
 import "github.com/nsgo-dev/game/pkg/placement"
@@ -43,7 +43,45 @@ type Terrain interface {
 }
 ```
 
-游戏可以基于瓦片地图的瓦片标志或自定义数据、3D 网格地图或自身状态来实现它，例如给玩家修好的道路旁边的格子打上标签。`placement.Area` 是保存在内存中的地形，提供 `Add`、`AddRect`、`Untag` 和 `Delete`。
+`tileterrain.Terrain` 从瓦片地图读取地形，`gridmapterrain.Terrain` 从 3D 网格地图读取；`placement.Area` 是保存在内存中的地形，提供 `Add`、`AddRect`、`Untag` 和 `Delete`。需要自己的标签（例如玩家修好的道路旁边）的游戏可以嵌入其中之一并重写 `HasTag`。带有 `Lattice()` 方法的地形（两个适配器都有）必须与文档的格子类型一致，否则 `NewGrid` 会拒绝它。
+
+### 瓦片地图
+
+`game/pkg/placement/tileterrain` 把网格放在[瓦片地图](tilemap.md)上：
+
+```go
+terrain := &tileterrain.Terrain{
+	Map:   m,
+	Flags: map[string]tilemap.TileFlags{"buildable": flagBuildable},
+	Data:  []string{"terrain", "road"},
+}
+grid, err := placement.NewGrid[string](doc, terrain)
+if err != nil {
+	return err
+}
+cell := terrain.CellAt(cam.ScreenToWorld(pointer))
+center := terrain.Center(cell)
+```
+
+- 某个地面图层在格子上有瓦片时，该格子就在地图上：地面图层是 `Layers` 列出索引的瓦片图层，留空时是全部瓦片图层。
+- `Flags` 把瓦片标志作为标签：格子的标志（`FlagsAt`，包括 `SetCellFlags` 的覆盖）含有 `flagBuildable` 的某一位时，格子带有 `buildable`。
+- `Data` 指定图块集中带类型的自定义数据层：`bool` 层在地面瓦片的值为 true 时给格子打上该层自己的名字，`string` 层给格子打上它的值，例如 `terrain` 层中的 `soil` 或 `water`。
+- 正交和等距地图是方格，格子就是瓦片的列和行。交错地图是按偏移行或列索引的等距地图，因此 `Cell(col, row)` 和 `Tile(cell)` 在它的瓦片与菱形的列和行之间转换，足迹在后者中可以整体旋转。六边形地图是轴向坐标的六边形格，经由地图的 `OffsetToAxial` 和 `AxialToOffset` 转换。
+- `CellAt(point)` 把世界坐标中的点对齐到它下方的格子，`Center(cell)` 返回格子在世界坐标中的中心，用于绘制。
+
+### 3D 网格地图
+
+`game/pkg/placement/gridmapterrain` 把网格放在 [3D 网格地图](world3d.md)的一层地面上：格子 `(x, y)` 是地图的格子 `(x, Floor, y)`，地面在格子上有网格瓦片时该格子就在地图上，`Tags` 按名字给每种网格瓦片指定标签。
+
+```go
+terrain := &gridmapterrain.Terrain{Map: gm, Floor: 0, Tags: map[string][]string{"grass": {"soil"}, "path": {"road"}}}
+cell, ok := terrain.CellOnRay(pointerRay)
+if ok && grid.CanPlace("barn", cell, rotation).OK() {
+	gm.SetCell(world3d.GridCoord{X: cell.X, Y: 1, Z: cell.Y}, barnTile, gridmapterrain.Orientation(rotation))
+}
+```
+
+`CellOnRay` 返回一条射线（例如相机穿过指针的射线）与地面顶面（`Surface()`）相交处的格子，`CellAt` 返回包含某个世界坐标点的那一列格子，`Center` 返回格子顶面的中心。`Orientation(rotation)` 是让网格从上方看顺时针旋转的网格地图朝向，与足迹的旋转方向一致。
 
 ## 放置物体
 
@@ -68,6 +106,30 @@ if res.OK() {
 - `CanMove(id, cell, rotation)` 检查移动；物体离开的格子不会阻挡它。
 - `Place`、`Move` 和 `Remove` 修改网格。被拒绝的放置或移动返回带有 `Result` 的 `*RefusedError`；ID 已存在时返回 `ErrDuplicateID`，ID 不存在时返回 `ErrUnknownID`。
 - `At(cell)`、`Get(id)`、`Cells(id)`、`Len()` 和按 ID 顺序遍历物体的 `All()` 用于读取网格。
+
+## 虚影
+
+`Ghost` 是玩家正在放置或移动、尚未确认的物体。`grid.Ghost(id, footprint, cell, rotation)` 为新物体创建虚影，`grid.GhostOf(id)` 创建移动已放置物体的虚影，该物体自身的格子不会阻挡它。在应用它的变更之前，虚影不会修改网格。
+
+```go
+ghost := grid.Ghost("house-2", "farmhouse", terrain.CellAt(cam.ScreenToWorld(screenCenter)), 0)
+
+res := ghost.Check()
+for _, c := range res.Cells {
+	drawGhostCell(terrain.Center(c), res.Blocked(c))
+}
+
+change, err := ghost.Confirm()
+if err == nil {
+	history.Do(change)
+}
+```
+
+- `Check()` 按网格的当前状态检查虚影，用于把每个格子画成绿色或红色，并且只在 `OK()` 时启用确认按钮。
+- 使用鼠标时，`Hover(cell)` 把枢轴放到指针下方的格子上，点击即确认。
+- 使用触摸时，落在虚影某个格子上的手指会抓住它（`Grab(cell)` 返回 true），`Drag(cell)` 按手指抓住的格子移动它，物体不会跳到手指下方；`Drop()` 让它停在原处，由确认按钮放置。落在虚影之外的触摸（`Grab` 返回 false）交给视图处理，用于平移地图或用 `Set` 把虚影移到那里。
+- `Rotate(1)` 转到足迹允许的下一个旋转，`Rotate(-1)` 转到上一个。
+- `Confirm()` 返回放置或移动该物体的变更但不应用它，交给撤销历史的 `Do` 或变更的 `Apply`；放不下时返回 `*RefusedError`。
 
 ## 撤销
 

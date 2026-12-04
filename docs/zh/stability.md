@@ -259,6 +259,8 @@
 | `game/pkg/pixelfx/weather` | 实验性 | [pixelfx](pixelfx.md) |
 | `game/pkg/placeholder` | 实验性 | [Placeholder Assets](placeholder.md) |
 | `game/pkg/placement` | 实验性 | [placement](placement.md) |
+| `game/pkg/placement/gridmapterrain` | 实验性 | [placement](placement.md) |
+| `game/pkg/placement/tileterrain` | 实验性 | [placement](placement.md) |
 | `game/pkg/platformer` | 实验性 | [platformer](platformer.md) |
 | `game/pkg/postfx` | 实验性 | [postfx](postfx.md) |
 | `game/pkg/procgen` | 实验性 | [procgen](procgen.md) |

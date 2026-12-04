@@ -1,6 +1,6 @@
 # Placement grids
 
-`game/placement` places objects that cover several cells, such as buildings, towers, fences, sprinklers and furniture: footprints with a cell mask, a pivot and allowed rotations, loaded from versioned YAML; occupancy over square or hex cells; rules on the tags of the cells under and around an object; undoable changes; and the placed objects saved as a deterministic YAML list.
+`game/placement` places objects that cover several cells, such as buildings, towers, fences, sprinklers and furniture: footprints with a cell mask, a pivot and allowed rotations, loaded from versioned YAML; occupancy over square or hex cells; rules on the tags of the cells under and around an object, read from tilemaps and 3D grid maps; a ghost that previews an object under a pointer or a finger before it is confirmed; undoable changes; and the placed objects saved as a deterministic YAML list.
 
 ```go
 import "github.com/nsgo-dev/game/pkg/placement"
@@ -43,7 +43,45 @@ type Terrain interface {
 }
 ```
 
-A game implements it over its tilemap's tile flags or custom data, its 3D grid map, or its own state, such as tagging the cells next to a road its player built. `placement.Area` is a terrain held in memory, with `Add`, `AddRect`, `Untag` and `Delete`.
+`tileterrain.Terrain` reads it from a tilemap and `gridmapterrain.Terrain` from a 3D grid map; `placement.Area` is a terrain held in memory, with `Add`, `AddRect`, `Untag` and `Delete`. A game that adds tags of its own, such as next to the roads its player built, embeds one of them and overrides `HasTag`. A terrain with a `Lattice()` method, as both adapters have, must match the document's lattice, or `NewGrid` refuses it.
+
+### Tilemaps
+
+`game/pkg/placement/tileterrain` puts a grid on a [tilemap](tilemap.md):
+
+```go
+terrain := &tileterrain.Terrain{
+	Map:   m,
+	Flags: map[string]tilemap.TileFlags{"buildable": flagBuildable},
+	Data:  []string{"terrain", "road"},
+}
+grid, err := placement.NewGrid[string](doc, terrain)
+if err != nil {
+	return err
+}
+cell := terrain.CellAt(cam.ScreenToWorld(pointer))
+center := terrain.Center(cell)
+```
+
+- A cell is on the map when one of the ground layers has a tile there: the tile layers whose indexes `Layers` lists, or all of them.
+- `Flags` gives tile flags as tags: a cell has `buildable` when its flags (`FlagsAt`, which includes a `SetCellFlags` override) have a bit of `flagBuildable`.
+- `Data` names typed custom data layers of the tilesets: a `bool` layer tags a cell with its own name where a ground tile's value is true, and a `string` layer tags it with the value, such as `soil` or `water` from a `terrain` layer.
+- Orthogonal and isometric maps are square lattices whose cells are the tiles' columns and rows. A staggered map is an isometric map indexed by offset rows or columns, so `Cell(col, row)` and `Tile(cell)` convert between its tiles and the diamond's columns and rows, in which footprints turn rigidly. A hexagonal map is a hex lattice in axial coordinates, through the map's `OffsetToAxial` and `AxialToOffset`.
+- `CellAt(point)` snaps a world-space point to the cell under it, and `Center(cell)` returns the cell's world-space center for drawing.
+
+### 3D grid maps
+
+`game/pkg/placement/gridmapterrain` puts a grid on one floor of a [3D grid map](world3d.md): cell `(x, y)` is the map's cell `(x, Floor, y)`, a cell is on the map when the floor has a mesh tile there, and `Tags` gives each mesh tile, by name, its tags.
+
+```go
+terrain := &gridmapterrain.Terrain{Map: gm, Floor: 0, Tags: map[string][]string{"grass": {"soil"}, "path": {"road"}}}
+cell, ok := terrain.CellOnRay(pointerRay)
+if ok && grid.CanPlace("barn", cell, rotation).OK() {
+	gm.SetCell(world3d.GridCoord{X: cell.X, Y: 1, Z: cell.Y}, barnTile, gridmapterrain.Orientation(rotation))
+}
+```
+
+`CellOnRay` returns the cell where a ray, such as the camera's through the pointer, meets the top of the floor (`Surface()`), `CellAt` the cell whose column holds a world-space point, and `Center` the center of a cell's top. `Orientation(rotation)` is the grid map orientation that turns a mesh clockwise seen from above, as a footprint turns.
 
 ## Placing objects
 
@@ -68,6 +106,30 @@ if res.OK() {
 - `CanMove(id, cell, rotation)` checks a move; the cells the object leaves do not block it.
 - `Place`, `Move` and `Remove` change the grid. A refused placement or move returns a `*RefusedError` holding its `Result`; an ID already placed returns `ErrDuplicateID`, and an unknown one `ErrUnknownID`.
 - `At(cell)`, `Get(id)`, `Cells(id)`, `Len()` and `All()`, which yields the objects in order of ID, read the grid.
+
+## Ghosts
+
+A `Ghost` is the object a player is placing or moving before it is confirmed. `grid.Ghost(id, footprint, cell, rotation)` starts one for a new object and `grid.GhostOf(id)` one that moves a placed object, which its own cells do not block. A ghost changes nothing until its change is applied.
+
+```go
+ghost := grid.Ghost("house-2", "farmhouse", terrain.CellAt(cam.ScreenToWorld(screenCenter)), 0)
+
+res := ghost.Check()
+for _, c := range res.Cells {
+	drawGhostCell(terrain.Center(c), res.Blocked(c))
+}
+
+change, err := ghost.Confirm()
+if err == nil {
+	history.Do(change)
+}
+```
+
+- `Check()` checks the ghost against the grid as it is now, for drawing each cell green or red and enabling a confirm button only while `OK()`.
+- With a mouse, `Hover(cell)` puts the pivot on the cell under the pointer, and a click confirms.
+- With touch, a finger that lands on one of the ghost's cells grabs it (`Grab(cell)` reports true) and `Drag(cell)` moves it by the cell it holds, so the object never jumps under the finger; `Drop()` leaves it where it is, and a confirm button places it. A touch off the ghost (`Grab` reports false) is the view's, to pan the map or `Set` the ghost there.
+- `Rotate(1)` turns it to the next rotation its footprint allows, and `Rotate(-1)` to the previous one.
+- `Confirm()` returns the change that places or moves the object without applying it, for an undo history's `Do` or the change's `Apply`, and a `*RefusedError` when it does not fit.
 
 ## Undo
 

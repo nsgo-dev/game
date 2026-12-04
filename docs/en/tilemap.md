@@ -337,7 +337,7 @@ if hit, ok := m.Raycast(enemyEye, playerPos, tilemap.TileSolid); ok {
 Set `Orientation` (`OrientationOrthogonal`, `OrientationIsometric`, `OrientationStaggered`, or `OrientationHexagonal`) together with `StaggerAxis` (`StaggerY` / `StaggerX`), `StaggerIndex` (`StaggerOdd` / `StaggerEven`), and `HexSideLength` to project and draw diamond isometric, staggered isometric, and pointy-top or flat-top hexagonal maps:
 
 - `TileOrigin(col, row)` and `TileToWorld(col, row)` return each cell's bounding-box origin and center in world coordinates, and `WorldToTile(p)` round-trips any interior world point back to `(col, row)`.
-- `HexNeighbors(col, row)` and `HexDistance(c1, r1, c2, r2)` compute exact 6-neighbor adjacency and cube distance for both stagger axes and indices.
+- `HexNeighbors(col, row)` and `HexDistance(c1, r1, c2, r2)` compute exact 6-neighbor adjacency and cube distance for both stagger axes and indices, and `OffsetToAxial(col, row)` and `AxialToOffset(q, r)` convert a cell between the offset coordinates tiles are indexed by and axial coordinates, such as [placement](placement.md)'s hex cells.
 - For pathfinding and tactics movement ranges on these projections, pass `pathfind.TopologyFromTilemap(m)` to [`game/pathfind`](pathfind.md#hexagonal-and-staggered-topologies) (`AStar.Topology`, `AStar.MovementRange`, `ReachableCells`), or wrap a hex map directly with `pathfind.NewHexGrid(m)` for [`pathfind.GraphSearch`](pathfind.md#generic-graph-search-hex-adapters-and-waypoint-graphs) (including reconstructed paths to every cell in range).
 - For line-of-sight visibility and tile-aligned fog rendering over isometric, staggered, and hex maps, build a [`game/fog`](fog.md) with `fog.NewFromTilemap(m, tilemap.TileSolid)`.
 

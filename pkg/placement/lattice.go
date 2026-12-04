@@ -9,6 +9,10 @@
 // # Grids
 //
 // A [Grid] holds the placed objects of one map. [Grid.CanPlace] and [Grid.CanMove] return a [Result] that lists every cell the object would cover and every problem with it, for drawing a green or red preview; [Grid.Place], [Grid.Move] and [Grid.Remove] change the grid, and [Grid.PlanPlace], [Grid.PlanMove] and [Grid.PlanRemove] return the same changes as a [Change] for an undo history (package undo). [Grid.Layout] and [Grid.Load] save and restore the placed objects through [EncodeLayout] and [ParseLayout].
+//
+// # Ghosts
+//
+// A [Ghost] is an object a player is placing or moving, before it is confirmed: [Ghost.Hover] follows a mouse pointer, [Ghost.Grab], [Ghost.Drag] and [Ghost.Drop] move it under a finger, [Ghost.Check] colors its cells, and [Ghost.Confirm] returns the change that places it. Packages tileterrain and gridmapterrain are the terrains of tilemaps and 3D grid maps, and turn a pointer into a cell.
 package placement
 
 // Cell is a cell of a grid. On the square lattice it is a column and a row, with rows growing downward as a tilemap's do; on the hex lattice it is axial coordinates, q in X and r in Y.
