@@ -19,15 +19,23 @@ type Option func(*config)
 type config struct {
 	pollInterval time.Duration
 	debounce     time.Duration
-	// now is the clock the poll loop and pattern registration read; tests replace it to move debounce time explicitly.
-	now func() time.Time
+	// clock is what the poll loop and pattern registration read the time from; tests replace it to move debounce time explicitly. It is an interface rather than a func so config stays comparable.
+	clock clock
 }
+
+type clock interface {
+	Now() time.Time
+}
+
+type wallClock struct{}
+
+func (wallClock) Now() time.Time { return time.Now() }
 
 func defaultConfig() config {
 	return config{
 		pollInterval: DefaultPollInterval,
 		debounce:     DefaultDebounce,
-		now:          time.Now,
+		clock:        wallClock{},
 	}
 }
 
