@@ -21,6 +21,6 @@ On a Steam Deck, Steam Input hands the game a virtual Xbox pad, so the name-base
 ## Consequences
 
 - A Deck shows Deck prompts and Steam's keyboard with two calls in the game's setup, and off a Deck nothing changes: the override stays unset and `ShowTextInput` fails outside Big Picture, so `OnScreenKeyboard` opens as before.
-- The override applies to every gamepad, so an external PlayStation pad plugged into a Deck also shows Deck prompts. Telling pads apart needs `ISteamInput::GetInputTypeForHandle`, which arrives with the Steam Input API work of #1765.
+- The override applies to every gamepad, so an external PlayStation pad plugged into a Deck also shows Deck prompts, unless the game sets it from `steamworks.InputBridge.ControllerType`, which reads `ISteamInput::GetInputTypeForHandle` ([Steam Input actions](2026-12-04-steam-input-actions.md)).
 - Not verified on a Deck: Steam's keyboard was exercised only through `FakeDriver`.
-- Remaining parts of #1765: the 1280x800 full-screen default on a Deck, `input.SteamInput` with the generated `game_actions_<appid>.vdf`, action sets and origins, and the Deck checklist (#1768).
+- Remaining parts of #1765: the 1280x800 full-screen default on a Deck. Steam Input's actions file, action sets and origins are in [Steam Input actions](2026-12-04-steam-input-actions.md).

@@ -870,6 +870,15 @@ go tool game remoteconfig diff prev/remoteconfig.yaml remoteconfig.yaml
 
 校验、签名、比较 `remoteconfig.yaml` 文件并生成 Ed25519 签名密钥（见 [liveops](liveops.md#签名远程配置与-ab-实验)）：`keygen` 写出权限为 `0600` 的 PKCS #8 Ed25519 私钥 PEM 文件，并打印供客户端固定的 `key_id` 和 base64 `public_key`；`check` 校验 YAML 结构、键类型、语义版本范围与实验权重，支持用 `-schedule` 交叉校验实验的 `event:` 活动窗口，并用 `-key`（`-verify`）校验 Ed25519 签名；`sign` 对规范无签名 YAML 字节签名（可选通过 `-serial` 更新修订号），写出到 `-out`、`-in-place` 或标准输出；`diff` 输出两份配置间的确定性语义差异（忽略仅签名变化）。
 
+### steam
+
+```sh
+go tool game steam actions -appid 480
+go tool game steam actions -appid 480 -check
+```
+
+根据 `game.yaml` 的输入映射写出 Steam Input 游戏内动作文件 `game_actions_<appid>.vdf`（见 [steamworks](steamworks.md#steam-input)），写到项目目录或 `-out` 指定的位置；`-check` 在文件缺失或与 `game.yaml` 不再一致时失败，不写文件。同一份 `game.yaml` 总是生成相同的字节。
+
 ### completion
 
 ```sh

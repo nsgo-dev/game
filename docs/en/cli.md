@@ -870,6 +870,15 @@ go tool game remoteconfig diff prev/remoteconfig.yaml remoteconfig.yaml
 
 Validates, signs, diffs and generates Ed25519 keys for `remoteconfig.yaml` files ([liveops](liveops.md#signed-remote-config-and-ab-experiments)): `keygen` writes a PKCS #8 Ed25519 private key PEM file (`0600`) and prints its `key_id` and base64 `public_key` for client pinning; `check` validates the YAML schema, key types, semver ranges and experiment weights, optionally cross-checking experiment `event:` windows against `-schedule` and verifying the Ed25519 signature against `-key` (`-verify`); `sign` signs the canonical unsigned YAML bytes (optionally updating `-serial`) and writes to `-out`, `-in-place`, or stdout; `diff` prints a deterministic semantic summary of changes between two revisions, ignoring signature-only differences.
 
+### steam
+
+```sh
+go tool game steam actions -appid 480
+go tool game steam actions -appid 480 -check
+```
+
+Writes the Steam Input in-game actions file, `game_actions_<appid>.vdf`, from `game.yaml`'s input map ([steamworks](steamworks.md#steam-input)), into the project directory or `-out`; `-check` fails when the file is missing or no longer matches `game.yaml`, without writing it. The same `game.yaml` always gives the same bytes.
+
 ### completion
 
 ```sh

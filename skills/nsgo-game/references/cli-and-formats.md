@@ -65,6 +65,7 @@ go get -tool github.com/nsgo-dev/game/cmd/game@latest
 | `game size` | `game size [-kind aab\|apk\|ipa\|wasm -budget -budget-mb -abi-budget-mb -wasm -file -json -markdown] [package]` | Check a WebAssembly, AAB, APK or IPA package against its size budget, with a category and largest-file breakdown |
 | `game release` | `game release [-preset -target -channel -output -jobs -release-notes -strict -dry-run] [dir]` | Build release packages for `game.yaml` named export presets (with feature tags, Go build tags, overrides and asset filters) via `nsgo build` with credits |
 | `game remoteconfig` | `game remoteconfig check\|sign\|diff\|keygen [flags] [file...]` | Validate, sign, diff and generate Ed25519 keys for signed `remoteconfig.yaml` files |
+| `game steam` | `game steam actions -appid ID [-out file -check] [dir]` | Write the Steam Input in-game actions file `game_actions_<appid>.vdf` from `game.yaml`'s input map, or with `-check` fail when it is stale |
 | `game dlc` | `game dlc build\|verify [-root -out -url -key] <definition.yaml \| manifest.json>` | Build a deterministic downloadable-content ZIP and update `manifest.json` (signed with `GAME_PACK_KEY`), or verify every local archive of a manifest against an Ed25519 public key |
 | `game completion` | `game completion zsh\|bash\|fish` | Output shell completion scripts |
 | `game version` | `game version [-json]` / `game -version` | Print the game and NSGo module versions, Go toolchain, operating system and architecture; `-json` writes machine-readable JSON |

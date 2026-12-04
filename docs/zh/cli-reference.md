@@ -727,6 +727,20 @@ go tool game remoteconfig [flags] check|sign|diff|keygen [flags] [file...]
 
 没有参数。
 
+## game steam
+
+Write the Steam Input in-game actions file, game\_actions\_\<appid>.vdf, from game.yaml's input map, or check that the written one is current.
+
+```sh
+go tool game steam [flags] actions [dir]
+```
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-appid ID` |  | the game's Steam app ID, which names the file game\_actions\_\<ID>.vdf (required) |
+| `-check` |  | fail unless the file matches game.yaml, without writing it |
+| `-out file` |  | the file to write; defaults to game\_actions\_\<appid>.vdf in the project directory |
+
 ## game version
 
 Show the game and Go versions.

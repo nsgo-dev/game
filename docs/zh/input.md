@@ -149,7 +149,7 @@ actions.WatchGamepads(cx)
 
 ### Steam Deck
 
-`DetectGamepadKind` 和 `DeviceTracker.OnGamepadActivity` 会把名称包含 `Steam Deck`、`SteamDeck` 或 `Valve Handheld` 的手柄报告为 `DeviceGamepadSteamDeck`（`steam_deck`），`IsGamepad` 把它算作手柄。`PromptTable` 依次按 `DeviceGamepadSteamDeck`、`DeviceGamepadXbox`、`DeviceGamepadGeneric`、`DeviceKeyboard` 查找它的提示，因为 Deck 的正面按键沿用 Xbox 布局；用 `Set(action, input.DeviceGamepadSteamDeck, prompt)` 注册 Deck 专用图标。识别只看手柄名称：Steam Input 把 Deck 呈现为虚拟 Xbox 手柄时，报告的是 Xbox。要在这种情况下显示 Deck 提示，请在 `steamworks.Client.RunningOnSteamDeck` 报告运行在 Deck 上时调用 `tracker.SetGamepadOverride(input.DeviceGamepadSteamDeck)`：此后追踪器记录的每个手柄（包括经由 `OnGamepad` 和 `OnGamepadActivity` 记录的）都算作 `DeviceGamepadSteamDeck`，当前若是手柄设备也会立即切换。插在 Deck 上的外接手柄同样显示 Deck 提示。`SetGamepadOverride(input.DeviceUnknown)` 清除覆盖，`GamepadOverride` 读取当前覆盖。
+`DetectGamepadKind` 和 `DeviceTracker.OnGamepadActivity` 会把名称包含 `Steam Deck`、`SteamDeck` 或 `Valve Handheld` 的手柄报告为 `DeviceGamepadSteamDeck`（`steam_deck`），`IsGamepad` 把它算作手柄。`PromptTable` 依次按 `DeviceGamepadSteamDeck`、`DeviceGamepadXbox`、`DeviceGamepadGeneric`、`DeviceKeyboard` 查找它的提示，因为 Deck 的正面按键沿用 Xbox 布局；用 `Set(action, input.DeviceGamepadSteamDeck, prompt)` 注册 Deck 专用图标。识别只看手柄名称：Steam Input 把 Deck 呈现为虚拟 Xbox 手柄时，报告的是 Xbox。要在这种情况下显示 Deck 提示，请在 `steamworks.Client.RunningOnSteamDeck` 报告运行在 Deck 上时调用 `tracker.SetGamepadOverride(input.DeviceGamepadSteamDeck)`：此后追踪器记录的每个手柄（包括经由 `OnGamepad` 和 `OnGamepadActivity` 记录的）都算作 `DeviceGamepadSteamDeck`，当前若是手柄设备也会立即切换。插在 Deck 上的外接手柄同样显示 Deck 提示，除非游戏用 `steamworks.InputBridge.ControllerType().DeviceKind()` 设置覆盖，Steam Input 会逐个手柄报告类型。`SetGamepadOverride(input.DeviceUnknown)` 清除覆盖，`GamepadOverride` 读取当前覆盖。使用 Steam Input 时，玩家绑定的是游戏自己的动作（由 `game steam actions` 根据 `game.yaml` 生成），`steamworks.InputBridge` 在 `Actions` 上按下它们（见 [steamworks](steamworks.md#steam-input)）。
 
 ```go
 func useDeckPrompts(client *steamworks.Client, tracker *input.DeviceTracker) {
@@ -621,7 +621,7 @@ actions.BindVectorSpec("move", input.VectorSpec{
 v := actions.Vector("move")
 ```
 
-长度大于 1 的向量（例如同时按住两个数字轴）会缩放回长度 1，使斜向移动不会比直线更快；较短的向量（例如摇杆只推了一部分）按原值返回。设置 `Raw: true` 可跳过长度规范化。`SetVectorModifiers` 为向量附加有序 `Modifier` 变换（`ModifierNegate`、`ModifierSwizzle`、`ModifierScale`），`UnbindVector`（或以空轴调用 `BindVector`）解除绑定，`VectorBinding`、`VectorSpec` 与 `VectorNames` 用于查询已绑定的向量。
+长度大于 1 的向量（例如同时按住两个数字轴）会缩放回长度 1，使斜向移动不会比直线更快；较短的向量（例如摇杆只推了一部分）按原值返回。设置 `Raw: true` 可跳过长度规范化。`SetVectorModifiers` 为向量附加有序 `Modifier` 变换（`ModifierNegate`、`ModifierSwizzle`、`ModifierScale`），`UnbindVector`（或以空轴调用 `BindVector`）解除绑定，`VectorBinding`、`VectorSpec` 与 `VectorNames` 用于查询已绑定的向量。`SetVector(name, x, y)` 从下一次 `Step` 起为已绑定的向量加上注入值，直到 `ClearVector` 或 `Reset`，与 `SetAxis` 对轴的作用相同。
 
 ## 固定步长触发器、阶段与修饰器
 

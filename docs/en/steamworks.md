@@ -67,6 +67,38 @@ defer stop()
 - **Achievements**: `GetAchievement`, `SetAchievement`, `ClearAchievement`, `IndicateAchievementProgress` and `StoreStats` / `StoreStatsAsync`. Prefer [`achievements`](achievements.md#steamworks-achievements-and-stats) for YAML-declared achievements with stat mapping, threshold toasts and batched `StoreStats`.
 - **Leaderboards**: `FindOrCreateLeaderboard`, `FindLeaderboard`, `UploadLeaderboardScore` (keep-best or force-update, with optional up to 64 `int32` details), `DownloadLeaderboardEntries` (global, around-user, friends) and `FriendPersonaName` (`ISteamFriends::GetFriendPersonaName`), each with both context-blocking and callback (`*Async`) variants. Prefer [`leaderboard`](leaderboard.md#steam-leaderboards) for YAML-declared boards.
 
+## Steam Input
+
+Steam Input lets players bind a game's own actions on any controller in Steam's configurator, switches bindings with the game's mode, and draws Steam's glyphs for whatever they bound. The game declares its actions once, in `game.yaml`'s input map:
+
+1. `go tool game steam actions -appid <id>` writes `game_actions_<id>.vdf`, Steam's in-game actions file, from the input map (`InputActionsFor` and `InputActions.VDF`). Every action becomes a digital action. The `default` set (`DefaultInputActionSet`) holds the top-level actions, and each input context becomes a set holding the top-level actions and its own, because Steam activates one set at a time. Every gamepad axis and every vector with a `stick` becomes an analog stick action in every set; axes over two actions, motion axes and vectors without a stick read their actions. The command refuses a context named `default`, a name with a double quote, backslash or brace, and a gamepad axis or vector named like an action. While developing, Steam reads the file from its `controller_config` directory; for release, publish a configuration based on it from the Steamworks partner site. `-check` in CI keeps it current.
+2. At run time, `client.OpenInput(actions, m)` starts `ISteamInput` and returns an `*InputBridge`. Call `Poll` once per step before `actions.Step`: while Steam Input has a controller, it activates the set of the highest enabled input context that has one (else `default`), presses and releases the digital actions on the `input.Actions`, sets the gamepad axes (Steam's upward y becomes the game's downward y, and `invert` applies) and adds stick values to vectors with `SetVector`. With no controller it lets go of everything, so the game's own gamepad bindings apply. `Close` shuts Steam Input down.
+
+```go
+m, err := steamworks.InputActionsFor(projectFile.Input)
+if err != nil {
+	return err
+}
+bridge, err := client.OpenInput(actions, m)
+if err != nil {
+	return err // ErrUnavailable: no Steam Input; the game's own bindings still work
+}
+cx.Cleanup(bridge.Close)
+
+loop.Update = func(dt float64) {
+	bridge.Poll()
+	actions.Step()
+	if bridge.Active() {
+		tracker.SetGamepadOverride(bridge.ControllerType().DeviceKind())
+	}
+	// ...
+}
+```
+
+- `Active` reports whether the last `Poll` found a controller, `ActionSet` names the set it activated, and `ControllerType` gives the first controller's `SteamInputType`, whose `DeviceKind` tells the Deck's built-in controls (`DeviceGamepadSteamDeck`) from an Xbox, PlayStation or Nintendo pad plugged into it.
+- `Origins(action, size)` lists the controls the player bound an action to in the active set, each with Steam's localized `Name` and the path of its PNG `Glyph` at `GlyphSmall`, `GlyphMedium` or `GlyphLarge`, for prompts.
+- `ShowBindingPanel` opens Steam's binding panel, where players rebind the actions; it works in Big Picture, on a Deck, or with the overlay enabled.
+
 ## Testing
 
-`NewFakeDriver` returns an in-process `*FakeDriver` implementing both `Driver` and `UserStatsDriver`. Pass it in `Options.Driver`, queue callbacks with `EmitOverlay`, `EmitJoin`, `EmitLobbyJoin`, `EmitShutdown`, `EmitGamepadTextInput`, `EmitAuthTicket`, `EmitUserStatsStored`, `CompleteAPICall` or `EmitCallback`, seed leaderboards with `SeedLeaderboard` and `SeedLeaderboardScore`, run a display frame, and inspect `InitCount`, `ShutdownCount`, `RichPresence`, `Achievements`, `IntStats`, `FloatStats`, `AvgRateUpdates`, `ProgressToasts`, `StoreStatsCount`, `UploadedScores`, `DownloadRequests` and `GamepadTextInputs`; set `SteamDeck` to simulate a Deck and `GamepadKeyboardUnavailable` to make the keyboard fail.
+`NewFakeDriver` returns an in-process `*FakeDriver` implementing `Driver`, `UserStatsDriver` and `InputDriver`. Pass it in `Options.Driver`, queue callbacks with `EmitOverlay`, `EmitJoin`, `EmitLobbyJoin`, `EmitShutdown`, `EmitGamepadTextInput`, `EmitAuthTicket`, `EmitUserStatsStored`, `CompleteAPICall` or `EmitCallback`, seed leaderboards with `SeedLeaderboard` and `SeedLeaderboardScore`, run a display frame, and inspect `InitCount`, `ShutdownCount`, `RichPresence`, `Achievements`, `IntStats`, `FloatStats`, `AvgRateUpdates`, `ProgressToasts`, `StoreStatsCount`, `UploadedScores`, `DownloadRequests` and `GamepadTextInputs`; set `SteamDeck` to simulate a Deck and `GamepadKeyboardUnavailable` to make the keyboard fail. For Steam Input, `ConnectController` and `DisconnectController` add and remove controllers, `SetDigitalAction`, `SetAnalogAction` and `SetActionOrigins` drive them, `OriginNames` and `OriginGlyphs` name the origins, `SteamInputUnavailable` makes `OpenInput` fail, and `ActiveActionSet`, `SteamInputInitialized` and `BindingPanels` report what the game asked for.

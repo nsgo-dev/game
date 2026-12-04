@@ -107,7 +107,7 @@ game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏
 | `eos` | `github.com/nsgo-dev/game/pkg/online/eos` | [eos](epic.md) | 桌面端 Epic Games Store 的 Epic Online Services purego 客户端与可注入 `Driver`：启动器 exchange code 与开发者工具登录、成就、统计、排行榜和富状态 |
 | `presence` | `github.com/nsgo-dev/game/pkg/online/presence` | [presence](presence.md) | 通过与平台无关的 `Activity` 与 `Manager` 在 Steam（经 purego 调用 `ISteamFriends`）和 Discord（纯 Go 本地 IPC v1）好友列表显示丰富状态 |
 | `steam` | `github.com/nsgo-dev/game/pkg/online/steam` | [steam](steam-stats.md) | Steam 成就、统计、排行榜分数与富状态的可注入 Steamworks 边界；原生 `Driver` 由游戏提供 |
-| `steamworks` | `github.com/nsgo-dev/game/pkg/online/steamworks` | [steamworks](steamworks.md) | 进程级唯一的 Steamworks 客户端（purego）：初始化、每帧手动分发回调、Overlay、加入与大厅事件、`+connect` 启动加入、Web API 身份票据和 Steam Deck 文本输入，供 `presence` 与 `modding` 共用 |
+| `steamworks` | `github.com/nsgo-dev/game/pkg/online/steamworks` | [steamworks](steamworks.md) | 进程级唯一的 Steamworks 客户端（purego）：初始化、每帧手动分发回调、Overlay、加入与大厅事件、`+connect` 启动加入、Web API 身份票据、Steam Deck 文本输入和根据 `game.yaml` 生成的 Steam Input 动作，供 `presence` 与 `modding` 共用 |
 | `liveops` | `github.com/nsgo-dev/game/pkg/online/liveops` | [线上运营](liveops.md) | 与服务商无关的崩溃报告、经同意才收集的分析、`CloudSync` 接口，以及计入存档的应用内购买 |
 | `storeverify` | `github.com/nsgo-dev/game/pkg/online/storeverify` | [线上运营](liveops.md) | 不依赖 NSGo 的服务端 App Store StoreKit 2 JWS 交易与 Server Notifications V2 校验（锚定 Apple Root CA - G3），以及 ES256 促销优惠签名 |
 | `economy` | `github.com/nsgo-dev/game/pkg/online/economy` | [economy](economy.md) | 基于 `records.Tx` 的自托管服务端钱包与物品栏服务（`cmd/economyd`、`economy/sqlitestore`、`economy/pgstore`）：版本化 `economy.yaml`、幂等发放/消费/兑换、目录兑换、App Store 购买入账与退款撤销、只追加流水账本、运维接口与 `liveops.EconomyClient` |
