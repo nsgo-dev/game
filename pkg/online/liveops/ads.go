@@ -251,10 +251,11 @@ func (a *Ads) show(kind AdKind, unit string, report func(AdResult)) error {
 	var once sync.Once
 	finish := func(r AdResult) {
 		once.Do(func() {
+			// Stay busy until the game is restored: BreakHooks keep one hold of each kind, so a show started in between would replace this show's holds and leak them.
+			restore()
 			a.mu.Lock()
 			a.active = false
 			a.mu.Unlock()
-			restore()
 			report(r)
 		})
 	}

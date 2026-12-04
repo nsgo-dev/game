@@ -305,6 +305,48 @@ func TestAdsSuspendTheGameAsPortalBreaksDo(t *testing.T) {
 	}
 }
 
+// countingBridge counts the pause and audio holds still taken through a BreakBridge.
+type countingBridge struct{ pause, audio int }
+
+func (b *countingBridge) HoldPause() func() {
+	b.pause++
+	return func() { b.pause-- }
+}
+
+func (b *countingBridge) SuspendAudio() func() {
+	b.audio++
+	return func() { b.audio-- }
+}
+
+func (*countingBridge) OnEvent(func(string)) func() { return func() {} }
+
+// A show requested while the previous one is still restoring the game, as a host goroutine finishing an ad can race the game asking for the next, must not start: the composed hooks keep one hold of each kind, so a second show would replace the first's holds and leave the loop paused for good.
+func TestAdsStayBusyUntilTheGameIsRestored(t *testing.T) {
+	bridge := &countingBridge{}
+	f := &fakeAdHost{hold: true}
+	var (
+		a      *Ads
+		nested AdShow
+		err    error
+	)
+	a = NewAds(AdsOptions{Host: f, Bridge: bridge, Hooks: BreakHooks{Resume: func() {
+		err = a.ShowInterstitial("i", func(s AdShow) { nested = s })
+	}}})
+	if err := a.ShowRewarded("coin", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.pending(true, nil)
+	if !errors.Is(err, ErrAdBusy) || nested.Result != AdFailed {
+		t.Fatalf("show during restore = %q, %v; want failed, ErrAdBusy", nested.Result, err)
+	}
+	if bridge.pause != 0 || bridge.audio != 0 {
+		t.Fatalf("holds left after the ad: pause %d, audio %d", bridge.pause, bridge.audio)
+	}
+	if err := a.ShowInterstitial("i", nil); err != nil || f.calls != 2 {
+		t.Fatalf("show after restore = %v, host calls %d; want nil, 2", err, f.calls)
+	}
+}
+
 // adsPortalSDK answers portal breaks with reward, err and block for Portal.AdHost tests.
 type adsPortalSDK struct {
 	reward bool
