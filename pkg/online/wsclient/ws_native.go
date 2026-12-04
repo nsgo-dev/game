@@ -20,12 +20,16 @@ const (
 	dialTimeout      = 10 * time.Second
 	handshakeTimeout = 10 * time.Second
 	writeTimeout     = 10 * time.Second
+	// closeReplyTimeout bounds how long Close waits for the server to answer its close frame.
+	closeReplyTimeout = time.Second
 )
 
 // Client is a plain RFC 6455 WebSocket client connected to any ws:// or wss:// server. Dial returns it open; the read side runs on its own goroutine, so Recv, State and Close are safe to call from the game loop while Send and SendText are safe from any goroutine.
 type Client struct {
 	writeMu sync.Mutex
 	closing atomic.Bool // set by Close, so a blocked write breaks instead of holding Close up for writeTimeout
+
+	readDone <-chan struct{} // closed when the read loop returns; Close waits on it for the server to answer the close frame
 
 	mu          sync.Mutex
 	conn        net.Conn
@@ -88,7 +92,9 @@ func Dial(ctx context.Context, rawURL string, opts Options) (*Client, error) {
 	}
 	_ = conn.SetDeadline(time.Time{})
 
+	readDone := make(chan struct{})
 	c := &Client{
+		readDone:   readDone,
 		conn:       conn,
 		state:      Open,
 		proto:      proto,
@@ -96,7 +102,7 @@ func Dial(ctx context.Context, rawURL string, opts Options) (*Client, error) {
 		maxInbox:   maxInbox,
 		closeCode:  CloseAbnormal,
 	}
-	go c.readLoop(conn, br)
+	go c.readLoop(conn, br, readDone)
 	return c, nil
 }
 
@@ -113,7 +119,7 @@ func (c *Client) writeFrame(opcode byte, payload []byte) error {
 }
 
 // readLoop reads frames until the connection ends, answering pings, reassembling fragmented messages and queueing whole messages for Recv.
-func (c *Client) readLoop(conn net.Conn, br *bufio.Reader) {
+func (c *Client) readLoop(conn net.Conn, br *bufio.Reader, done chan<- struct{}) {
 	cause := error(nil)
 	code, reason := CloseAbnormal, ""
 	defer func() {
@@ -125,6 +131,7 @@ func (c *Client) readLoop(conn net.Conn, br *bufio.Reader) {
 		}
 		c.mu.Unlock()
 		_ = conn.Close()
+		close(done)
 	}()
 
 	var fragBuf []byte
@@ -303,7 +310,7 @@ func (c *Client) CloseStatus() (code int, reason string) {
 	return c.closeCode, c.closeReason
 }
 
-// Close sends a close frame with code and reason and closes the connection. A zero code sends no status code, and CloseStatus then reports CloseNoStatus. It is a no-op on an already closed client.
+// Close sends a close frame with code and reason, waits up to a second for the server to answer it, and closes the connection. A zero code sends no status code, and CloseStatus then reports CloseNoStatus. It is a no-op on an already closed client.
 func (c *Client) Close(code int, reason string) error {
 	if !validCloseCode(code) {
 		return ErrInvalidCloseCode
@@ -335,8 +342,12 @@ func (c *Client) Close(code int, reason string) error {
 	}
 	c.writeMu.Lock()
 	_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
-	_ = wsproto.WriteFrame(conn, wsproto.OpClose, true, payload)
+	closeErr := wsproto.WriteFrame(conn, wsproto.OpClose, true, payload)
 	c.writeMu.Unlock()
+	// Closing the socket right after the close frame can cost the server the frame: a server still sending fails its next write, and one whose writer then closes the connection does so before its reader gets to the close frame, seeing a drop instead of code and reason. So keep reading until the server answers, as RFC 6455 has a client do.
+	if closeErr == nil {
+		wsproto.AwaitCloseReply(c.readDone, closeReplyTimeout)
+	}
 	return closeConn(conn)
 }
 

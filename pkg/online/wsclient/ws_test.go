@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -316,6 +317,73 @@ func TestClientCloseCarriesCodeAndReason(t *testing.T) {
 	}
 	if code, reason := c.CloseStatus(); code != wsclient.CloseNormal || reason != "done" {
 		t.Fatalf("CloseStatus = (%d, %q), want (1000, %q)", code, reason, "done")
+	}
+}
+
+// streamUntilClose sends the client binary frames nonstop and reports to got the close it receives, or the read error when the connection ends first. Like many servers, its writer gives up on the connection when a write fails.
+func streamUntilClose(got chan<- string) func(conn net.Conn, br *bufio.Reader) {
+	return func(conn net.Conn, br *bufio.Reader) {
+		var writeMu sync.Mutex
+		done := false
+		go func() {
+			for {
+				writeMu.Lock()
+				if done {
+					writeMu.Unlock()
+					return
+				}
+				err := wsproto.WriteFrame(conn, wsproto.OpBinary, false, []byte("view"))
+				writeMu.Unlock()
+				if err != nil {
+					_ = conn.Close()
+					return
+				}
+				time.Sleep(50 * time.Microsecond)
+			}
+		}()
+		_, op, payload, _, err := wsproto.ReadFrame(br)
+		for err == nil && op != wsproto.OpClose {
+			_, op, payload, _, err = wsproto.ReadFrame(br)
+		}
+		writeMu.Lock()
+		done = true
+		if err == nil {
+			_ = wsproto.WriteFrame(conn, wsproto.OpClose, false, payload)
+		}
+		writeMu.Unlock()
+		_ = conn.Close()
+		if err != nil {
+			got <- "dropped: " + err.Error()
+			return
+		}
+		code, reason := 0, ""
+		if len(payload) >= 2 {
+			code, reason = int(binary.BigEndian.Uint16(payload)), string(payload[2:])
+		}
+		got <- fmt.Sprintf("%d %s", code, reason)
+	}
+}
+
+func TestClientCloseReachesAServerStillSending(t *testing.T) {
+	// Close used to shut the socket right after its close frame, as netplay's WebSocketTransport did (#3168): with the server's frames unread, Linux answers them with a reset, the server's next write fails, and a server whose writer then closes the connection loses the close frame its reader had not got to yet, seeing a drop instead of the client's code.
+	for i := range 30 {
+		got := make(chan string, 1)
+		s := newTestServer(t, nil, streamUntilClose(got))
+		c := dial(t, s.url(), wsclient.Options{})
+		s.request()
+		waitRecv(t, c)
+		if err := c.Close(wsclient.CloseNormal, "bye"); err != nil {
+			t.Fatalf("close %d: Close = %v", i, err)
+		}
+		select {
+		case got := <-got:
+			if got != "1000 bye" {
+				t.Fatalf("close %d: server saw %q, want %q", i, got, "1000 bye")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("close %d: server never saw the connection end", i)
+		}
+		s.close()
 	}
 }
 

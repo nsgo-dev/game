@@ -15,7 +15,21 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 )
+
+// AwaitCloseReply waits until readDone closes, which the client's read loop does once the server answers its close frame or the connection ends, or until timeout passes. A native client calls it after writing its close frame and before closing the socket, as RFC 6455 has a client wait for the server to close first: closing the socket with the server's frames unread makes the kernel reset the connection, so a server still sending fails its next write, and one whose writer then closes the connection can lose the close frame its reader had not got to yet and take the close for a drop. A nil readDone returns at once.
+func AwaitCloseReply(readDone <-chan struct{}, timeout time.Duration) {
+	if readDone == nil {
+		return
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-readDone:
+	case <-timer.C:
+	}
+}
 
 // HostPort joins the URL's host and port, defaulting by scheme and keeping IPv6 literals bracketed; checking for a colon cannot tell a port from an IPv6 address (#546).
 func HostPort(u *url.URL) (string, error) {

@@ -728,13 +728,8 @@ func (wt *WebSocketTransport) Close() error {
 	closeErr := writeWSFrame(conn, wsOpClose, true, nil)
 	wt.writeMu.Unlock()
 	// Closing the socket right after the close frame can turn the leave into a drop: a server still sending to the client fails its next write, and its writer closes the connection before its reader gets to the close frame. So, as RFC 6455 has a client do, keep reading until the server answers the close frame, which it does only once it took it as a leave, for at most wsCloseFlushTimeout.
-	if closeErr == nil && readDone != nil {
-		timer := time.NewTimer(wsCloseFlushTimeout)
-		select {
-		case <-readDone:
-		case <-timer.C:
-		}
-		timer.Stop()
+	if closeErr == nil {
+		wsproto.AwaitCloseReply(readDone, wsCloseFlushTimeout)
 	}
 	// The read loop closes the connection when the server answers the close frame or drops it, and the ping loop when a ping cannot be written, so either may have closed it already: the connection is closed as Close wants, and net.ErrClosed is no failure to report.
 	if err := conn.Close(); err != nil && !errors.Is(err, stdnet.ErrClosed) {
