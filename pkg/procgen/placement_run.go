@@ -292,7 +292,7 @@ func stepLayer(s *PlacementStep, i int, m *tilemap.Tilemap) (int, error) {
 	return 0, loaderr.Errorf(at, "name a tile layer of the tilemap", "procgen: placement step %q names tile layer %q, which the tilemap does not have", s.ID, s.Layer)
 }
 
-// sampleTiles places a point at each cell of the step's layer that holds a tile, or one of the step's Tiles when it lists them, at the cell's coordinates as a grid step does, then keeps Count of them chosen with the step's own stream. A layer covers [0, Width) × [0, Height) of its own size, or the map's where its own is unset.
+// sampleTiles places a point at each cell of the step's layer that holds a tile, or one of the step's Tiles when it lists them, at the cell's coordinates as a grid step does, then keeps Count of them chosen with the step's own stream. A layer covers [0, Width) × [0, Height) of its own size, or the map's where its own is unset; a chunked layer's cells start at its StartX and StartY instead, which a Tiled infinite map sets to its first chunk and which may be negative.
 func sampleTiles(stream *random.Stream, s *PlacementStep, i int, m *tilemap.Tilemap) ([]placed, error) {
 	li, err := stepLayer(s, i, m)
 	if err != nil {
@@ -309,9 +309,13 @@ func sampleTiles(stream *random.Stream, s *PlacementStep, i int, m *tilemap.Tile
 	if w <= 0 || h <= 0 {
 		return nil, loaderr.Errorf(loaderr.Join(loaderr.Path("steps", i), "layer"), "give the tilemap or the layer a width and height", "procgen: placement step %q samples tile layer %q, which has no bounded size", s.ID, s.Layer)
 	}
+	x0, y0 := 0, 0
+	if l.IsChunked() {
+		x0, y0 = l.StartX, l.StartY
+	}
 	var cells [][2]int
-	for row := range h {
-		for col := range w {
+	for row := y0; row < y0+h; row++ {
+		for col := x0; col < x0+w; col++ {
 			gid := m.TileAt(li, col, row) & tilemap.TileIDMask
 			if gid == 0 || (len(s.Tiles) > 0 && !slices.Contains(s.Tiles, gid)) {
 				continue

@@ -119,6 +119,26 @@ func TestPlacementTilesSamplerCount(t *testing.T) {
 	}
 }
 
+// TestPlacementTilesSamplerChunkedLayer checks that a chunked layer is sampled from its StartX and StartY, as a Tiled infinite map whose first chunk lies left of and above the origin loads it, so tiles at negative coordinates are placed and none past the layer's extent is missed.
+func TestPlacementTilesSamplerChunkedLayer(t *testing.T) {
+	m := tilemap.NewInfinite(16, 16, meadowMap().Tilesets...)
+	l := tilemap.NewChunkedTileLayer("ground", 16)
+	l.StartX, l.StartY, l.Width, l.Height = -16, -16, 32, 32
+	m.Layers = []tilemap.TileLayer{l}
+	want := [][2]int{{-16, -16}, {5, -3}, {-1, 0}, {15, 15}}
+	for _, c := range want {
+		m.SetTile(0, c[0], c[1], gidSand)
+	}
+	m.SetTile(0, 3, 3, gidGrass)
+	pts, err := parsePlacementT(t, "version: 1\nsteps:\n  - id: s\n    sampler: tiles\n    layer: ground\n    tiles: [2]\n    prefab: p\n").Points(procgen.PlacementInput{Tilemap: m})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cellsOf(pts, "s"); !slices.Equal(got, want) {
+		t.Errorf("sand cells = %v, want %v", got, want)
+	}
+}
+
 func TestPlacementTilesSamplerEmptyLayer(t *testing.T) {
 	if pts := meadowPoints(t, "version: 1\nsteps:\n  - id: s\n    sampler: tiles\n    layer: props\n    prefab: p\n"); len(pts) != 0 {
 		t.Errorf("empty layer gave %d points", len(pts))

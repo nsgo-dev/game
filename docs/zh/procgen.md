@@ -259,7 +259,7 @@ steps:
 | `filter: attribute` | `input`、`layer`、`attribute`、`values` | 保留所在格子在瓦片图层 `layer` 中的瓦片、其自定义数据 `attribute` 等于 `values` 之一的点；数字按数值比较 |
 
 - `version` 必须为 1（`PlacementVersion`）。未知字段、步骤的采样器或过滤器不读取的字段，以及不是先前步骤的 `input` 或 `to` 都会被拒绝。
-- 形状是 `circle`（`x`、`y`、`radius`）或至少三个 `[x, y]` 顶点的 `polygon`，按奇偶规则判断内部。坐标与距离以格为单位。grid 与 poisson 步骤在传给 `Points` 的区域上采样；shape 步骤在形状所在的位置采样。一个格子就是一块瓦片：tiles 步骤像 grid 步骤一样把点放在格子的坐标上，attribute 步骤读取点坐标向下取整所在的格子，落在空格子上、地图外或瓦片没有该属性值的点会被去掉。
+- 形状是 `circle`（`x`、`y`、`radius`）或至少三个 `[x, y]` 顶点的 `polygon`，按奇偶规则判断内部。坐标与距离以格为单位。grid 与 poisson 步骤在传给 `Points` 的区域上采样；shape 步骤在形状所在的位置采样。一个格子就是一块瓦片：tiles 步骤像 grid 步骤一样把点放在格子的坐标上（无限地图的分块图层从它的 `StartX`、`StartY` 开始读取，因此点的坐标可能为负），attribute 步骤读取点坐标向下取整所在的格子，落在空格子上、地图外或瓦片没有该属性值的点会被去掉。
 - `rotation` 与 `scale` 是逐点抽取的 `[min, max]` 范围（分别为角度和正的缩放系数），`jitter` 把每个点在该半径的圆内随机偏移。`spawn` 条目的 `weight` 默认为 1。
 - 每个步骤按自己的 `id` 从 `seed` 派生独立的 `random.Stream`，采样器直接从这个流取数，密度、噪声、变换和生成再各自从它派生子流，因此增加、删除或调整步骤顺序不会移动其他步骤的点，给步骤加上变换或生成列表不会移动它的点，同一文件和区域在任何机器上（amd64 与 arm64 一样）都得到逐位相同的点。
 
