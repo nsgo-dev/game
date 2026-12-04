@@ -71,6 +71,8 @@ const (
 	ClusterLightPoint ClusterLightKind = 0
 	// ClusterLightSpot radiates within a cone around Direction with smooth inner-to-outer angular attenuation.
 	ClusterLightSpot ClusterLightKind = 1
+	// ClusterLightArea is a rectangular emitter. It currently uses the center-light approximation in the shared clustered shader.
+	ClusterLightArea ClusterLightKind = 2
 )
 
 // ClusterLight is the record [ClusterGrid] bins and [ClusteredLightSystem] uploads for one local point or spot light in world space. Build it from a [PointLight] or [SpotLight] with [ClusterLightFromPoint] or [ClusterLightFromSpot], or directly with [NewPointClusterLight] and [NewSpotClusterLight].
@@ -87,6 +89,8 @@ type ClusterLight struct {
 	// InnerConeCos and OuterConeCos are cos(innerHalfAngle) and cos(outerHalfAngle) for [ClusterLightSpot] with 1 >= InnerConeCos >= OuterConeCos >= -1.
 	InnerConeCos float32
 	OuterConeCos float32
+	// HalfSize stores the area rectangle half extents for ClusterLightArea.
+	HalfSize math3d.Vec2
 	// LightMask selects which object render layers ([DrawItem.Layer], [scene3d.Node.Layer])
 	// this local light illuminates. Zero defaults to [scene3d.LayerAll] (#1370).
 	LightMask uint32
@@ -172,9 +176,22 @@ func NewSpotClusterLight(pos, dir, color math3d.Vec3, intensity, lightRange, inn
 	}
 }
 
-// Validate checks that l has finite parameters, a known kind, positive Range, non-negative Color and Intensity, and valid cone cosines for spot lights. Every error wraps [ErrInvalidClusterLight].
+// NewAreaClusterLight returns a rectangular clustered light using the center-light approximation. halfSize contains positive half-width and half-height.
+func NewAreaClusterLight(pos, dir, color math3d.Vec3, intensity, lightRange float32, halfSize math3d.Vec2) ClusterLight {
+	if lightRange <= 0 {
+		lightRange = clusterRange(lightRange, color, intensity)
+	}
+	if dir.LenSq() < 1e-12 {
+		dir = math3d.Vec3{Y: -1}
+	} else {
+		dir = dir.Norm()
+	}
+	return ClusterLight{Kind: ClusterLightArea, Position: pos, Direction: dir, Color: color, Intensity: intensity, Range: lightRange, HalfSize: halfSize}
+}
+
+// Validate checks that l has finite parameters, a known kind, positive Range, non-negative Color and Intensity, and valid cone cosines for spot lights and extents for area lights. Every error wraps [ErrInvalidClusterLight].
 func (l ClusterLight) Validate() error {
-	if l.Kind != ClusterLightPoint && l.Kind != ClusterLightSpot {
+	if l.Kind != ClusterLightPoint && l.Kind != ClusterLightSpot && l.Kind != ClusterLightArea {
 		return fmt.Errorf("%w: unknown light kind %d", ErrInvalidClusterLight, l.Kind)
 	}
 	if !finite3(l.Position) {
@@ -188,6 +205,11 @@ func (l ClusterLight) Validate() error {
 	}
 	if !finite(l.Intensity) || l.Intensity < 0 {
 		return fmt.Errorf("%w: intensity %v must be finite and non-negative", ErrInvalidClusterLight, l.Intensity)
+	}
+	if l.Kind == ClusterLightArea {
+		if !finite(l.HalfSize.X) || !finite(l.HalfSize.Y) || l.HalfSize.X <= 0 || l.HalfSize.Y <= 0 {
+			return fmt.Errorf("%w: area half size must be finite and positive", ErrInvalidClusterLight)
+		}
 	}
 	if l.Kind == ClusterLightSpot {
 		if !finite3(l.Direction) {
@@ -226,7 +248,7 @@ func (l ClusterLight) spotScaleOffset() (scale, offset float32) {
 }
 
 func (l ClusterLight) isActive() bool {
-	if l.Kind != ClusterLightPoint && l.Kind != ClusterLightSpot {
+	if l.Kind != ClusterLightPoint && l.Kind != ClusterLightSpot && l.Kind != ClusterLightArea {
 		return false
 	}
 	if !finite3(l.Position) || !finite(l.Range) || l.Range <= 0 {
@@ -1068,7 +1090,7 @@ fn cluster_light_radiance(light: ClusterLightGPU, world_pos: vec3<f32>, n: vec3<
 	}
 	let l = to_light / sqrt(dist_sq);
 	var atten = point_light_attenuation(dist_sq, light.pos_range.w);
-	if (light.dir_kind.w > 0.5) {
+	if (light.dir_kind.w > 0.5 && light.dir_kind.w < 1.5) {
 		atten = atten * spot_cone_attenuation(light.dir_kind.xyz, l, light.spot_params.x, light.spot_params.y);
 	}
 	let ndotl = dot(n, l);
@@ -1676,6 +1698,8 @@ func encodeClusterLightGPU(dst []byte, l ClusterLight) {
 	kind := float32(0)
 	if l.Kind == ClusterLightSpot {
 		kind = 1
+	} else if l.Kind == ClusterLightArea {
+		kind = 2
 	}
 	// vec4 pos_range
 	clusterPutFloat32LE(dst[0:], l.Position.X)

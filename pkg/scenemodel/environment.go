@@ -433,6 +433,15 @@ func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, sc *scene
 				continue
 			}
 			dst = append(dst, cl)
+		case sceneformat.LightArea:
+			cl := render3d.NewAreaClusterLight(wt.Pos, dir, col, intensity, l.Doc.Range, math3d.Vec2{X: l.Doc.Size[0] * 0.5, Y: l.Doc.Size[1] * 0.5})
+			if err := cl.Validate(); err != nil {
+				if firstErr == nil {
+					firstErr = fmt.Errorf("light %q: %w", l.Object, err)
+				}
+				continue
+			}
+			dst = append(dst, cl)
 		case sceneformat.LightSpot:
 			sl := render3d.SpotLight{
 				Position:       wt.Pos,

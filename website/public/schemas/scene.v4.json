@@ -1846,6 +1846,17 @@
           "description": "Color is an optional CSS color string parsed with core.ParseColor (sRGB, converted to linear light when shaded); empty defaults to white.",
           "type": "string"
         },
+        "size": {
+          "description": "Size is the area light rectangle width and height in world units. It is required and positive for area lights.",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
         "intensity": {
           "description": "Intensity scales the light's color; nil defaults to 1. Must be finite and non-negative.",
           "type": "number",
