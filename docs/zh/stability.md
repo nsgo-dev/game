@@ -19,7 +19,7 @@
 ## 承诺涵盖的范围
 
 - 包的导出 Go API：标识符、签名，以及文档注释写明的行为。
-- 包自己定义的文本格式，例如它的 YAML 文件。每种格式都有 `version` 字段；稳定包会一直能加载它成为稳定包以来写出过的每个格式版本，并在加载时迁移。
+- 包自己定义的文本格式，例如它的 YAML 文件。每种格式都有 `version` 字段；稳定包会一直能加载它成为稳定包以来写出过的每个格式版本，并在加载时迁移；[升级项目](#升级项目)把项目的文件升级到当前版本。
 - 包读取的其他工具的格式，例如 Tiled 和 LDtk 的地图、Aseprite 和 TexturePacker 的图集。稳定包会一直能读取它成为稳定包以来读取过的这些导出格式的每个版本。
 - 对命令（`cmd` 目录）而言，是它的参数、选项、退出码和输出文件的格式。
 
@@ -29,6 +29,12 @@
 - 文档注释说明为未指定的行为，以及依赖缺陷的行为：修复缺陷不算破坏性变化。
 - 性能、内存分配次数和二进制体积，这些由[预算](package-size-budgets.md)跟踪，而不是承诺。
 - 最低 Go 和 NSGo 版本，次版本可以提高它们；README 的兼容性表格列出了每个版本的要求。
+
+## 升级项目
+
+次版本可能提高实验性包所定义格式的版本，稳定包的格式也可能演进。升级模块后，在项目中运行 `go tool game migrate`：它把落后于引擎写出版本的 `game.yaml`、场景和过场动画逐个版本升级，并以规范形式写回，让这次升级成为审阅者能读懂的一个提交（见 [migrate](cli.md#migrate)）。在 CI 中运行 `go tool game migrate -check`，防止任何分支把旧版本带回来；用 `-to 格式=版本`（例如 `-to scene=3`）分阶段升级。文件只在仓库里升级一次，而不是由游戏在每次加载时升级；发布构建不会链接这些升级步骤。
+
+包若不再读取某个旧版本，会在停止读取它的版本之前的某个发布中，在 `pkg/tooling/migrate` 中提供并注册从该版本升级的步骤，让 `game migrate` 总能把上一个次版本的项目向前升级。
 
 ## 包移动与 NSGo 类型
 
@@ -300,6 +306,7 @@
 | `game/pkg/tooling/hotreload` | 实验性 | [资源](resources.md) |
 | `game/pkg/tooling/library` | 实验性 | [资源与插件库](library.md) |
 | `game/pkg/tooling/manifest` | 实验性 | [命令行](cli.md) |
+| `game/pkg/tooling/migrate` | 实验性 | [命令行](cli.md) |
 | `game/pkg/tooling/playtest` | 实验性 | [playtest](playtest.md) |
 | `game/pkg/tooling/refs` | 实验性 | [核心包](packages.md) |
 | `game/pkg/tooling/sizecheck` | 实验性 | [Package Size Budgets](package-size-budgets.md) |

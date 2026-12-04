@@ -8,9 +8,9 @@ Status: implemented
 
 ## Decision
 
-Add `-dry-run` to `game migrate` as a mode of the same `migrateGameYAML` path the real run uses (`migrateWrite`, `migrateCheck`, `migrateDryRun`). The dry run resolves plugin modules, accepts a directory or a `game.yaml` path, and reports `would migrate <path> to version 2` exactly when the real run would write. It writes nothing and exits 0. `-dry-run` joins `-check` in the flag-hoisting table, so it may follow the positional argument. `-check` and `-dry-run` together are a usage error.
+Add `-dry-run` to `game migrate` as a mode of the same `migrateGameYAML` path the real run uses (`migrateWrite`, `migrateCheck`, `migrateDryRun`). The dry run resolves plugin modules, accepts a directory or a `game.yaml` path, and reports a file exactly when the real run would write it. It writes nothing and exits 0. `-dry-run` joins `-check` in the flag-hoisting table, so it may follow the positional argument. `-check` and `-dry-run` together are a usage error.
 
-`game migrate` stays a version 1 to version 2 upgrade. It does not reformat a valid version 2 file, and `-check` does not fail on formatting drift; `game project fmt` and `game project fmt -check` already own canonical formatting.
+`game migrate` does not reformat a valid version 2 file, and `-check` does not fail on formatting drift; `game project fmt` and `game project fmt -check` already own canonical formatting. The command now upgrades scenes and cutscenes as well through the [format migration registry](../architecture/2026-12-04-format-migration-registry-1541.md), and the dry run prints one `would migrate <path>: <format> version <from> to <to>` line per file.
 
 ## Alternatives considered
 
@@ -20,4 +20,4 @@ Making `game migrate` canonicalize every version 2 file was rejected for now: it
 
 ## Consequences
 
-The dry run can never disagree with the real run, since both share one code path and differ only at the write. A future migration registry for other formats (#1541) adds files to the same modes.
+The dry run can never disagree with the real run, since both share one code path (`migrate.Registry.Plan`) and differ only at the write.

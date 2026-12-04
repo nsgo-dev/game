@@ -6,10 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/nsgo-dev/game/pkg/cutscene"
 	"github.com/nsgo-dev/game/pkg/project"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
 )
 
 func TestMigrateV1ToV2RoundTripAndIdempotency(t *testing.T) {
@@ -116,7 +119,7 @@ packs:
 	if code := run([]string{"migrate", dir}, a); code != 0 {
 		t.Fatalf("second migrate: exit %d, stderr=%q", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "already at version 2") {
+	if !strings.Contains(stdout.String(), "0 file(s) migrated, 1 up to date") {
 		t.Errorf("second migrate stdout = %q", stdout.String())
 	}
 	if got := readFile(t, dir, project.FileName); got != migrated {
@@ -186,7 +189,7 @@ func TestMigrateDryRunPreviewsRealMigrationWithoutWriting(t *testing.T) {
 		if code := run(args, a); code != 0 {
 			t.Fatalf("game %v: exit %d, stderr=%q", args, code, stderr.String())
 		}
-		if !strings.Contains(stdout.String(), "would migrate "+path+" to version 2") {
+		if !strings.Contains(stdout.String(), "would migrate "+path+": project version 1 to 2") {
 			t.Fatalf("game %v: stdout = %q", args, stdout.String())
 		}
 		if got := readFile(t, dir, project.FileName); got != v1 {
@@ -199,12 +202,17 @@ func TestMigrateDryRunPreviewsRealMigrationWithoutWriting(t *testing.T) {
 	if err := os.WriteFile(path, []byte(v2), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"migrate", "-dry-run", dir}, {"migrate", dir}} {
+	for args, want := range map[[3]string]string{
+		{"migrate", "-dry-run", dir}: "0 file(s) would be migrated, 1 up to date",
+		{"migrate", dir}:             "0 file(s) migrated, 1 up to date",
+		{"migrate", path}:            "already at project version 2",
+	} {
+		args := slices.DeleteFunc(args[:], func(s string) bool { return s == "" })
 		a, stdout, stderr := newTestApp(t)
 		if code := run(args, a); code != 0 {
 			t.Fatalf("game %v: exit %d, stderr=%q", args, code, stderr.String())
 		}
-		if !strings.Contains(stdout.String(), "already at version 2") {
+		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("game %v: stdout = %q", args, stdout.String())
 		}
 		if got := readFile(t, dir, project.FileName); got != v2 {
@@ -217,5 +225,119 @@ func TestMigrateRejectsConflictingFlags(t *testing.T) {
 	a, _, _ := newTestApp(t)
 	if code := run([]string{"migrate", "-check", "-dry-run"}, a); code != 2 {
 		t.Fatalf("code = %d, want 2", code)
+	}
+}
+
+func TestMigrateUpgradesScenesCutscenesAndGameYAML(t *testing.T) {
+	files := map[string]string{
+		project.FileName:                "version: 1\nname: Bare\nid: dev.example.bare\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\neditor: {}\n",
+		"scenes/hall.scene.yaml":        "# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v1.json\nversion: 1\nname: Hall\nlayers:\n  - name: props\n    objects:\n      - id: button\n        x: 40\n",
+		"scenes/room.scene.yaml":        "version: 2\nname: Room\nlayers:\n  - name: props\n    objects:\n      - id: hall\n        scene: scenes/hall.scene.yaml\n",
+		"scenes/sky.scene.yaml":         "version: 3\nname: Sky\nlayers:\n  - name: far\n    parallaxX: 0.5\n",
+		"cutscenes/intro.cutscene.yaml": "version: 1\nsource: asset:cutscenes/intro.mp4\nskippable: true\n",
+	}
+	dir := t.TempDir()
+	for name, data := range files {
+		writeFile(t, filepath.Join(dir, filepath.FromSlash(name)), data)
+	}
+	unchanged := func(args []string) {
+		t.Helper()
+		for name, data := range files {
+			if got := readFile(t, dir, name); got != data {
+				t.Fatalf("game %v modified %s:\n%s", args, name, got)
+			}
+		}
+	}
+	hall := filepath.Join(dir, "scenes", "hall.scene.yaml")
+
+	args := []string{"migrate", dir, "-check"}
+	a, _, stderr := newTestApp(t)
+	if code := run(args, a); code != 1 || !strings.Contains(stderr.String(), "5 file(s) need migration") || !strings.Contains(stderr.String(), hall+": scene version 1 is behind version 4") {
+		t.Fatalf("game %v: exit %d, stderr=%q", args, code, stderr.String())
+	}
+	unchanged(args)
+
+	args = []string{"migrate", "-dry-run", dir}
+	a, stdout, stderr := newTestApp(t)
+	if code := run(args, a); code != 0 {
+		t.Fatalf("game %v: exit %d, stderr=%q", args, code, stderr.String())
+	}
+	for _, want := range []string{"would migrate " + hall + ": scene version 1 to 4", "cutscene version 1 to 2", "project version 1 to 2", "5 file(s) would be migrated, 0 up to date"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("game %v: stdout %q lacks %q", args, stdout.String(), want)
+		}
+	}
+	unchanged(args)
+
+	// -to pins scenes at version 3 for a staged upgrade.
+	args = []string{"migrate", dir, "-to", "scene=3", "-to=cutscene=1"}
+	a, stdout, stderr = newTestApp(t)
+	if code := run(args, a); code != 0 {
+		t.Fatalf("game %v: exit %d, stderr=%q", args, code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "3 file(s) migrated, 2 up to date") || !strings.HasPrefix(readFile(t, dir, "scenes/hall.scene.yaml"), sceneformat.SchemaCommentV3+"\nversion: 3\n") {
+		t.Fatalf("game %v: stdout %q, hall:\n%s", args, stdout.String(), readFile(t, dir, "scenes/hall.scene.yaml"))
+	}
+	if got := readFile(t, dir, "cutscenes/intro.cutscene.yaml"); got != files["cutscenes/intro.cutscene.yaml"] {
+		t.Fatalf("cutscene pinned at version 1 was rewritten:\n%s", got)
+	}
+
+	a, stdout, stderr = newTestApp(t)
+	if code := run([]string{"migrate", dir}, a); code != 0 {
+		t.Fatalf("game migrate: exit %d, stderr=%q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "4 file(s) migrated, 1 up to date") {
+		t.Fatalf("game migrate stdout %q", stdout.String())
+	}
+	migrated := map[string]string{}
+	for name := range files {
+		migrated[name] = readFile(t, dir, name)
+	}
+	doc, err := sceneformat.Parse([]byte(migrated["scenes/sky.scene.yaml"]))
+	if err != nil || doc.Version != sceneformat.CurrentVersion {
+		t.Fatalf("sky scene after migrate: %v\n%s", err, migrated["scenes/sky.scene.yaml"])
+	}
+	if c, err := cutscene.Parse([]byte(migrated["cutscenes/intro.cutscene.yaml"])); err != nil || c.Version != cutscene.CurrentVersion {
+		t.Fatalf("cutscene after migrate: %v\n%s", err, migrated["cutscenes/intro.cutscene.yaml"])
+	}
+	// Round trip through each format's own load and save changes nothing.
+	if out, err := sceneformat.Encode(doc); err != nil || string(out) != migrated["scenes/sky.scene.yaml"] {
+		t.Fatalf("sky scene does not round-trip (%v):\n%s", err, out)
+	}
+
+	// Idempotent: a second run writes nothing, and -check passes.
+	a, stdout, stderr = newTestApp(t)
+	if code := run([]string{"migrate", dir}, a); code != 0 || !strings.Contains(stdout.String(), "0 file(s) migrated, 5 up to date") {
+		t.Fatalf("second migrate: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	for name, data := range migrated {
+		if got := readFile(t, dir, name); got != data {
+			t.Fatalf("second migrate changed %s", name)
+		}
+	}
+	a, _, stderr = newTestApp(t)
+	if code := run([]string{"migrate", "-check", dir}, a); code != 0 {
+		t.Fatalf("migrate -check after migration: exit %d, stderr=%q", code, stderr.String())
+	}
+}
+
+func TestMigrateWritesNothingWhenAnyFileFails(t *testing.T) {
+	dir := t.TempDir()
+	const good = "version: 1\nsource: asset:cutscenes/intro.mp4\n"
+	writeFile(t, filepath.Join(dir, filepath.FromSlash("cutscenes/intro.cutscene.yaml")), good)
+	writeFile(t, filepath.Join(dir, filepath.FromSlash("scenes/future.scene.yaml")), "version: 99\n")
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"migrate", dir}, a); code != 1 || !strings.Contains(stderr.String(), "nothing was migrated") || !strings.Contains(stderr.String(), "scenes/future.scene.yaml: scene version 99 is newer") {
+		t.Fatalf("exit %d, stderr=%q", code, stderr.String())
+	}
+	if got := readFile(t, dir, "cutscenes/intro.cutscene.yaml"); got != good {
+		t.Fatalf("cutscene written although another file failed:\n%s", got)
+	}
+
+	for _, to := range []string{"sceen=3", "scene=9", "scene"} {
+		a, _, stderr := newTestApp(t)
+		if code := run([]string{"migrate", "-to", to, dir}, a); code != 2 {
+			t.Errorf("-to %s: exit %d, stderr=%q", to, code, stderr.String())
+		}
 	}
 }

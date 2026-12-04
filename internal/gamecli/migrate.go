@@ -9,29 +9,39 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/gameplugin/manifest"
-	"github.com/nsgo-dev/game/pkg/project"
-	"go.yaml.in/yaml/v3"
+	"github.com/nsgo-dev/game/pkg/tooling/migrate"
 )
 
-// migrateCommand upgrades a version 1 game.yaml to version 2, moving editor.plugins into top-level plugins:.
+// migrateCommand upgrades every file of a project that a format of pkg/tooling/migrate matches (game.yaml, scenes and cutscenes) to the version the engine writes, as migrate.Registry.Plan plans.
 var migrateCommand = &command{
 	name:        "migrate",
-	args:        "[dir | game.yaml]",
-	summary:     "Upgrade a version 1 game.yaml to version 2, moving editor.plugins into top-level plugins:",
+	args:        "[dir | file]",
+	summary:     "Upgrade game.yaml, scenes and cutscenes to the format versions this engine writes",
 	define:      defineMigrate,
-	prepareArgs: hoistFlags(map[string]bool{"check": false, "dry-run": false, "in": true}),
+	prepareArgs: hoistFlags(map[string]bool{"check": false, "dry-run": false, "in": true, "to": true}),
 	complete: map[string]completion{
 		"": filePaths,
 	},
 }
 
 func defineMigrate(a *app, fs *flag.FlagSet) func() error {
-	inArg := inFlag(fs, "", "project directory or game.yaml path (alternative to the positional argument; defaults to the current directory)")
-	check := fs.Bool("check", false, "exit 1 if game.yaml needs migration without modifying it")
-	dryRun := fs.Bool("dry-run", false, "print whether a version 1 game.yaml would be migrated without modifying it")
+	inArg := inFlag(fs, "", "project directory or file (alternative to the positional argument; defaults to the current directory)")
+	check := fs.Bool("check", false, "exit 1 if any file is behind its target version, without modifying anything")
+	dryRun := fs.Bool("dry-run", false, "print the files that would be migrated without modifying them")
+	targets := map[string]int{}
+	fs.Func("to", "upgrade a format only as far as `format=version`, such as scene=3, instead of to its current version; repeat it for more formats", func(s string) error {
+		name, v, ok := strings.Cut(s, "=")
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if !ok || strings.TrimSpace(name) == "" || err != nil {
+			return fmt.Errorf("want format=version, such as scene=3, got %q", s)
+		}
+		targets[strings.TrimSpace(name)] = n
+		return nil
+	})
 
 	return func() error {
 		if *check && *dryRun {
@@ -42,32 +52,102 @@ func defineMigrate(a *app, fs *flag.FlagSet) func() error {
 		case target != "" && fs.NArg() > 0:
 			return usagef("specify either -in or a positional path, not both")
 		case fs.NArg() > 1:
-			return usagef("expected at most one project directory or game.yaml path, got %d", fs.NArg())
+			return usagef("expected at most one project directory or file, got %d", fs.NArg())
 		case fs.NArg() == 1:
 			target = fs.Arg(0)
 		case target == "":
 			target = "."
 		}
-		mode := migrateWrite
-		switch {
-		case *check:
-			mode = migrateCheck
-		case *dryRun:
-			mode = migrateDryRun
-		}
-		changed, filePath, err := migrateGameYAML(a, target, mode)
+		info, err := os.Stat(target)
 		if err != nil {
 			return err
 		}
-		if changed && mode == migrateDryRun {
-			fmt.Fprintf(a.stdout, "would migrate %s to version %d\n", filePath, project.CurrentVersion)
-		} else if changed {
-			fmt.Fprintf(a.stdout, "migrated %s to version %d\n", filePath, project.CurrentVersion)
-		} else if !*check {
-			fmt.Fprintf(a.stdout, "%s is already at version %d\n", filePath, project.CurrentVersion)
+		root, single := target, ""
+		if !info.IsDir() {
+			root, single = filepath.Dir(target), filepath.Base(target)
+		}
+		reg, err := migrate.Builtin(func(name, plugin string) (string, error) {
+			return resolveMigratedPluginModule(a, filepath.Join(root, filepath.Dir(filepath.FromSlash(name))), plugin)
+		})
+		if err != nil {
+			return err
+		}
+		if err := reg.CheckTargets(targets); err != nil {
+			return usagef("-to: %v", err)
+		}
+
+		var results []migrate.Result
+		if single != "" {
+			data, err := os.ReadFile(target)
+			if err != nil {
+				return err
+			}
+			res, err := reg.Migrate(single, data, targets)
+			if err != nil {
+				if root != "." {
+					return fmt.Errorf("in %s: %w", root, err)
+				}
+				return err
+			}
+			results = []migrate.Result{res}
+		} else {
+			results, err = reg.Plan(os.DirFS(root), targets)
+			if err != nil {
+				if root != "." {
+					return fmt.Errorf("in %s, fix these first; nothing was migrated:\n%w", root, err)
+				}
+				return fmt.Errorf("fix these first; nothing was migrated:\n%w", err)
+			}
+		}
+		return finishMigrate(a.stdout, root, single != "", results, *check, *dryRun)
+	}
+}
+
+// finishMigrate reports results, the plan for the files under root, and writes the changed ones unless check or dryRun is set. In check mode it fails when any file is behind.
+func finishMigrate(w io.Writer, root string, single bool, results []migrate.Result, check, dryRun bool) error {
+	display := func(r migrate.Result) string { return filepath.Join(root, filepath.FromSlash(r.Name)) }
+	var behind []string
+	changed := 0
+	for _, r := range results {
+		if !r.Changed {
+			continue
+		}
+		changed++
+		step := fmt.Sprintf("%s version %d to %d", r.Format, r.From, r.To)
+		switch {
+		case check:
+			behind = append(behind, fmt.Sprintf("  %s: %s version %d is behind version %d", display(r), r.Format, r.From, r.To))
+		case dryRun:
+			fmt.Fprintf(w, "would migrate %s: %s\n", display(r), step)
+		default:
+			if err := replaceFile(display(r), r.Data); err != nil {
+				return err
+			}
+			fmt.Fprintf(w, "migrated %s: %s\n", display(r), step)
+		}
+	}
+	if check {
+		if len(behind) > 0 {
+			return fmt.Errorf("%d file(s) need migration (run 'game migrate'):\n%s", len(behind), strings.Join(behind, "\n"))
 		}
 		return nil
 	}
+	if single {
+		if r := results[0]; !r.Changed {
+			fmt.Fprintf(w, "%s is already at %s version %d\n", display(r), r.Format, r.From)
+		}
+		return nil
+	}
+	upToDate := len(results) - changed
+	switch {
+	case len(results) == 0:
+		fmt.Fprintf(w, "no files to migrate in %s\n", root)
+	case dryRun:
+		fmt.Fprintf(w, "%d file(s) would be migrated, %d up to date\n", changed, upToDate)
+	default:
+		fmt.Fprintf(w, "%d file(s) migrated, %d up to date\n", changed, upToDate)
+	}
+	return nil
 }
 
 // hoistFlags moves recognized flags written after positional arguments (such as `game plugin sync -check` or `game migrate dir -check`) in front of them so flag.FlagSet parses them cleanly. Unknown flags and anything after `--` are left in place.
@@ -99,187 +179,6 @@ func hoistFlags(takesValue map[string]bool) func([]string) []string {
 		}
 		return append(flags, rest...)
 	}
-}
-
-// migrateMode selects whether migrateGameYAML writes the upgraded file, fails on a version 1 file, or only reports that it would change.
-type migrateMode int
-
-const (
-	migrateWrite migrateMode = iota
-	migrateCheck
-	migrateDryRun
-)
-
-// migrateGameYAML upgrades target (a project directory or game.yaml file) from version 1 to version 2.
-// When already at version 2 and valid, it is a no-op and returns changed=false.
-// In migrateCheck mode a version 1 file is never modified and an error is returned; in migrateDryRun mode it is never modified and changed=true is returned.
-func migrateGameYAML(a *app, target string, mode migrateMode) (bool, string, error) {
-	filePath := target
-	dir := filepath.Dir(target)
-	info, err := os.Stat(target)
-	if err != nil {
-		return false, "", err
-	}
-	if info.IsDir() {
-		dir = target
-		filePath = filepath.Join(target, project.FileName)
-	}
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		return false, filePath, err
-	}
-	out, changed, err := migrateGameYAMLBytes(data, func(pluginName string) (string, error) {
-		return resolveMigratedPluginModule(a, dir, pluginName)
-	})
-	if err != nil {
-		return false, filePath, err
-	}
-	if !changed {
-		return false, filePath, nil
-	}
-	switch mode {
-	case migrateDryRun:
-		return true, filePath, nil
-	case migrateCheck:
-		return true, filePath, fmt.Errorf("%s is version 1 and needs migration to version %d (run 'game migrate')", filePath, project.CurrentVersion)
-	}
-	if err := replaceFile(filePath, out); err != nil {
-		return false, filePath, err
-	}
-	return true, filePath, nil
-}
-
-// migrateGameYAMLBytes migrates a v1 game.yaml document to canonical v2 YAML.
-// If data is already a valid v2 game.yaml, it returns (data, false, nil).
-func migrateGameYAMLBytes(data []byte, resolveModule func(pluginName string) (string, error)) ([]byte, bool, error) {
-	if len(bytes.TrimSpace(data)) == 0 {
-		return nil, false, errors.New("empty game.yaml")
-	}
-	// Reject trailing YAML documents before inspecting the first document.
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	var doc yaml.Node
-	if err := dec.Decode(&doc); err != nil {
-		return nil, false, fmt.Errorf("decode game.yaml: %w", err)
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return nil, false, errors.New("unexpected trailing YAML document in game.yaml")
-		}
-		return nil, false, fmt.Errorf("decode game.yaml: %w", err)
-	}
-	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, false, errors.New("game.yaml must be a YAML mapping")
-	}
-	root := doc.Content[0]
-
-	versionIdx := -1
-	editorIdx := -1
-	pluginsIdx := -1
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		switch root.Content[i].Value {
-		case "version":
-			versionIdx = i
-		case "editor":
-			editorIdx = i
-		case "plugins":
-			pluginsIdx = i
-		}
-	}
-	if versionIdx < 0 {
-		_, err := project.Parse(data)
-		return nil, false, err
-	}
-	verNode := root.Content[versionIdx+1]
-	if verNode.Kind == yaml.ScalarNode && verNode.ShortTag() == "!!int" && verNode.Value == "2" {
-		if _, err := project.Parse(data); err != nil {
-			return nil, false, err
-		}
-		return data, false, nil
-	}
-	if verNode.Kind != yaml.ScalarNode || verNode.ShortTag() != "!!int" || verNode.Value != "1" {
-		_, err := project.Parse(data)
-		return nil, false, err
-	}
-	if pluginsIdx >= 0 {
-		return nil, false, errors.New("game.yaml version 1 must not declare top-level plugins")
-	}
-
-	var editorPlugins []string
-	if editorIdx >= 0 {
-		edVal := root.Content[editorIdx+1]
-		if edVal.Tag != "!!null" {
-			var edBuf bytes.Buffer
-			enc := yaml.NewEncoder(&edBuf)
-			if err := enc.Encode(edVal); err != nil {
-				return nil, false, fmt.Errorf("editor section: %w", err)
-			}
-			_ = enc.Close()
-			type v1Editor struct {
-				Plugins []string `yaml:"plugins"`
-			}
-			var ed v1Editor
-			edDec := yaml.NewDecoder(bytes.NewReader(edBuf.Bytes()))
-			edDec.KnownFields(true)
-			if err := edDec.Decode(&ed); err != nil {
-				return nil, false, fmt.Errorf("editor section: %w", err)
-			}
-			editorPlugins = ed.Plugins
-		}
-		// Drop the removed editor section from the root mapping.
-		root.Content = append(root.Content[:editorIdx], root.Content[editorIdx+2:]...)
-		if versionIdx > editorIdx {
-			versionIdx -= 2
-		}
-	}
-
-	// Upgrade version scalar to 2.
-	root.Content[versionIdx+1].Value = "2"
-
-	if len(editorPlugins) > 0 {
-		seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-		for _, name := range editorPlugins {
-			mod, err := resolveModule(name)
-			if err != nil {
-				return nil, false, fmt.Errorf("resolve module for plugin %q: %w", name, err)
-			}
-			entry := &yaml.Node{
-				Kind: yaml.MappingNode,
-				Tag:  "!!map",
-				Content: []*yaml.Node{
-					{Kind: yaml.ScalarNode, Tag: "!!str", Value: "name"},
-					{Kind: yaml.ScalarNode, Tag: "!!str", Value: name},
-					{Kind: yaml.ScalarNode, Tag: "!!str", Value: "module"},
-					{Kind: yaml.ScalarNode, Tag: "!!str", Value: mod},
-				},
-			}
-			seq.Content = append(seq.Content, entry)
-		}
-		root.Content = append(root.Content,
-			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "plugins"},
-			seq,
-		)
-	}
-
-	var transformed bytes.Buffer
-	enc := yaml.NewEncoder(&transformed)
-	enc.SetIndent(2)
-	if err := enc.Encode(&doc); err != nil {
-		return nil, false, fmt.Errorf("encode migrated game.yaml: %w", err)
-	}
-	if err := enc.Close(); err != nil {
-		return nil, false, fmt.Errorf("encode migrated game.yaml: %w", err)
-	}
-
-	f, err := project.Parse(transformed.Bytes())
-	if err != nil {
-		return nil, false, err
-	}
-	out, err := project.Encode(f)
-	if err != nil {
-		return nil, false, err
-	}
-	return out, true, nil
 }
 
 // goModule matches the JSON objects emitted by `go list -m -json all`.

@@ -317,17 +317,18 @@ go tool game project [flags] check|fmt|sync|targets [dir]
 
 ## game migrate
 
-Upgrade a version 1 game.yaml to version 2, moving editor.plugins into top-level plugins:.
+Upgrade game.yaml, scenes and cutscenes to the format versions this engine writes.
 
 ```sh
-go tool game migrate [flags] [dir | game.yaml]
+go tool game migrate [flags] [dir | file]
 ```
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `-check` |  | exit 1 if game.yaml needs migration without modifying it |
-| `-dry-run` |  | print whether a version 1 game.yaml would be migrated without modifying it |
-| `-in string` |  | project directory or game.yaml path (alternative to the positional argument; defaults to the current directory) |
+| `-check` |  | exit 1 if any file is behind its target version, without modifying anything |
+| `-dry-run` |  | print the files that would be migrated without modifying them |
+| `-in string` |  | project directory or file (alternative to the positional argument; defaults to the current directory) |
+| `-to format=version` |  | upgrade a format only as far as format=version, such as scene=3, instead of to its current version; repeat it for more formats |
 
 ## game plugin
 

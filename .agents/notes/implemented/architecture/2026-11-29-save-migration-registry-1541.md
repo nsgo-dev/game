@@ -22,4 +22,4 @@ The registry cannot know game-specific save structures. It keeps the existing ra
 
 ## Consequences
 
-Games and future `game migrate` tooling can validate and run complete adjacent migration chains without inventing a second registry. Authored-file traversal and CLI integration remain follow-up work under #1541.
+Games can validate and run complete adjacent save migration chains. Authored project files (`game.yaml`, scenes, cutscenes) use the separate YAML-based [format migration registry](2026-12-04-format-migration-registry-1541.md), which explains why it does not reuse this one.

@@ -19,7 +19,7 @@ Every package of the module is either stable or experimental. The status says ho
 ## What the promise covers
 
 - The exported Go API of a package: its identifiers, signatures, and the behavior its doc comments document.
-- The text formats a package defines, such as its YAML files. Each has a `version` field; a stable package keeps loading every version of its formats it has written since it became stable, and migrates them on load.
+- The text formats a package defines, such as its YAML files. Each has a `version` field; a stable package keeps loading every version of its formats it has written since it became stable, and migrates them on load; [Upgrading a project](#upgrading-a-project) moves a project's files to the current versions.
 - The formats of other tools a package reads, such as Tiled's and LDtk's maps and Aseprite's and TexturePacker's atlases. A stable package keeps reading every version of those exports it has read since it became stable.
 - For a command (a `cmd` directory), its flags, arguments, exit codes and the formats of its output files.
 
@@ -29,6 +29,12 @@ It does not cover:
 - Behavior a doc comment calls unspecified, and anything that depends on a bug: a fix to a bug is not a breaking change.
 - Performance, allocation counts and binary size, which are tracked by [budgets](package-size-budgets.md) rather than promised.
 - The minimum Go and NSGo versions, which a minor release may raise; the README's compatibility table lists them for each release.
+
+## Upgrading a project
+
+A minor release may raise the version of a format an experimental package defines, and a stable package's format may move on too. After upgrading the module, run `go tool game migrate` in the project: it upgrades `game.yaml`, scenes and cutscenes behind the versions the engine writes, one version at a time, and writes them in canonical form, so the upgrade lands as one commit a reviewer can read ([migrate](cli.md#migrate)). Run `go tool game migrate -check` in CI so no branch brings an old version back, and `-to format=version`, such as `-to scene=3`, to upgrade in stages. Files are upgraded once, in the repository, instead of by the game on every load; release builds do not link the upgrade steps.
+
+A format whose package stops reading an old version ships the upgrade step from it, registered in `pkg/tooling/migrate`, in a release before the one that drops it, so `game migrate` can always move a project forward from the previous minor release.
 
 ## Package moves and NSGo types
 
@@ -300,6 +306,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/tooling/hotreload` | Experimental | [Resources](resources.md) |
 | `game/pkg/tooling/library` | Experimental | [Asset and Plugin Library](library.md) |
 | `game/pkg/tooling/manifest` | Experimental | [Command Line](cli.md) |
+| `game/pkg/tooling/migrate` | Experimental | [Command Line](cli.md) |
 | `game/pkg/tooling/playtest` | Experimental | [playtest](playtest.md) |
 | `game/pkg/tooling/refs` | Experimental | [Packages](packages.md) |
 | `game/pkg/tooling/sizecheck` | Experimental | [Package Size Budgets](package-size-budgets.md) |
