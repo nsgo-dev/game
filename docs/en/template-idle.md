@@ -45,3 +45,7 @@ or with NSGo's own command, `nsgo init -template github.com/nsgo-dev/game/templa
 - **Saved state.** Add a field to `savedGame`, raise `saveVersion` and register a `save.WithMigration` for older saves.
 - **Offline rules.** `offline` in `hearth.yaml` sets the minimum, the cap, the rate and the replay step.
 - **Look.** `drawFlame` in `shop.go` draws the hearth, and `newShop` sets the `gameui` theme.
+
+### Save notices
+
+If the hearth save cannot be opened, the game keeps that slot untouched and shows a notice explaining whether it needs a newer build, is damaged, cannot be upgraded by this build, or could not be read; the notice follows the same language as the rest of the HUD. A failed write, including a full storage, shows a retry action. **Details** includes the slot, version, build (when the app has one) and diagnostic text, and **Copy details** places it on the clipboard for support.

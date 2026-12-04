@@ -222,6 +222,8 @@ type SettingsText struct {
 	Save  string
 	Reset string
 	Back  string
+	// About labels the optional About footer button shown when SettingsMenuConfig.OnAbout is set.
+	About string
 
 	SavedStatus   string
 	AppliedStatus string
@@ -323,6 +325,7 @@ func DefaultSettingsText() SettingsText {
 		Save:  "Save",
 		Reset: "Reset",
 		Back:  "Back",
+		About: "About",
 
 		SavedStatus:   "Settings saved",
 		AppliedStatus: "Settings applied",
@@ -422,6 +425,7 @@ func resolveSettingsText(in SettingsText) SettingsText {
 	fill(&in.Save, def.Save)
 	fill(&in.Reset, def.Reset)
 	fill(&in.Back, def.Back)
+	fill(&in.About, def.About)
 	fill(&in.SavedStatus, def.SavedStatus)
 	fill(&in.AppliedStatus, def.AppliedStatus)
 	fill(&in.ResetStatus, def.ResetStatus)
@@ -635,6 +639,8 @@ type SettingsMenuConfig struct {
 	OnReset func(save.Settings)
 	// OnBack runs when Back or NavBack is triggered outside capture mode.
 	OnBack func()
+	// OnAbout runs when the optional About footer button is activated. An empty callback hides the button; SettingsText.About labels it.
+	OnAbout func()
 	// OnResolutionChange runs when the selected resolution changes.
 	OnResolutionChange func(SettingsResolution)
 }
@@ -689,6 +695,7 @@ type SettingsMenu struct {
 	onSave             func(save.Settings) error
 	onReset            func(save.Settings)
 	onBack             func()
+	onAbout            func()
 	onResolutionChange func(SettingsResolution)
 
 	root      *Root
@@ -779,6 +786,7 @@ type SettingsMenu struct {
 	saveBtn  *Button
 	resetBtn *Button
 	backBtn  *Button
+	aboutBtn *Button
 
 	// Cycle handlers keyed by focusable widget for NavLeft/NavRight stepping.
 	cycleHandlers map[Widget]func(delta int)
@@ -822,6 +830,7 @@ func NewSettingsMenu(cfg SettingsMenuConfig) *SettingsMenu {
 		onSave:             cfg.OnSave,
 		onReset:            cfg.OnReset,
 		onBack:             cfg.OnBack,
+		onAbout:            cfg.OnAbout,
 		onResolutionChange: cfg.OnResolutionChange,
 		cycleHandlers:      make(map[Widget]func(delta int)),
 		prevPadButtons:     make(map[int]uint32),
@@ -1277,10 +1286,16 @@ func (m *SettingsMenu) buildTree(vp *Viewport) {
 		Height:  34,
 		OnClick: func() { m.Back() },
 	}
+	footerButtons := []Widget{m.applyBtn, m.saveBtn, m.resetBtn}
+	if m.onAbout != nil {
+		m.aboutBtn = &Button{Text: m.text.About, Flex: 1, Height: 34, OnClick: m.onAbout}
+		footerButtons = append(footerButtons, m.aboutBtn)
+	}
+	footerButtons = append(footerButtons, m.backBtn)
 	footerBar := &HBox{
 		Height:   34,
 		Spacing:  8,
-		Children: []Widget{m.applyBtn, m.saveBtn, m.resetBtn, m.backBtn},
+		Children: footerButtons,
 	}
 
 	rootPanel := &Panel{
@@ -2556,7 +2571,11 @@ func (m *SettingsMenu) drawCaptionPreview(d *core.Drawing, b core.Bounds) {
 
 func (m *SettingsMenu) wireNav() {
 	controls := m.tabControls[m.activeTab]
-	footer := []*Button{m.applyBtn, m.saveBtn, m.resetBtn, m.backBtn}
+	footer := []*Button{m.applyBtn, m.saveBtn, m.resetBtn}
+	if m.aboutBtn != nil {
+		footer = append(footer, m.aboutBtn)
+	}
+	footer = append(footer, m.backBtn)
 	activeTabBtn := m.TabButton(m.activeTab)
 
 	var firstCtrl, lastCtrl Widget
@@ -2927,6 +2946,9 @@ func (m *SettingsMenu) syncWidgets() {
 	m.saveBtn.Text = m.text.Save
 	m.resetBtn.Text = m.text.Reset
 	m.backBtn.Text = m.text.Back
+	if m.aboutBtn != nil {
+		m.aboutBtn.Text = m.text.About
+	}
 }
 
 func (m *SettingsMenu) onSettingMutated() {
@@ -3018,6 +3040,9 @@ func (m *SettingsMenu) TabControls(tab SettingsTab) []Widget {
 func (m *SettingsMenu) FooterButtons() (apply, saveBtn, reset, back *Button) {
 	return m.applyBtn, m.saveBtn, m.resetBtn, m.backBtn
 }
+
+// AboutButton returns the optional About footer button, or nil when OnAbout was not configured.
+func (m *SettingsMenu) AboutButton() *Button { return m.aboutBtn }
 
 // syncEnvFullScreen reflects transitions of Env.FullScreen into the working Display.Fullscreen
 // without clobbering unapplied edits while Env.FullScreen has not changed, and refreshes

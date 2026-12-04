@@ -1,12 +1,15 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/idle"
+	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gamepad"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -439,8 +442,8 @@ func TestFocusLossSavesProgress(t *testing.T) {
 // TestUnreadableSaveIsNotOverwritten starts on a save that does not decode and checks the game runs without saving over it.
 func TestUnreadableSaveIsNotOverwritten(t *testing.T) {
 	app, _ := startGame(t, nsgotest.Storage(map[string]string{savePrefix + ".slot." + saveSlot: "{not json"}))
-	if !app.Exists("problem") {
-		t.Fatal("no message about the unreadable save")
+	if !app.Exists("save-notice") {
+		t.Fatal("no notice about the unreadable save")
 	}
 	key(app, "space")
 	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleBackground})
@@ -487,5 +490,57 @@ func TestCanvasResolutionScaleFollowsDeviceQuality(t *testing.T) {
 	}))
 	if got := highApp.Find("hearth").ResolutionScale; got != 1 {
 		t.Fatalf("recent iPhone canvas resolution scale = %v, want 1", got)
+	}
+}
+
+func TestIdleSaveNoticeClassifiesFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		err            error
+		blocked        bool
+		code           string
+		title, message string
+	}{
+		{name: "future", err: save.ErrFutureVersion, blocked: true, code: "future_version", title: "save.newer", message: "save.update"},
+		{name: "corrupt", err: fmt.Errorf("decode: %w", save.ErrCorrupt), blocked: true, code: "corrupt", title: "save.damaged", message: "save.kept"},
+		{name: "tampered", err: save.ErrTampered, blocked: true, code: "tampered", title: "save.damaged", message: "save.kept"},
+		{name: "migration", err: save.ErrMissingMigration, blocked: true, code: "missing_migration", title: "save.incompatible", message: "save.untouched"},
+		{name: "read", err: errors.New("read failed"), blocked: true, code: "unknown", title: "save.unreadable", message: "save.untouched"},
+		{name: "full", err: fmt.Errorf("write: %w", &core.StorageFullError{Bytes: 2, Quota: 1}), title: "save.full", message: "save.freeSpace"},
+		{name: "write", err: errors.New("write failed"), code: "unknown", title: "save.failed", message: "save.tryAgain"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := idleNotice(tc.err, tc.blocked)
+			if n.title != tc.title || n.message != tc.message || n.blocked != tc.blocked {
+				t.Fatalf("notice = %#v, want title %q message %q blocked %v", n, tc.title, tc.message, tc.blocked)
+			}
+			if tc.code != "" && n.diagnostic.Code != tc.code {
+				t.Fatalf("diagnostic code = %q, want %q", n.diagnostic.Code, tc.code)
+			}
+		})
+	}
+}
+
+// TestSaveNoticeFollowsGameLocale checks the notice uses the same string table as the HUD, so a zh-CN device reads it in Simplified Chinese.
+func TestSaveNoticeFollowsGameLocale(t *testing.T) {
+	app, _ := startGame(t, nsgotest.Storage(map[string]string{savePrefix + ".slot." + saveSlot: "{not json"}), nsgotest.Environment(core.Environment{Locale: "zh-CN"}))
+	want := idleCatalog.T("zh-Hans", "save.damaged")
+	if got := app.Find("save-notice-title").Text; got != want {
+		t.Fatalf("notice title = %q, want %q", got, want)
+	}
+}
+
+// TestSaveNoticeRetryClearsAfterSuccess checks Retry saves again and hides the notice once the save goes through.
+func TestSaveNoticeRetryClearsAfterSuccess(t *testing.T) {
+	app, g := startGame(t)
+	g.saveNotice.Set(idleNotice(errors.New("write failed"), false))
+	app.Advance(2 * frame)
+	if !app.Exists("save-retry") {
+		t.Fatal("no retry button on a failed save")
+	}
+	app.Press("save-retry")
+	app.Advance(2 * frame)
+	if app.Exists("save-notice") {
+		t.Fatal("notice still shown after a successful retry")
 	}
 }

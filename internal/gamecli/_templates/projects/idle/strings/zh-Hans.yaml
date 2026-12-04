@@ -18,3 +18,19 @@ strings:
   overlay.won.button: 继续
   overlay.welcome.title: 欢迎回来
   overlay.welcome.button: 继续
+  save.version: '版本 {version}（{build}）'
+  save.versionOnly: '版本 {version}'
+  save.newer: 此存档需要更新版本
+  save.update: 请更新游戏以继续保存。本次游戏不会保存。
+  save.damaged: 存档已损坏
+  save.kept: 已保留损坏的存档。本次游戏不会保存。
+  save.unreadable: 无法读取存档
+  save.incompatible: 此版本无法升级该存档
+  save.untouched: 存档未被改动。本次游戏不会保存。
+  save.full: 存储空间已满
+  save.freeSpace: 请为此游戏释放空间，然后重试保存。
+  save.failed: 游戏无法保存
+  save.tryAgain: 请重试保存。
+  save.details: 详情
+  save.retry: 重试
+  save.copy: 复制详情
