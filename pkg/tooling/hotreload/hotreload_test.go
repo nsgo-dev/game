@@ -40,6 +40,7 @@ func TestWatchAtlasReloadsOnEngineGoroutineAndRedrawsCanvas(t *testing.T) {
 	}
 
 	heroImg := core.ImageSource{URI: "asset:hero.png"}
+	clock := newWatchClock()
 	var (
 		watcher     *hotreload.Watcher
 		reloaded    atomic.Bool
@@ -51,7 +52,7 @@ func TestWatchAtlasReloadsOnEngineGoroutineAndRedrawsCanvas(t *testing.T) {
 
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		stateSig = core.NewSignal(cx, 0)
-		watcher = hotreload.NewWatcher(cx, dir)
+		watcher = hotreload.NewWatcher(cx, dir, hotreload.WithClock(clock.now))
 		watcher.WatchAtlas("hero.json", heroImg, func(a *sprite.Atlas, err error) {
 			// Mutating a signal here verifies the callback runs on the engine goroutine.
 			stateSig.Set(stateSig.Get() + 1)
@@ -73,11 +74,14 @@ func TestWatchAtlasReloadsOnEngineGoroutineAndRedrawsCanvas(t *testing.T) {
 		t.Fatalf("expected initial canvas draw")
 	}
 
+	// The save truncates before it writes; the clock stands still until the watcher has seen the whole file, so the empty file in between can never settle and be delivered.
 	if err := os.WriteFile(atlasPath, []byte(atlasV2), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	clock.awaitPoll(app)
+	clock.advance(hotreload.DefaultDebounce)
 
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(5*time.Second, func() bool {
 		return reloaded.Load() && canvasDraws.Load() > initialDraws
 	})
 	if lastErr != nil {
@@ -322,13 +326,16 @@ func TestWatchPatternTracksModifiedAndCreatedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	const debounce = 20 * time.Millisecond
+	clock := newWatchClock()
 	seen := map[string]string{}
 	var count atomic.Int32
 
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		w := hotreload.NewWatcher(cx, dir,
 			hotreload.WithPollInterval(20*time.Millisecond),
-			hotreload.WithDebounce(20*time.Millisecond),
+			hotreload.WithDebounce(debounce),
+			hotreload.WithClock(clock.now),
 		)
 		w.WatchPattern("json", func(relPath string, data []byte) {
 			seen[relPath] = string(data)
@@ -350,8 +357,11 @@ func TestWatchPatternTracksModifiedAndCreatedFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sub, "b.json"), []byte(`{"map":true}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Each save truncates before it writes; the clock stands still until the watcher has seen every file whole.
+	clock.awaitPoll(app)
+	clock.advance(debounce)
 
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(5*time.Second, func() bool {
 		return count.Load() >= 2
 	})
 
@@ -457,12 +467,15 @@ func TestWatchPatternSeesChangesToFilesItDidNotHashAtRegistration(t *testing.T) 
 		}
 	}
 
+	const debounce = 20 * time.Millisecond
+	clock := newWatchClock()
 	seen := map[string]string{}
 	var calls atomic.Int32
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		w := hotreload.NewWatcher(cx, dir,
 			hotreload.WithPollInterval(20*time.Millisecond),
-			hotreload.WithDebounce(20*time.Millisecond),
+			hotreload.WithDebounce(debounce),
+			hotreload.WithClock(clock.now),
 		)
 		w.WatchPattern("", func(relPath string, data []byte) {
 			seen[relPath] = string(data)
@@ -478,7 +491,10 @@ func TestWatchPatternSeesChangesToFilesItDidNotHashAtRegistration(t *testing.T) 
 	if err := os.WriteFile(filepath.Join(dir, "new.json"), []byte(`{"n":1}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	app.WaitUntil(time.Second, func() bool { return calls.Load() >= 2 })
+	// Each save truncates before it writes; the clock stands still until the watcher has seen both files whole.
+	clock.awaitPoll(app)
+	clock.advance(debounce)
+	app.WaitUntil(5*time.Second, func() bool { return calls.Load() >= 2 })
 	app.Settle()
 
 	if seen["edited.json"] != `{"v":2}` || seen["new.json"] != `{"n":1}` {
