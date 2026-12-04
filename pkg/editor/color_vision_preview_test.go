@@ -152,8 +152,18 @@ nodes:
 		t.Fatal("expected hud-color-vision-panel and contrast row to render")
 	}
 
-	// Capture canvas ops before and after selecting Protanopia in HUD Layout.
-	opsBefore := app.Find("id:hud-multisize-canvas").Drawing.Ops
+	// Check the canvas's colors before and after selecting Protanopia in HUD Layout. A canvas's drawings come from a pool: once a later drawing replaces one, the next redraw resets it and paints into the same Ops, so each drawing is checked while it is the canvas's current one rather than kept for later.
+	hasColor := func(ops []core.DrawOp, want core.Color) bool {
+		for _, op := range ops {
+			if op.Kind == core.DrawFillColor && op.Color == want {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasColor(app.Find("id:hud-multisize-canvas").Drawing.Ops, core.RGB(0x22aa22)) {
+		t.Fatal("expected normal HUD canvas to draw original green background #22aa22")
+	}
 	app.Press("id:hud-color-vision-protanopia")
 	app.Settle()
 
@@ -173,19 +183,7 @@ nodes:
 	}
 
 	// Verify the HUD multi-size canvas actually emitted the simulated fill color for hp_label.
-	opsAfter := app.Find("id:hud-multisize-canvas").Drawing.Ops
-	hasColor := func(ops []core.DrawOp, want core.Color) bool {
-		for _, op := range ops {
-			if op.Kind == core.DrawFillColor && op.Color == want {
-				return true
-			}
-		}
-		return false
-	}
-	if !hasColor(opsBefore, core.RGB(0x22aa22)) {
-		t.Fatal("expected normal HUD canvas to draw original green background #22aa22")
-	}
-	if !hasColor(opsAfter, wantSimBG) {
+	if !hasColor(app.Find("id:hud-multisize-canvas").Drawing.Ops, wantSimBG) {
 		t.Fatalf("expected protanopia HUD canvas to draw simulated background %#08x", uint32(wantSimBG))
 	}
 }
