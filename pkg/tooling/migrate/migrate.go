@@ -209,7 +209,7 @@ type Result struct {
 	Data []byte
 }
 
-// Migrate upgrades data, the file at name, to its format's target version: targets[format name] when set, Current otherwise. A file at or above its target is returned unchanged; one newer than Current, or older than the format's MinVersion, is an error. targets must pass CheckTargets.
+// Migrate upgrades data, the file at name, to its format's target version: targets[format name] when set, Current otherwise. A file at or above its target is returned unchanged once Canonical accepts it; one newer than Current, older than the format's MinVersion, or that Canonical refuses before or after upgrading, is an error. targets must pass CheckTargets.
 func (r *Registry) Migrate(name string, data []byte, targets map[string]int) (Result, error) {
 	f, ok := r.Match(name)
 	if !ok {
@@ -249,6 +249,10 @@ func (f Format) migrate(name string, data []byte, to int) (Result, error) {
 	case from > f.Current:
 		return Result{}, fmt.Errorf("%s version %d is newer than this engine's version %d; upgrade the engine", f.Name, from, f.Current)
 	case from >= to:
+		// The file is not rewritten, but it is still checked by the format's parser, so -check and a real run fail on a file that would not load.
+		if _, err := f.Canonical(data); err != nil {
+			return Result{}, fmt.Errorf("%s version %d: %w", f.Name, from, err)
+		}
 		return res, nil
 	case from < f.MinVersion():
 		return Result{}, fmt.Errorf("%s version %d can no longer be upgraded; the oldest version with an upgrade step is %d", f.Name, from, f.MinVersion())

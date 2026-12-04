@@ -377,11 +377,12 @@ func TestPlanPinsTargetsAndCollectsEveryFailure(t *testing.T) {
 	fsys := fixture()
 	fsys["scenes/broken.scene.yaml"] = &fstest.MapFile{Data: []byte("version: 1\nlayers: 3\n")}
 	fsys["cutscenes/future.cutscene.yaml"] = &fstest.MapFile{Data: []byte("version: 9\n")}
+	fsys["scenes/current.scene.yaml"] = &fstest.MapFile{Data: []byte("version: 4\nlayers: 3\n")}
 	results, err = r.Plan(fsys, nil)
 	if err == nil {
 		t.Fatal("Plan succeeded with broken files")
 	}
-	for _, want := range []string{"scenes/broken.scene.yaml: scene version 4 after upgrading from version 1", "cutscenes/future.cutscene.yaml: cutscene version 9 is newer"} {
+	for _, want := range []string{"scenes/broken.scene.yaml: scene version 4 after upgrading from version 1", "cutscenes/future.cutscene.yaml: cutscene version 9 is newer", "scenes/current.scene.yaml: scene version 4: "} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("Plan error %q does not contain %q", err, want)
 		}

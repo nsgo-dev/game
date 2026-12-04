@@ -163,6 +163,18 @@ func TestMigrateDropsEmptyEditorSectionAndRefusesBadV1(t *testing.T) {
 		}
 	})
 
+	t.Run("check refuses an invalid version 2 file", func(t *testing.T) {
+		dir := t.TempDir()
+		v2 := "version: 2\nname: Bad\nid: dev.example.bad\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\ntheme: dark\n"
+		if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(v2), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		a, _, stderr := newTestApp(t)
+		if code := run([]string{"migrate", "-check", dir}, a); code != 1 || !strings.Contains(stderr.String(), "theme") {
+			t.Fatalf("exit %d, stderr=%q", code, stderr.String())
+		}
+	})
+
 	t.Run("refuses v1 with top-level plugins", func(t *testing.T) {
 		dir := t.TempDir()
 		v1 := "version: 1\nname: Bad\nid: dev.example.bad\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\nplugins: [{name: a, module: example.com/a}]\n"
