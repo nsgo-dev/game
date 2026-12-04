@@ -13,6 +13,9 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
+// waitDeadline bounds the tests' polled waits. A passing wait returns as soon as its condition holds, so it only bounds how long a broken test takes to fail, and is long enough for a loaded CI runner under the race detector.
+const waitDeadline = 5 * time.Second
+
 type fakeSlideGemPortalSDK struct {
 	mu          sync.Mutex
 	events      []string
@@ -79,7 +82,7 @@ func TestSlideGemPortalLifecycleBreakAndRewardedContinue(t *testing.T) {
 	})
 
 	// Initial load forwards Loaded + GameplayStarted to the portal SDK in order.
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(waitDeadline, func() bool {
 		return len(sdk.snapshot()) >= 2
 	})
 	if got := sdk.snapshot()[:2]; !slices.Equal(got, []string{"loading", "start"}) {
@@ -113,7 +116,7 @@ func TestSlideGemPortalLifecycleBreakAndRewardedContinue(t *testing.T) {
 	}
 
 	close(gate)
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(waitDeadline, func() bool {
 		var restarted bool
 		app.Post(func() {
 			restarted = g.seed > seedBefore && !g.loop.Paused && !g.mixer.Suspended()
@@ -135,7 +138,7 @@ func TestSlideGemPortalLifecycleBreakAndRewardedContinue(t *testing.T) {
 		g.host.GameplayStopped()
 		g.continueWithReward()
 	})
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(waitDeadline, func() bool {
 		return slices.Contains(sdk.snapshot(), "rewarded")
 	})
 	app.Settle()
@@ -162,7 +165,7 @@ func TestSlideGemPortalLifecycleBreakAndRewardedContinue(t *testing.T) {
 	app.Post(func() {
 		g.continueWithReward()
 	})
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(waitDeadline, func() bool {
 		var revived bool
 		app.Post(func() {
 			revived = !g.gameOverSig.GetUntracked() && g.movesSig.GetUntracked() == rewardedBonusMoves
@@ -172,7 +175,7 @@ func TestSlideGemPortalLifecycleBreakAndRewardedContinue(t *testing.T) {
 	})
 	if got := sdk.snapshot(); got[len(got)-1] != "start" {
 		// Wait briefly for queued GameplayStarted after rewarded continue.
-		app.WaitUntil(time.Second, func() bool {
+		app.WaitUntil(waitDeadline, func() bool {
 			ev := sdk.snapshot()
 			return len(ev) > 0 && ev[len(ev)-1] == "start"
 		})

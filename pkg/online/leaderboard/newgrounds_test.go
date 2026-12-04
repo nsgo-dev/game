@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"sync"
 	"testing"
-	"time"
 
+	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/online/leaderboard"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -171,7 +171,7 @@ leaderboards:
 			signInDone = true
 		})
 	})
-	app.WaitUntil(time.Second, func() bool { return signInDone })
+	app.WaitUntil(testwait.Deadline, func() bool { return signInDone })
 	if signInErr != nil || !signedPlayer.Authenticated || signedPlayer.ID != "77" || signedPlayer.DisplayName != "Tankman" {
 		t.Fatalf("SignIn = %+v, %v", signedPlayer, signInErr)
 	}
@@ -187,7 +187,7 @@ leaderboards:
 			submitDone = true
 		})
 	})
-	app.WaitUntil(time.Second, func() bool { return submitDone })
+	app.WaitUntil(testwait.Deadline, func() bool { return submitDone })
 	if submitErr != nil {
 		t.Fatalf("Submit: %v", submitErr)
 	}
@@ -209,7 +209,7 @@ leaderboards:
 			scoresDone = true
 		})
 	})
-	app.WaitUntil(time.Second, func() bool { return scoresDone })
+	app.WaitUntil(testwait.Deadline, func() bool { return scoresDone })
 	if scoresErr != nil || len(entries) != 2 || entries[0].Rank != 1 || entries[0].DisplayName != "Tankman" || entries[0].Score != 9000 || entries[0].LeaderboardID != "1337" {
 		t.Fatalf("Scores = %+v, %v", entries, scoresErr)
 	}
@@ -243,7 +243,7 @@ leaderboards:
 			submitDone = true
 		})
 	})
-	app.WaitUntil(time.Second, func() bool { return submitDone })
+	app.WaitUntil(testwait.Deadline, func() bool { return submitDone })
 	if !errors.Is(submitErr, leaderboard.ErrUnauthenticated) {
 		t.Fatalf("expired Submit = %v, want ErrUnauthenticated", submitErr)
 	}

@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
-	"time"
 
+	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/core"
@@ -129,7 +129,7 @@ func TestManagerHooksAndMountFSLifecycle(t *testing.T) {
 		}
 	})
 
-	app.WaitUntil(time.Second, func() bool { return postedRan.Load() && nilFnCheck.Load() })
+	app.WaitUntil(testwait.Deadline, func() bool { return postedRan.Load() && nilFnCheck.Load() })
 	if fs3.closes.Load() != 0 {
 		t.Fatalf("fs3 closed before disposal: closes=%d", fs3.closes.Load())
 	}

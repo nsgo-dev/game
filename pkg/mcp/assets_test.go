@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/mcp"
 	"github.com/nsgo-dev/game/pkg/resource"
@@ -169,7 +170,7 @@ func TestAssetsListAndAtlasHotReload(t *testing.T) {
 			}
 		},
 	)
-	app.WaitUntil(time.Second, func() bool { return mgr.Group("level1").Done() })
+	app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("level1").Done() })
 
 	// Grab the live *sprite.Atlas pointer held by the running game.
 	app.Post(func() {

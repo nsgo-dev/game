@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/datatable/datatablewatch"
 	"github.com/nsgo-dev/game/pkg/tooling/hotreload"
@@ -81,7 +82,7 @@ func TestTableHotReloadAndErrorRecovery(t *testing.T) {
 	if err := os.WriteFile(path, []byte(bad), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	app.WaitUntil(time.Second, lastErr.Load)
+	app.WaitUntil(testwait.Deadline, lastErr.Load)
 	if tbl.Version() != 1 || tbl.Rows()[0].HP != 40 {
 		t.Fatalf("invalid reload corrupted table: ver=%d rows=%+v", tbl.Version(), tbl.Rows())
 	}
@@ -94,7 +95,7 @@ func TestTableHotReloadAndErrorRecovery(t *testing.T) {
 	if err := os.WriteFile(path, []byte(v2), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	app.WaitUntil(time.Second, func() bool { return reloaded.Load() >= 1 })
+	app.WaitUntil(testwait.Deadline, func() bool { return reloaded.Load() >= 1 })
 
 	if tbl.Version() != 2 {
 		t.Fatalf("Version = %d, want 2", tbl.Version())
@@ -151,7 +152,7 @@ func TestYAMLTableHotReload(t *testing.T) {
 	if err := os.WriteFile(path, []byte(typo), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	app.WaitUntil(time.Second, failed.Load)
+	app.WaitUntil(testwait.Deadline, failed.Load)
 	if tbl.Version() != 1 || tbl.Rows()[0].HP != 40 {
 		t.Fatalf("refused reload changed the table: ver=%d rows=%+v", tbl.Version(), tbl.Rows())
 	}
@@ -164,7 +165,7 @@ func TestYAMLTableHotReload(t *testing.T) {
 	if err := os.WriteFile(path, []byte(v2), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	app.WaitUntil(time.Second, func() bool { return reloads.Load() >= 1 })
+	app.WaitUntil(testwait.Deadline, func() bool { return reloads.Load() >= 1 })
 	if tbl.Version() != 2 || tbl.LastError() != nil {
 		t.Fatalf("after valid reload: ver=%d err=%v", tbl.Version(), tbl.LastError())
 	}

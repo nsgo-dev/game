@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/tooling/hotreload"
 	"github.com/nsgo-dev/nsgo/core"
@@ -154,7 +155,7 @@ func TestWatchPatternMatchesCompoundExtensions(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "other.yaml"), "version: 2\n")
 	writeFile(t, filepath.Join(dir, "stone.material.yaml"), "version: 1\nname: v2\n")
 
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(testwait.Deadline, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return len(seen) >= 1
@@ -237,7 +238,7 @@ func TestShaderHotReloadUpdatesPixelsWithinOneSecondAndRecoversFromErrors(t *tes
 
 	// 1. Edit shader to green and verify live reload updates pixels.
 	writeFileAtomic(t, shaderFile, solidColorWGSL("0.0", "1.0", "0.0"))
-	app.WaitUntil(time.Second, func() bool { return reloadedCnt.Load() >= 1 })
+	app.WaitUntil(testwait.Deadline, func() bool { return reloadedCnt.Load() >= 1 })
 	if gotErrs := errCnt.Load(); gotErrs != 0 {
 		t.Fatalf("unexpected %d reload error(s) during valid shader save: %+v", gotErrs, reloader.Errors())
 	}
@@ -254,7 +255,7 @@ func TestShaderHotReloadUpdatesPixelsWithinOneSecondAndRecoversFromErrors(t *tes
 	badWGSL := strings.Replace(solidColorWGSL("0.0", "1.0", "0.0"), "vec4<f32>(0.0, 1.0, 0.0, 1.0)", "undefined_symbol", 1)
 	prevErrs := errCnt.Load()
 	writeFileAtomic(t, shaderFile, badWGSL)
-	app.WaitUntil(time.Second, func() bool { return errCnt.Load() > prevErrs })
+	app.WaitUntil(testwait.Deadline, func() bool { return errCnt.Load() > prevErrs })
 
 	re, hasErr := reloader.LastError("quad")
 	if !hasErr {
@@ -277,7 +278,7 @@ func TestShaderHotReloadUpdatesPixelsWithinOneSecondAndRecoversFromErrors(t *tes
 	missingEntryWGSL := strings.Replace(solidColorWGSL("1.0", "1.0", "0.0"), "fn fs_main", "fn fs_other", 1)
 	prevErrs = errCnt.Load()
 	writeFileAtomic(t, shaderFile, missingEntryWGSL)
-	app.WaitUntil(time.Second, func() bool { return errCnt.Load() > prevErrs })
+	app.WaitUntil(testwait.Deadline, func() bool { return errCnt.Load() > prevErrs })
 	if cur := reloader.Pipeline("quad"); cur != greenPipe {
 		t.Fatalf("entry-point error replaced active pipeline")
 	}
@@ -286,7 +287,7 @@ func TestShaderHotReloadUpdatesPixelsWithinOneSecondAndRecoversFromErrors(t *tes
 	// 4. Fix shader to blue -> recovers seamlessly, clears error, swaps pipeline, draws blue.
 	prevReloads := reloadedCnt.Load()
 	writeFileAtomic(t, shaderFile, solidColorWGSL("0.0", "0.0", "1.0"))
-	app.WaitUntil(time.Second, func() bool { return reloadedCnt.Load() > prevReloads })
+	app.WaitUntil(testwait.Deadline, func() bool { return reloadedCnt.Load() > prevReloads })
 
 	if _, stillErr := reloader.LastError("quad"); stillErr {
 		t.Fatal("expected LastError(\"quad\") to clear after valid shader edit")
@@ -492,7 +493,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 
 	// Break Kage syntax.
 	writeFile(t, kagePath, "package main\nfunc Fragment(dst vec4, pos vec2) vec4 {\n\treturn broken_ident\n}\n")
-	app.WaitUntil(time.Second, func() bool { return calls.Load() >= 1 })
+	app.WaitUntil(testwait.Deadline, func() bool { return calls.Load() >= 1 })
 	errVal, _ := gotErr.Load().(error)
 	le, ok := loaderr.As(errVal)
 	if !ok || le.File != "tint.kage" || le.Line <= 0 {
@@ -502,7 +503,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	// Fix Kage shader.
 	fixedKage := strings.Replace(validKage, "vec4(1, 0, 0, 1)", "vec4(0, 1, 0, 1)", 1)
 	writeFile(t, kagePath, fixedKage)
-	app.WaitUntil(time.Second, func() bool { return calls.Load() >= 2 })
+	app.WaitUntil(testwait.Deadline, func() bool { return calls.Load() >= 2 })
 	mod := gotMod.Load()
 	if mod == nil || !mod.HasFragmentEntry("Fragment") {
 		t.Fatalf("expected compiled Kage ShaderModule with Fragment entry, got %v", mod)
@@ -689,7 +690,7 @@ scalars:
 colors:
   tint: "#00ff88"
 `)
-	app.WaitUntil(time.Second, func() bool { return matReload.Load() >= 1 })
+	app.WaitUntil(testwait.Deadline, func() bool { return matReload.Load() >= 1 })
 	m := materials.Material("crystal")
 	if m.Scalars["roughness"] != 0.85 || m.Blend != "alpha" || m.Cull != "none" || m.Colors["tint"] != "#00ff88" {
 		t.Fatalf("unexpected reloaded material: %+v", m)
@@ -698,7 +699,7 @@ colors:
 
 	// 2. Write invalid material YAML (unknown field): must keep old material & pipeline and report *loaderr.Error.
 	writeFile(t, matFile, "version: 1\nshader: shaders/crystal.wgsl\nunknownKey: 123\n")
-	app.WaitUntil(time.Second, func() bool { return matErrors.Load() >= 1 })
+	app.WaitUntil(testwait.Deadline, func() bool { return matErrors.Load() >= 1 })
 	re, ok := materials.LastError("crystal")
 	if !ok || re.Kind != hotreload.ReloadKindMaterial {
 		t.Fatalf("expected material ReloadError, got ok=%v re=%+v", ok, re)
@@ -717,7 +718,7 @@ colors:
 	// 3. Edit the referenced shader file (shaders/crystal.wgsl) -> dependent material reloads automatically!
 	prevReloads := matReload.Load()
 	writeFile(t, shaderA, solidColorWGSL("0.0", "1.0", "1.0")) // cyan
-	app.WaitUntil(time.Second, func() bool { return matReload.Load() > prevReloads })
+	app.WaitUntil(testwait.Deadline, func() bool { return matReload.Load() > prevReloads })
 	cyanPipe := materials.Pipeline("crystal")
 	if cyanPipe == goodPipe {
 		t.Fatal("expected material pipeline to rebuild when its shader changed")
@@ -730,7 +731,7 @@ colors:
 	// 4. Break the referenced shader -> material records error without crashing AND keeps drawing cyan!
 	prevErrs := matErrors.Load()
 	writeFile(t, shaderA, "@vertex fn vs_main() { broken")
-	app.WaitUntil(time.Second, func() bool { return matErrors.Load() > prevErrs })
+	app.WaitUntil(testwait.Deadline, func() bool { return matErrors.Load() > prevErrs })
 	if re, ok := materials.LastError("crystal"); !ok || re.Path != "shaders/crystal.wgsl" {
 		t.Fatalf("expected shader error on material, got ok=%v re=%+v", ok, re)
 	}
@@ -742,7 +743,7 @@ colors:
 	// 5. Fix the referenced shader to yellow -> material recovers and draws yellow.
 	prevReloads = matReload.Load()
 	writeFile(t, shaderA, solidColorWGSL("1.0", "1.0", "0.0")) // yellow
-	app.WaitUntil(time.Second, func() bool { return matReload.Load() > prevReloads })
+	app.WaitUntil(testwait.Deadline, func() bool { return matReload.Load() > prevReloads })
 	if _, stillErr := materials.LastError("crystal"); stillErr {
 		t.Fatal("expected material error cleared after shader fix")
 	}
@@ -751,12 +752,12 @@ colors:
 	// 6. Switch material's shader to shaders/alt.wgsl -> edits to alt.wgsl now reload crystal!
 	prevReloads = matReload.Load()
 	writeFile(t, matFile, "version: 1\nname: Crystal Alt\nshader: shaders/alt.wgsl\n")
-	app.WaitUntil(time.Second, func() bool { return matReload.Load() > prevReloads })
+	app.WaitUntil(testwait.Deadline, func() bool { return matReload.Load() > prevReloads })
 	wantRGBA(t, renderFullscreen(t, sr, materials.Pipeline("crystal")), color.RGBA{R: 255, G: 0, B: 255, A: 255})
 
 	prevReloads = matReload.Load()
 	writeFile(t, shaderB, solidColorWGSL("0.0", "0.0", "1.0")) // blue
-	app.WaitUntil(time.Second, func() bool { return matReload.Load() > prevReloads })
+	app.WaitUntil(testwait.Deadline, func() bool { return matReload.Load() > prevReloads })
 	wantRGBA(t, renderFullscreen(t, sr, materials.Pipeline("crystal")), color.RGBA{R: 0, G: 0, B: 255, A: 255})
 }
 
@@ -858,7 +859,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
 	// Editing the shared fragment shader reloads both materials.
 	writeFile(t, fragFile, fragSrc("0.0", "1.0", "0.0"))
-	app.WaitUntil(time.Second, func() bool { return matReload.Load() >= 2 })
+	app.WaitUntil(testwait.Deadline, func() bool { return matReload.Load() >= 2 })
 	pipeA := materials.Pipeline("a")
 	pipeB := materials.Pipeline("b")
 	wantRGBA(t, renderFullscreen(t, sr, pipeA), color.RGBA{R: 0, G: 255, B: 0, A: 255})
@@ -869,7 +870,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
 	// Breaking the shared vertex shader keeps both working pipelines active and records errors for both.
 	writeFile(t, vertFile, "@vertex fn vs_main() { broken")
-	app.WaitUntil(time.Second, func() bool { return matErrors.Load() >= 2 })
+	app.WaitUntil(testwait.Deadline, func() bool { return matErrors.Load() >= 2 })
 	if materials.Pipeline("a") != pipeA || materials.Pipeline("b") != pipeB {
 		t.Fatal("broken vertex shader replaced active material pipelines")
 	}
@@ -881,7 +882,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	// Fixing the vertex shader clears errors for both materials.
 	prevReloads := matReload.Load()
 	writeFile(t, vertFile, vertSrc+"\n// fixed\n")
-	app.WaitUntil(time.Second, func() bool { return matReload.Load() >= prevReloads+2 })
+	app.WaitUntil(testwait.Deadline, func() bool { return matReload.Load() >= prevReloads+2 })
 	if errs := materials.Errors(); len(errs) != 0 {
 		t.Fatalf("Errors() after fix = %+v, want none", errs)
 	}

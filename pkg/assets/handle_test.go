@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/audio"
@@ -65,7 +66,7 @@ func TestAcquireSharesOneLoadAndClosesWithLastRelease(t *testing.T) {
 		return core.View{}
 	}, envWithMedia()...)
 
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(testwait.Deadline, func() bool {
 		return mapA.Done() && atlasA.Done() && soundA.Done() && bytesA.Done() && callbacks.Load() == 1
 	})
 	if !callbackSawFirstHandle {
@@ -80,7 +81,7 @@ func TestAcquireSharesOneLoadAndClosesWithLastRelease(t *testing.T) {
 		mapB = assets.AcquireCustom(mgr, mapURI, parseFakeMap, releaseFake, countCallback)
 		bytesB = mgr.AcquireBytes(fontURI, nil)
 	})
-	app.WaitUntil(time.Second, func() bool { return callbacks.Load() == 2 })
+	app.WaitUntil(testwait.Deadline, func() bool { return callbacks.Load() == 2 })
 
 	if mapReads.Load() != 1 || atlasReads.Load() != 1 {
 		t.Fatalf("reads: map=%d atlas=%d, want 1 each", mapReads.Load(), atlasReads.Load())
@@ -130,7 +131,7 @@ func TestAcquireSharesOneLoadAndClosesWithLastRelease(t *testing.T) {
 	// After the last release, acquiring again loads afresh.
 	var again *assets.Handle[*fakeMap]
 	app.Post(func() { again = assets.AcquireCustom(mgr, mapURI, parseFakeMap, releaseFake, nil) })
-	app.WaitUntil(time.Second, func() bool { return again.Done() })
+	app.WaitUntil(testwait.Deadline, func() bool { return again.Done() })
 	if mapReads.Load() != 2 {
 		t.Fatalf("map reads after reacquire = %d, want 2", mapReads.Load())
 	}
@@ -154,7 +155,7 @@ func TestAcquireCustomKeysByValueType(t *testing.T) {
 		asBytes = assets.AcquireCustom[[]byte](mgr, mapURI, nil, nil, nil)
 		return core.View{}
 	})
-	app.WaitUntil(time.Second, func() bool { return asMap.Done() && asString.Done() && asBytes.Done() })
+	app.WaitUntil(testwait.Deadline, func() bool { return asMap.Done() && asString.Done() && asBytes.Done() })
 	if reads.Load() != 3 {
 		t.Fatalf("reads = %d, want one per value type", reads.Load())
 	}
@@ -164,7 +165,7 @@ func TestAcquireCustomKeysByValueType(t *testing.T) {
 
 	var wrongType *assets.Handle[int]
 	app.Post(func() { wrongType = assets.AcquireCustom[int](mgr, mapURI, nil, nil, nil) })
-	app.WaitUntil(time.Second, func() bool { return wrongType.Err() != nil })
+	app.WaitUntil(testwait.Deadline, func() bool { return wrongType.Err() != nil })
 	if wrongType.Done() || wrongType.Value() != 0 {
 		t.Fatal("a nil load into a non-[]byte type reported a value")
 	}
@@ -223,10 +224,10 @@ func TestAcquireReleaseBeforeLoadCompletes(t *testing.T) {
 		sharedB.Release()
 		late.Release()
 	})
-	app.WaitUntil(time.Second, func() bool { return cancelled.Load() })
+	app.WaitUntil(testwait.Deadline, func() bool { return cancelled.Load() })
 
 	close(lateGate)
-	app.WaitUntil(time.Second, func() bool { return lateRead.Load() && lateReleased.Load() == 1 })
+	app.WaitUntil(testwait.Deadline, func() bool { return lateRead.Load() && lateReleased.Load() == 1 })
 	app.Advance(50 * time.Millisecond)
 	if callbackFired.Load() {
 		t.Fatal("a done callback ran after its handle was released")
@@ -238,7 +239,7 @@ func TestAcquireReleaseBeforeLoadCompletes(t *testing.T) {
 	// The cancelled entry is gone: a new acquire starts its own load.
 	app.Post(func() { cancellable = mgr.AcquireBytes("asset:cancellable", nil) })
 	close(cancelGate)
-	app.WaitUntil(time.Second, func() bool { return cancellable.Done() })
+	app.WaitUntil(testwait.Deadline, func() bool { return cancellable.Done() })
 	if string(cancellable.Value()) != "cancellable" {
 		t.Fatalf("reacquired bytes = %q", cancellable.Value())
 	}
@@ -265,14 +266,14 @@ func TestAcquireFailureIsNotCachedAndRetries(t *testing.T) {
 		first = mgr.AcquireBytes(fontURI, func(_ []byte, err error) { gotErr = err })
 		return core.View{}
 	})
-	app.WaitUntil(time.Second, func() bool { return first.Err() != nil && gotErr != nil })
+	app.WaitUntil(testwait.Deadline, func() bool { return first.Err() != nil && gotErr != nil })
 	if first.Done() || first.Value() != nil {
 		t.Fatal("a failed handle reports a value")
 	}
 
 	fail.Store(false)
 	app.Post(func() { second = mgr.AcquireBytes(fontURI, nil) })
-	app.WaitUntil(time.Second, func() bool { return second.Done() })
+	app.WaitUntil(testwait.Deadline, func() bool { return second.Done() })
 	if reads.Load() != 2 || string(second.Value()) != "ok" {
 		t.Fatalf("reads=%d value=%q, want a fresh load after failure", reads.Load(), second.Value())
 	}
@@ -308,7 +309,7 @@ func TestAcquireDisposalClosesHeldAssets(t *testing.T) {
 			},
 		}
 	}, envWithMedia()...)
-	app.WaitUntil(time.Second, func() bool { return custom.Done() && sound.Done() })
+	app.WaitUntil(testwait.Deadline, func() bool { return custom.Done() && sound.Done() })
 
 	app.Post(func() { shown.Set(false) })
 	app.Settle()
@@ -362,7 +363,7 @@ func TestAcquireAtlasKeysByImageSource(t *testing.T) {
 		return core.View{}
 	}, envWithMedia()...)
 
-	app.WaitUntil(time.Second, func() bool { return plain.Done() && sized.Done() && newer.Done() })
+	app.WaitUntil(testwait.Deadline, func() bool { return plain.Done() && sized.Done() && newer.Done() })
 	if reads.Load() != 3 {
 		t.Fatalf("atlas reads = %d, want 3 (one per distinct image source)", reads.Load())
 	}

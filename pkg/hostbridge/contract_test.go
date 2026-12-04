@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/hostbridge"
 	"github.com/nsgo-dev/game/pkg/sound"
@@ -100,7 +101,7 @@ func TestHostPauseResumeRestoresGamePause(t *testing.T) {
 	// A host pause pauses the loop and a host resume unpauses it again.
 	host.Send(hostbridge.EventPause, nil)
 	host.Send(hostbridge.EventResume, nil)
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(testwait.Deadline, func() bool {
 		events, _ := log.snapshot()
 		return len(events) == 2
 	})
@@ -126,7 +127,7 @@ func TestHostPauseResumeRestoresGamePause(t *testing.T) {
 	}
 	host.Send(hostbridge.EventPause, nil)
 	host.Send(hostbridge.EventResume, nil)
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(testwait.Deadline, func() bool {
 		events, _ := log.snapshot()
 		return len(events) == 4
 	})
@@ -151,7 +152,7 @@ func TestHostMuteHoldsOneSuspend(t *testing.T) {
 	// Two mute events hold one suspension, so one unmute releases it.
 	host.Send(hostbridge.EventMute, nil)
 	host.Send(hostbridge.EventMute, nil)
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(testwait.Deadline, func() bool {
 		events, _ := log.snapshot()
 		return len(events) == 2
 	})
@@ -162,7 +163,7 @@ func TestHostMuteHoldsOneSuspend(t *testing.T) {
 		t.Fatal("the mixer did not suspend after a host mute")
 	}
 	host.Send(hostbridge.EventUnmute, nil)
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(testwait.Deadline, func() bool {
 		events, _ := log.snapshot()
 		return len(events) == 3
 	})
@@ -174,7 +175,7 @@ func TestHostMuteHoldsOneSuspend(t *testing.T) {
 
 	// Another unmute has nothing left to release.
 	host.Send(hostbridge.EventUnmute, nil)
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(testwait.Deadline, func() bool {
 		events, _ := log.snapshot()
 		return len(events) == 4
 	})
@@ -204,9 +205,9 @@ func TestPostsArriveInOrder(t *testing.T) {
 	}, nsgotest.Host(host))
 
 	// The watcher posts the group's first counts, then its last counts and loaded.
-	app.WaitUntil(time.Second, func() bool { return posts.count() >= 1 })
+	app.WaitUntil(testwait.Deadline, func() bool { return posts.count() >= 1 })
 	app.Post(func() { group.Load(nil) })
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(testwait.Deadline, func() bool {
 		names, _ := posts.snapshot()
 		return len(names) > 0 && names[len(names)-1] == hostbridge.EventLoaded
 	})
@@ -390,7 +391,7 @@ func TestBridgeHostInterleavingAndSelfUnsubscribe(t *testing.T) {
 	// Host pause + portal HoldPause: host resume must not unpause until portal releases.
 	host.Send(hostbridge.EventPause, nil)
 	host.Send(hostbridge.EventMute, nil)
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(testwait.Deadline, func() bool {
 		events, _ := log.snapshot()
 		return len(events) == 2
 	})
@@ -403,7 +404,7 @@ func TestBridgeHostInterleavingAndSelfUnsubscribe(t *testing.T) {
 
 	host.Send(hostbridge.EventResume, nil)
 	host.Send(hostbridge.EventUnmute, nil)
-	app.WaitUntil(time.Second, func() bool {
+	app.WaitUntil(testwait.Deadline, func() bool {
 		events, _ := log.snapshot()
 		return len(events) == 4
 	})

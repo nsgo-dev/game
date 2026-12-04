@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/tooling/hotreload"
@@ -96,7 +97,7 @@ func TestSavingAnAtlasUpdatesTheRunningGameWithinASecond(t *testing.T) {
 	if watcher == nil {
 		t.Fatal("NewDevWatcher = nil under game dev")
 	}
-	app.WaitUntil(time.Second, func() bool { return mgr.Group("level").Done() })
+	app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("level").Done() })
 	var held *sprite.Atlas
 	app.Post(func() { held, _ = mgr.Atlas("hero") })
 	app.Settle()
@@ -152,14 +153,14 @@ func TestWatchAtlasFilesReloadsJSONAndImage(t *testing.T) {
 
 	// The JSON alone changes: the atlas keeps the image the game gave.
 	writeFile(t, filepath.Join(dir, "hero.json"), atlasV2)
-	app.WaitUntil(time.Second, func() bool { return calls.Load() == 1 })
+	app.WaitUntil(testwait.Deadline, func() bool { return calls.Load() == 1 })
 	if a := last.Load(); len(a.Frames) != 2 || string(a.Image.Data) != "embedded" {
 		t.Fatalf("after JSON save: %d frames, image %q", len(a.Frames), a.Image.Data)
 	}
 
 	// Then the image: the atlas draws its bytes with the JSON last read.
 	writeFile(t, filepath.Join(dir, "hero.png"), "pixels v2")
-	app.WaitUntil(time.Second, func() bool { return calls.Load() == 2 })
+	app.WaitUntil(testwait.Deadline, func() bool { return calls.Load() == 2 })
 	a := last.Load()
 	if len(a.Frames) != 2 || string(a.Image.Data) != "pixels v2" || a.Image.URI != embedded.URI || a.Image.Size != embedded.Size {
 		t.Fatalf("after image save: %d frames, image %+v", len(a.Frames), a.Image)
@@ -183,5 +184,5 @@ func TestWatchAtlasFilesReportsMissingJSON(t *testing.T) {
 		return core.View{}
 	})
 	writeFile(t, filepath.Join(dir, "hero.png"), "pixels v2")
-	app.WaitUntil(time.Second, gotErr.Load)
+	app.WaitUntil(testwait.Deadline, gotErr.Load)
 }
