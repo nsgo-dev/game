@@ -201,25 +201,41 @@ jobs:
           if-no-files-found: error
 
   test:
-    name: Test (${{ matrix.os }})
+    name: Test (${{ matrix.os }}${{ matrix.shard != '' && format(' {0}', matrix.shard) || '' }})
     needs: meta
     if: needs.meta.outputs.mode != 'check'
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - depot-ubuntu-24.04-4
-          - depot-macos-15
-          - depot-windows-2025-4
+        # Windows runs the suite several times more slowly than Linux, mostly in pkg/editor, so it splits as test.yml's test job does: pkg/editor by test name, and the other packages dealt alternately into four shards.
+        include:
+          - os: depot-ubuntu-24.04-4
+            shard: ""
+          - os: depot-macos-15
+            shard: ""
+          - os: depot-windows-2025-4
+            shard: editor A-L
+          - os: depot-windows-2025-4
+            shard: editor M-Z
+          - os: depot-windows-2025-4
+            shard: packages 1/4
+          - os: depot-windows-2025-4
+            shard: packages 2/4
+          - os: depot-windows-2025-4
+            shard: packages 3/4
+          - os: depot-windows-2025-4
+            shard: packages 4/4
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.os == 'depot-windows-2025-4' && 35 || 25 }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.meta.outputs.ref }}
           persist-credentials: false
+      # Windows runners default to PowerShell, so the bash steps name their shell.
       - name: Verify the checkout is the release commit
+        shell: bash
         env:
           EXPECTED: ${{ needs.meta.outputs.sha }}
         run: |
@@ -229,6 +245,12 @@ jobs:
             exit 1
           fi
           echo "Checked out $actual"
+      - name: Keep text fixtures in repository line-ending form
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git config core.autocrlf false
+          git checkout --force HEAD
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -236,7 +258,26 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
       - name: Test
-        run: go tool nsgo test ./...
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          # internal/gamecli builds and tests a project from every template, which takes Windows past go test's default 10-minute package timeout.
+          if [ -z "$SHARD" ]; then
+            go tool nsgo test ./... -- -timeout=25m
+            exit
+          fi
+          case "$SHARD" in
+            "editor A-L") exec go tool nsgo test ./pkg/editor -- -timeout=25m '-run=^Test([0-9]|[A-L])' ;;
+            # The second half skips what the first runs, so a test whose name fits neither range still runs.
+            "editor M-Z") exec go tool nsgo test ./pkg/editor -- -timeout=25m '-skip=^Test([0-9]|[A-L])' ;;
+          esac
+          index=${SHARD##* }
+          count=${index#*/}
+          index=${index%/*}
+          pkgs=$(go list ./... | grep -vx 'github.com/nsgo-dev/game/pkg/editor' | awk -v i="$index" -v n="$count" 'NR % n == i % n')
+          # shellcheck disable=SC2086 # one argument per package
+          go tool nsgo test $pkgs -- -timeout=25m
 
   check:
     name: Build and vet
