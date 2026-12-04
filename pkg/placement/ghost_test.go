@@ -166,3 +166,18 @@ func TestNewGridRefusesTerrainOfAnotherLattice(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A ghost of a new object whose ID is already placed fits by Check, which looks only at cells, but Confirm refuses the duplicate ID.
+func TestGhostConfirmRefusesPlacedID(t *testing.T) {
+	g := farm(t)
+	if err := g.Place("s1", "sprinkler", placement.Cell{X: 4, Y: 4}, 0); err != nil {
+		t.Fatal(err)
+	}
+	gh := g.Ghost("s1", "sprinkler", placement.Cell{X: 5, Y: 0}, 0)
+	if res := gh.Check(); !res.OK() {
+		t.Fatalf("sprinkler on a free cell: %v", res.Problems)
+	}
+	if _, err := gh.Confirm(); !errors.Is(err, placement.ErrDuplicateID) {
+		t.Fatalf("confirming a ghost whose ID is placed: %v", err)
+	}
+}

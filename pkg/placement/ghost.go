@@ -22,7 +22,7 @@ type Ghost[ID cmp.Ordered] struct {
 	dragging  bool
 }
 
-// Ghost returns a ghost of a new object id of footprint at a cell with a rotation. The ghost may start where the object does not fit, and footprint may be one the grid does not declare, which [Ghost.Check] reports.
+// Ghost returns a ghost of a new object id of footprint at a cell with a rotation. The ghost may start where the object does not fit, and footprint may be one the grid does not declare, which [Ghost.Check] reports. id must not be placed yet: [Ghost.Check] does not look at it, and [Ghost.Confirm] returns ErrDuplicateID when it is.
 func (g *Grid[ID]) Ghost(id ID, footprint string, at Cell, rotation int) *Ghost[ID] {
 	return &Ghost[ID]{grid: g, id: id, footprint: footprint, at: at, rotation: normalize(rotation, g.cat.lattice.Turns())}
 }
@@ -125,7 +125,7 @@ func (gh *Ghost[ID]) Drop() { gh.dragging = false }
 // Dragging reports whether a finger drags the ghost.
 func (gh *Ghost[ID]) Dragging() bool { return gh.dragging }
 
-// Confirm checks the ghost against the grid and returns the change that places or moves its object there, without applying it: record it with an undo history's Do, or call its Apply. It returns what [Grid.PlanPlace] or [Grid.PlanMove] returns when the object does not fit, so a confirm button can stay enabled only while [Ghost.Check] is OK.
+// Confirm checks the ghost against the grid and returns the change that places or moves its object there, without applying it: record it with an undo history's Do, or call its Apply. It returns what [Grid.PlanPlace] or [Grid.PlanMove] returns when the object does not fit, so a confirm button can stay enabled only while [Ghost.Check] is OK; it also returns ErrDuplicateID when a new object's ID is already placed, which Check does not report.
 func (gh *Ghost[ID]) Confirm() (Change[ID], error) {
 	if gh.moving {
 		return gh.grid.PlanMove(gh.id, gh.at, gh.rotation)

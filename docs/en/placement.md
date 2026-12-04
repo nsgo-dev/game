@@ -76,7 +76,7 @@ center := terrain.Center(cell)
 ```go
 terrain := &gridmapterrain.Terrain{Map: gm, Floor: 0, Tags: map[string][]string{"grass": {"soil"}, "path": {"road"}}}
 cell, ok := terrain.CellOnRay(pointerRay)
-if ok && grid.CanPlace("barn", cell, rotation).OK() {
+if ok && grid.Place("barn-1", "barn", cell, rotation) == nil {
 	gm.SetCell(world3d.GridCoord{X: cell.X, Y: 1, Z: cell.Y}, barnTile, gridmapterrain.Orientation(rotation))
 }
 ```
@@ -129,7 +129,7 @@ if err == nil {
 - With a mouse, `Hover(cell)` puts the pivot on the cell under the pointer, and a click confirms.
 - With touch, a finger that lands on one of the ghost's cells grabs it (`Grab(cell)` reports true) and `Drag(cell)` moves it by the cell it holds, so the object never jumps under the finger; `Drop()` leaves it where it is, and a confirm button places it. A touch off the ghost (`Grab` reports false) is the view's, to pan the map or `Set` the ghost there.
 - `Rotate(1)` turns it to the next rotation its footprint allows, and `Rotate(-1)` to the previous one.
-- `Confirm()` returns the change that places or moves the object without applying it, for an undo history's `Do` or the change's `Apply`, and a `*RefusedError` when it does not fit.
+- `Confirm()` returns the change that places or moves the object without applying it, for an undo history's `Do` or the change's `Apply`, a `*RefusedError` when it does not fit, and `ErrDuplicateID` when a new object's ID is already placed, which `Check()` does not report.
 
 ## Undo
 

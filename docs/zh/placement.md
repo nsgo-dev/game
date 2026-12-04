@@ -76,7 +76,7 @@ center := terrain.Center(cell)
 ```go
 terrain := &gridmapterrain.Terrain{Map: gm, Floor: 0, Tags: map[string][]string{"grass": {"soil"}, "path": {"road"}}}
 cell, ok := terrain.CellOnRay(pointerRay)
-if ok && grid.CanPlace("barn", cell, rotation).OK() {
+if ok && grid.Place("barn-1", "barn", cell, rotation) == nil {
 	gm.SetCell(world3d.GridCoord{X: cell.X, Y: 1, Z: cell.Y}, barnTile, gridmapterrain.Orientation(rotation))
 }
 ```
@@ -129,7 +129,7 @@ if err == nil {
 - 使用鼠标时，`Hover(cell)` 把枢轴放到指针下方的格子上，点击即确认。
 - 使用触摸时，落在虚影某个格子上的手指会抓住它（`Grab(cell)` 返回 true），`Drag(cell)` 按手指抓住的格子移动它，物体不会跳到手指下方；`Drop()` 让它停在原处，由确认按钮放置。落在虚影之外的触摸（`Grab` 返回 false）交给视图处理，用于平移地图或用 `Set` 把虚影移到那里。
 - `Rotate(1)` 转到足迹允许的下一个旋转，`Rotate(-1)` 转到上一个。
-- `Confirm()` 返回放置或移动该物体的变更但不应用它，交给撤销历史的 `Do` 或变更的 `Apply`；放不下时返回 `*RefusedError`。
+- `Confirm()` 返回放置或移动该物体的变更但不应用它，交给撤销历史的 `Do` 或变更的 `Apply`；放不下时返回 `*RefusedError`；新物体的 ID 已被放置时返回 `ErrDuplicateID`，`Check()` 不报告这种情况。
 
 ## 撤销
 
