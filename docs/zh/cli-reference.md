@@ -525,7 +525,7 @@ go tool game library [flags] list [words] | install <pack>... | remove <pack>...
 | --- | --- | --- |
 | `-cert string` |  | sign: the release key's certificate file |
 | `-dir string` |  | install the pack into this directory of the project instead of the one it is installed in or its manifest names (one pack at a time) |
-| `-index string` | `https://raw.githubusercontent.com/nsgo-dev/game/main/library/index.yaml` | the library's index: an https URL, an index file, or a directory holding index.yaml |
+| `-index string` |  | read only this library's index, an https URL, an index file or a directory holding index.yaml, instead of the shared library and the ones the project's game.yaml lists under libraries |
 | `-key string` |  | sign: the release key file; revoke: the root key file |
 | `-kind string` |  | list only packs of this kind, without Go plugins: asset, plugin, template |
 | `-out string` | `.` | keygen: the directory to write the key files to |
