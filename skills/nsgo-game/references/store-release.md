@@ -4,7 +4,7 @@ Use this workflow when preparing store screenshots, covers, and listing/review t
 
 ## 1. Render store screenshots and covers from `store/capture.yaml`
 
-Author `store/capture.yaml` (`version: 1`, unknown fields refused) listing each shot's `scene`, optional `.replay.yaml` `recording`, fixed-step `frame` or `time`, `output`, and target `sizes` (`app_store_iphone`, `app_store_ipad`, `google_play`, `google_play_feature`, `itch_cover`, `minigame_share`, or explicit `width`/`height`).
+Author `store/capture.yaml` (`version: 1`, unknown fields refused) listing each shot's `scene`, optional `.replay.yaml` `recording`, fixed-step `frame` or `time`, `output`, and target `sizes` (`app_store_iphone`, `app_store_ipad`, `google_play`, `google_play_feature`, `itch_cover`, `minigame_share`, or explicit `width`/`height`). A shot without `scene` is drawn by the game's own Go code: `game capture` refuses it, and a test renders it with `capturetest.AssertGalleryCover`, as a project template's `gallery`-tagged `gallery_test.go` does for its `gallery` cover (`UPDATE_GOLDEN=1 go tool nsgo test . -- -tags gallery -run '^TestGalleryCover$'`).
 
 ```sh
 go tool game capture                     # render every shot to store/media and verify sizes

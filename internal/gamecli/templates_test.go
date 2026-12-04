@@ -29,6 +29,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/tooling/godebug"
 	"github.com/nsgo-dev/game/pkg/tooling/playtest"
+	"github.com/nsgo-dev/game/pkg/tooling/storecapture"
 	"github.com/nsgo-dev/game/pkg/tooling/templatemeta"
 )
 
@@ -150,6 +151,37 @@ func TestTemplateManifests(t *testing.T) {
 		}
 		if tmpl.summary != tmpl.manifest.Summary["en"] {
 			t.Errorf("template %s: summary %q, want template.yaml's summary.en %q", tmpl.name, tmpl.summary, tmpl.manifest.Summary["en"])
+		}
+	}
+}
+
+// TestTemplateCoversComeFromTheirCapturePlans checks that a template's declared cover is the image its store/capture.yaml's gallery shot writes, and that the template ships the gallery-tagged TestGalleryCover that reproduces it, which the templates CI job runs.
+func TestTemplateCoversComeFromTheirCapturePlans(t *testing.T) {
+	for _, tmpl := range projectTemplates {
+		if tmpl.manifest.Cover == "" {
+			continue
+		}
+		raw, err := fs.ReadFile(tmpl.files, storecapture.DefaultPlanPath)
+		if err != nil {
+			t.Errorf("template %s: declares cover %s but has no capture plan: %v", tmpl.name, tmpl.manifest.Cover, err)
+			continue
+		}
+		plan, err := storecapture.Decode(raw)
+		if err != nil {
+			t.Errorf("template %s: %s: %v", tmpl.name, storecapture.DefaultPlanPath, err)
+			continue
+		}
+		gallery, err := plan.FilterShot(storecapture.GalleryShot)
+		if err != nil {
+			t.Errorf("template %s: %s: %v", tmpl.name, storecapture.DefaultPlanPath, err)
+			continue
+		}
+		if got := path.Join(storecapture.DefaultMediaDir, gallery.Images()[0].Path); got != tmpl.manifest.Cover {
+			t.Errorf("template %s: the gallery shot writes %s, but template.yaml declares cover %s", tmpl.name, got, tmpl.manifest.Cover)
+		}
+		test, err := fs.ReadFile(tmpl.files, "gallery_test.go")
+		if err != nil || !bytes.HasPrefix(test, []byte("//go:build gallery\n")) || !bytes.Contains(test, []byte("func TestGalleryCover(t *testing.T)")) {
+			t.Errorf("template %s: declares a cover but has no gallery_test.go built with the gallery tag whose TestGalleryCover reproduces it (%v)", tmpl.name, err)
 		}
 	}
 }

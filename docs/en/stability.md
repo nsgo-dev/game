@@ -318,6 +318,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/tooling/sizecheck` | Experimental | [Package Size Budgets](package-size-budgets.md) |
 | `game/pkg/tooling/spriteframes` | Experimental | [assets](assets.md) |
 | `game/pkg/tooling/storecapture` | Experimental | [Building and Shipping](shipping.md) |
+| `game/pkg/tooling/storecapture/capturetest` | Experimental | [Templates](templates.md) |
 | `game/pkg/tooling/templatemeta` | Experimental | [Templates](templates.md) |
 | `game/pkg/tooling/texseam` | Experimental | [assets](assets.md) |
 | `game/pkg/tween` | Stable | [tween](tween.md) |

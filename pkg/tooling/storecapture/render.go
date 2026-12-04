@@ -26,10 +26,10 @@ const defaultRenderStepRate = 60
 // ErrRunEnded is what a StepFunc returns, or wraps, when the game's run ends before the shot's frame: Render then fails the shot with the step the run ended at and the frame it declared.
 var ErrRunEnded = errors.New("the run ended")
 
-// CaptureFunc renders the current scene state for shot at size and returns a PNG image.
+// CaptureFunc renders the current scene state for shot at size and returns a PNG image. scene is nil for a shot without a scene, which the game's own code draws.
 type CaptureFunc func(ctx context.Context, shot Shot, size Size, scene *sceneformat.BuiltScene, step int) ([]byte, error)
 
-// StepFunc runs once per fixed simulation step inside Render, after the optional replay.Player and sceneformat.BuiltScene have stepped. It returns an error wrapping ErrRunEnded when the game's run is over, such as on a game over screen, so a shot whose frame comes later fails instead of capturing it.
+// StepFunc runs once per fixed simulation step inside Render, after the optional replay.Player and sceneformat.BuiltScene have stepped; scene is nil for a shot without a scene. It returns an error wrapping ErrRunEnded when the game's run is over, such as on a game over screen, so a shot whose frame comes later fails instead of capturing it.
 type StepFunc func(shot Shot, step int, dt time.Duration, scene *sceneformat.BuiltScene, input replay.ActionSource) error
 
 type renderConfig struct {
@@ -221,18 +221,24 @@ func Render(ctx context.Context, plan Plan, out string, opts ...RenderOption) er
 }
 
 func renderShot(ctx context.Context, shot Shot, cfg renderConfig, resolver sceneformat.AssetResolver, out string) error {
-	sceneFile := filepath.Join(cfg.projectDir, filepath.FromSlash(shot.Scene))
-	sceneBytes, err := os.ReadFile(sceneFile)
-	if err != nil {
-		return err
-	}
-	doc, err := sceneformat.Parse(sceneBytes)
-	if err != nil {
-		return fmt.Errorf("parse scene %s: %w", shot.Scene, err)
-	}
-	built, err := sceneformat.Build(doc, resolver)
-	if err != nil {
-		return fmt.Errorf("build scene %s: %w", shot.Scene, err)
+	var built *sceneformat.BuiltScene
+	if shot.Scene == "" {
+		if cfg.capture == nil {
+			return errors.New("the shot has no scene, so the game's own code draws it: render it from Go with WithCapture, as a template's gallery test does through ReproduceGallery")
+		}
+	} else {
+		sceneFile := filepath.Join(cfg.projectDir, filepath.FromSlash(shot.Scene))
+		sceneBytes, err := os.ReadFile(sceneFile)
+		if err != nil {
+			return err
+		}
+		doc, err := sceneformat.Parse(sceneBytes)
+		if err != nil {
+			return fmt.Errorf("parse scene %s: %w", shot.Scene, err)
+		}
+		if built, err = sceneformat.Build(doc, resolver); err != nil {
+			return fmt.Errorf("build scene %s: %w", shot.Scene, err)
+		}
 	}
 
 	var player *replay.Player
@@ -287,8 +293,10 @@ func renderShot(ctx context.Context, shot Shot, cfg renderConfig, resolver scene
 				player.Step()
 			}
 			stepEightDirectionMovers(movers, player, dt)
-			built.Update(dt)
-			built.Step(dt)
+			if built != nil {
+				built.Update(dt)
+				built.Step(dt)
+			}
 			if cfg.stepFunc != nil {
 				if err := cfg.stepFunc(shot, stepIndex, dt, built, player); err != nil {
 					stepErr = err

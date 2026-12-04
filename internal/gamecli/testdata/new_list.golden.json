@@ -34,7 +34,8 @@
     },
     "tags": [
       "starter"
-    ]
+    ],
+    "cover": "store/media/gallery-1280x720.png"
   },
   {
     "version": 1,
@@ -227,7 +228,8 @@
     },
     "tags": [
       "fighting"
-    ]
+    ],
+    "cover": "store/media/gallery-1280x720.png"
   },
   {
     "version": 1,
@@ -422,7 +424,8 @@
       "arcade",
       "endless",
       "one-touch"
-    ]
+    ],
+    "cover": "store/media/gallery-720x1280.png"
   },
   {
     "version": 1,
@@ -459,7 +462,8 @@
     },
     "tags": [
       "platformer"
-    ]
+    ],
+    "cover": "store/media/gallery-1280x720.png"
   },
   {
     "version": 1,
@@ -609,7 +613,8 @@
     },
     "tags": [
       "roguelike"
-    ]
+    ],
+    "cover": "store/media/gallery-1280x720.png"
   },
   {
     "version": 1,
@@ -646,7 +651,8 @@
     },
     "tags": [
       "rpg"
-    ]
+    ],
+    "cover": "store/media/gallery-1280x720.png"
   },
   {
     "version": 1,
@@ -684,7 +690,8 @@
     },
     "tags": [
       "rts"
-    ]
+    ],
+    "cover": "store/media/gallery-1280x720.png"
   },
   {
     "version": 1,
@@ -722,7 +729,8 @@
     },
     "tags": [
       "shmup"
-    ]
+    ],
+    "cover": "store/media/gallery-720x1280.png"
   },
   {
     "version": 1,
@@ -759,7 +767,8 @@
     },
     "tags": [
       "tower-defense"
-    ]
+    ],
+    "cover": "store/media/gallery-1280x720.png"
   },
   {
     "version": 1,

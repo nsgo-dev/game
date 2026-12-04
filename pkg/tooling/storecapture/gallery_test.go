@@ -180,3 +180,56 @@ func TestCheckGalleryPNG(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderSceneless(t *testing.T) {
+	plan := galleryPlan(t, "  - name: gallery\n    frame: 5\n    output: cover\n    sizes:\n      - preset: minigame_share\n")
+	if plan.Shots[0].Scene != "" {
+		t.Fatalf("scene = %q, want none", plan.Shots[0].Scene)
+	}
+	encoded, err := plan.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "scene") {
+		t.Fatalf("a shot without a scene encodes one:\n%s", encoded)
+	}
+	project := t.TempDir()
+	out := filepath.Join(t.TempDir(), "media")
+
+	// Without WithCapture nothing can draw a shot that has no scene.
+	err = storecapture.Render(context.Background(), plan, out, storecapture.WithProjectDir(project))
+	if err == nil || !strings.Contains(err.Error(), "WithCapture") {
+		t.Fatalf("Render(no scene, no capture) = %v, want WithCapture named", err)
+	}
+
+	steps := 0
+	err = storecapture.Render(context.Background(), plan, out,
+		storecapture.WithProjectDir(project),
+		storecapture.WithStepFunc(func(_ storecapture.Shot, _ int, _ time.Duration, scene *sceneformat.BuiltScene, _ replay.ActionSource) error {
+			if scene != nil {
+				t.Errorf("step got a scene for a shot without one")
+			}
+			steps++
+			return nil
+		}),
+		storecapture.WithCapture(func(_ context.Context, _ storecapture.Shot, size storecapture.Size, scene *sceneformat.BuiltScene, step int) ([]byte, error) {
+			if scene != nil || step != 5 {
+				return nil, fmt.Errorf("capture got scene %v at step %d, want none at step 5", scene, step)
+			}
+			img := image.NewNRGBA(image.Rect(0, 0, size.Width, size.Height))
+			img.SetNRGBA(step, step, color.NRGBA{G: 255, A: 255})
+			var b bytes.Buffer
+			err := png.Encode(&b, img)
+			return b.Bytes(), err
+		}),
+	)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if steps != 5 {
+		t.Fatalf("stepped %d times, want 5", steps)
+	}
+	if err := storecapture.Check(plan, project, out); err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+}

@@ -59,8 +59,8 @@ type Target struct {
 type Shot struct {
 	// Name identifies the shot, unique within the plan.
 	Name string `yaml:"name"`
-	// Scene is the scene file to capture, relative to the project, in slash form.
-	Scene string `yaml:"scene"`
+	// Scene is the scene file to capture, relative to the project, in slash form. A shot without one is drawn by the game's own code: Render needs WithCapture for it, as ReproduceGallery passes.
+	Scene string `yaml:"scene,omitempty"`
 	// Recording is an optional .replay.yaml input recording played before the capture, relative to the project, in slash form.
 	Recording string `yaml:"recording,omitempty"`
 	// Frame is the fixed-step frame to capture; at most one of Frame and Time is set, and neither means the first frame.
@@ -139,7 +139,7 @@ func localPath(p string) bool {
 	return p != "" && p != "." && !strings.ContainsAny(p, `\:`) && filepath.IsLocal(filepath.FromSlash(p)) && path.Clean(p) == p
 }
 
-// Validate reports the first problem with the plan as a *loaderr.Error naming its field: an unsupported version, no shots, or a shot with a missing or duplicate name, a scene, recording or output outside the project, both a frame and a time, a negative capture point, no sizes or an invalid size, two images with the same file, or a GalleryShot with other than one size of GalleryLandscape or GalleryPortrait.
+// Validate reports the first problem with the plan as a *loaderr.Error naming its field: an unsupported version, no shots, or a shot with a missing or duplicate name, a scene (when set), recording or output outside the project, both a frame and a time, a negative capture point, no sizes or an invalid size, two images with the same file, or a GalleryShot with other than one size of GalleryLandscape or GalleryPortrait.
 func (p *Plan) Validate() error {
 	if p == nil {
 		return loaderr.Errorf("", "provide a capture plan", "capture plan is nil")
@@ -161,7 +161,7 @@ func (p *Plan) Validate() error {
 			return loaderr.Errorf(loaderr.Join(at, "name"), "give each shot a unique name", "duplicate shot %q", s.Name)
 		}
 		names[s.Name] = true
-		if !localPath(s.Scene) {
+		if s.Scene != "" && !localPath(s.Scene) {
 			return loaderr.Errorf(loaderr.Join(at, "scene"), "write the scene as a slash-separated path relative to the project, without ..", "scene %q is not a path inside the project", s.Scene)
 		}
 		if s.Recording != "" && (!localPath(s.Recording) || !strings.HasSuffix(s.Recording, ".replay.yaml")) {

@@ -290,4 +290,5 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/tooling/sizecheck` | Experimental | WebAssembly and mobile package size measurement and budget checks behind `game size` |
 | `game/pkg/tooling/spriteframes` | Experimental | Chroma key with despill, loop seam selection, shared bottom-center or center anchor and nearest-neighbor scaling for raw sprite frames, behind `game sprite frames` |
 | `game/pkg/tooling/storecapture` | Experimental | `store/capture.yaml` store screenshot plan, deterministic fixed-step `Render` through `gamedebug.RecordMovie`, and shared `Run`/`Check` behind `game capture` and the editor |
+| `game/pkg/tooling/storecapture/capturetest` | Experimental | `AssertGalleryCover`: checks in a test that a capture plan's `gallery` shot, drawn by the game's own code, still reproduces the committed cover, as each project template's `gallery`-tagged `TestGalleryCover` does |
 | `game/pkg/tooling/templatemeta` | Experimental | `template.yaml` project template manifest parser/encoder (title, summary, genre, dimension, orientation, players, inputs) behind `game new -list -json` and `templates_list` |

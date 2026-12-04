@@ -416,6 +416,20 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: ${{ matrix.dir }}/go.sum
+      # A template that declares a gallery cover ships store/capture.yaml and a TestGalleryCover built with the gallery tag; it fails when this checkout's game no longer draws the committed cover at the plan's gallery frame, beyond capturetest.GalleryTolerance.
+      - name: Check the gallery cover against its capture plan
+        if: needs.scope.outputs.full == 'true' && hashFiles(format('{0}/store/capture.yaml', matrix.dir)) != ''
+        env:
+          TEMPLATE_DIR: ${{ matrix.dir }}
+          GOLDEN_DIFF_DIR: ${{ runner.temp }}/gallery-drift
+        run: go tool nsgo test "./$TEMPLATE_DIR" -- -tags gallery -run '^TestGalleryCover$' -count=1
+      - name: Upload the drifted gallery cover
+        if: failure() && needs.scope.outputs.full == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gallery-drift-${{ matrix.template }}
+          path: ${{ runner.temp }}/gallery-drift
+          if-no-files-found: ignore
       # A game made with nsgo init -template builds against the game module version go.mod.tmpl pins, not this checkout.
       - name: Test a game made from the template
         if: needs.scope.outputs.full == 'true'
