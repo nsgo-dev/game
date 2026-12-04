@@ -138,6 +138,28 @@ func TestWatchAtlasReportsParseErrorAndRecovers(t *testing.T) {
 	app.WaitUntil(time.Second, gotAtlas.Load)
 }
 
+// watchClock is a Watcher clock that moves only when a test advances it, so whether a file stays unchanged for the debounce window no longer depends on how promptly the runner schedules the test's writes and the watcher's polls.
+type watchClock struct {
+	start   time.Time
+	elapsed atomic.Int64
+	reads   atomic.Int64
+}
+
+func newWatchClock() *watchClock { return &watchClock{start: time.Now()} }
+
+func (c *watchClock) now() time.Time {
+	c.reads.Add(1)
+	return c.start.Add(time.Duration(c.elapsed.Load()))
+}
+
+func (c *watchClock) advance(d time.Duration) { c.elapsed.Add(int64(d)) }
+
+// awaitPoll waits until the watcher has run a whole poll that started after the call, so it has seen what is on disk now. Each poll reads the clock once as it starts: the first read after the call starts a poll that sees the disk as it is, and the next read comes after that poll ends.
+func (c *watchClock) awaitPoll(app *nsgotest.App) {
+	target := c.reads.Load() + 2
+	app.WaitUntil(5*time.Second, func() bool { return c.reads.Load() >= target })
+}
+
 func TestRapidSavesDebounceIntoFinalContent(t *testing.T) {
 	dir := t.TempDir()
 	filePath := filepath.Join(dir, "level.txt")
@@ -145,6 +167,8 @@ func TestRapidSavesDebounceIntoFinalContent(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	const debounce = 80 * time.Millisecond
+	clock := newWatchClock()
 	var (
 		deliveries []string
 		done       atomic.Bool
@@ -152,7 +176,8 @@ func TestRapidSavesDebounceIntoFinalContent(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		w := hotreload.NewWatcher(cx, dir,
 			hotreload.WithPollInterval(20*time.Millisecond),
-			hotreload.WithDebounce(80*time.Millisecond),
+			hotreload.WithDebounce(debounce),
+			hotreload.WithClock(clock.now),
 		)
 		w.Watch("level.txt", func(data []byte) {
 			s := string(data)
@@ -164,18 +189,27 @@ func TestRapidSavesDebounceIntoFinalContent(t *testing.T) {
 		return core.View{}
 	})
 
-	// Simulate rapid partial writes spaced closer than the debounce window.
+	// Rapid partial writes spaced closer than the debounce window, each seen by the watcher before the next.
 	writes := []string{"part1", "part1-part2", "part1-part2-part3", "final-complete-payload"}
 	for _, content := range writes {
 		if err := os.WriteFile(filePath, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(15 * time.Millisecond)
+		clock.awaitPoll(app)
+		clock.advance(15 * time.Millisecond)
 	}
 
-	app.WaitUntil(time.Second, done.Load)
-	if len(deliveries) != 1 || deliveries[0] != "final-complete-payload" {
-		t.Fatalf("deliveries = %q, want only final payload", deliveries)
+	clock.advance(debounce)
+	app.WaitUntil(5*time.Second, done.Load)
+
+	// Another debounce window and poll must not deliver anything more.
+	clock.advance(debounce)
+	clock.awaitPoll(app)
+	var got []string
+	app.Post(func() { got = append([]string(nil), deliveries...) })
+	app.Settle()
+	if len(got) != 1 || got[0] != "final-complete-payload" {
+		t.Fatalf("deliveries = %q, want only final payload", got)
 	}
 }
 
@@ -186,6 +220,8 @@ func TestTruncateThenWriteSettlesBeforeDeliveringEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	const debounce = 15 * time.Millisecond
+	clock := newWatchClock()
 	var (
 		deliveries []string
 		count      atomic.Int32
@@ -193,7 +229,8 @@ func TestTruncateThenWriteSettlesBeforeDeliveringEmpty(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		w := hotreload.NewWatcher(cx, dir,
 			hotreload.WithPollInterval(15*time.Millisecond),
-			hotreload.WithDebounce(15*time.Millisecond),
+			hotreload.WithDebounce(debounce),
+			hotreload.WithClock(clock.now),
 		)
 		w.Watch("shader.txt", func(data []byte) {
 			deliveries = append(deliveries, string(data))
@@ -202,12 +239,14 @@ func TestTruncateThenWriteSettlesBeforeDeliveringEmpty(t *testing.T) {
 		return core.View{}
 	})
 
-	// Truncate and pause longer than the 15ms debounce before writing the real payload.
+	// Truncate, and let the watcher see the empty file for longer than the debounce before writing the real payload.
 	f, err := os.OpenFile(filePath, os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(75 * time.Millisecond)
+	clock.awaitPoll(app)
+	clock.advance(75 * time.Millisecond)
+	clock.awaitPoll(app)
 	if _, err := f.WriteString("v2"); err != nil {
 		_ = f.Close()
 		t.Fatal(err)
@@ -215,8 +254,10 @@ func TestTruncateThenWriteSettlesBeforeDeliveringEmpty(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
+	clock.awaitPoll(app)
+	clock.advance(debounce)
 
-	app.WaitUntil(time.Second, func() bool { return count.Load() >= 1 })
+	app.WaitUntil(5*time.Second, func() bool { return count.Load() >= 1 })
 	app.Settle()
 
 	var got []string
@@ -230,7 +271,9 @@ func TestTruncateThenWriteSettlesBeforeDeliveringEmpty(t *testing.T) {
 	if err := os.Truncate(filePath, 0); err != nil {
 		t.Fatal(err)
 	}
-	app.WaitUntil(time.Second, func() bool { return count.Load() >= 2 })
+	clock.awaitPoll(app)
+	clock.advance(250 * time.Millisecond)
+	app.WaitUntil(5*time.Second, func() bool { return count.Load() >= 2 })
 	app.Post(func() { got = append([]string(nil), deliveries...) })
 	app.Settle()
 	if len(got) != 2 || got[1] != "" {

@@ -19,12 +19,15 @@ type Option func(*config)
 type config struct {
 	pollInterval time.Duration
 	debounce     time.Duration
+	// now is the clock the poll loop and pattern registration read; tests replace it to move debounce time explicitly.
+	now func() time.Time
 }
 
 func defaultConfig() config {
 	return config{
 		pollInterval: DefaultPollInterval,
 		debounce:     DefaultDebounce,
+		now:          time.Now,
 	}
 }
 

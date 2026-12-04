@@ -220,7 +220,7 @@ func (w *Watcher) WatchPattern(ext string, onChange func(relPath string, data []
 	}
 	normExt := normalizeExt(ext)
 	files := make(map[string]*fileEntry)
-	now := time.Now()
+	now := w.cfg.now()
 	_ = filepath.WalkDir(w.dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -269,7 +269,7 @@ func (w *Watcher) loop() {
 			if w.stopped.Load() {
 				return
 			}
-			nextDelay := w.poll(time.Now())
+			nextDelay := w.poll(w.cfg.now())
 			if nextDelay <= 0 {
 				nextDelay = time.Millisecond
 			}
