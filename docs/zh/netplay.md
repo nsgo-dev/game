@@ -908,10 +908,12 @@ mirror.Interpolate(renderTick)
 
 ## 服务端延迟补偿
 
+物理补偿器位于 `github.com/nsgo-dev/game/pkg/online/netplay/lagcomp`，请从该包导入。
+
 服务端可以使用 `LagCompensator` 保存命中检测所需的最近碰撞几何。每次权威模拟步进后记录命中体，在处理动作输入时传入客户端渲染的 tick 和插值比例。查询会限制到保留历史以及每个 peer 的回溯上限，并报告实际使用的时间点，同时排除发起动作的实体。
 
 ```go
-history := netplay.NewLagCompensator(netplay.LagCompensationConfig{MaxTicks: 32})
+history := lagcomp.NewLagCompensator(lagcomp.LagCompensationConfig{MaxTicks: 32})
 history.Record(serverTick, twoDHitVolumes, threeDHitVolumes)
 history.SetPeerMaxRewind(peer, 12)
 rewind, hits := history.Raycast2D(peer, action.RenderTick, action.Interpolation, shooter, from, to)

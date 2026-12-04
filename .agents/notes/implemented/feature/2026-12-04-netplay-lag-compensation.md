@@ -8,7 +8,7 @@ Server-authoritative action games need to test attacks against the recent world 
 
 ## Decision
 
-`pkg/online/netplay` provides `LagCompensator`, which records sorted 2D and 3D hit volumes in a bounded tick ring. Queries clamp requested ticks to retained history and an optional per-peer rewind limit, report the effective tick and interpolation fraction, exclude the acting entity, and return deterministic entity-ordered hits. Shapes are tested through the physics packages so callers can use their existing collision geometry without creating a temporary world.
+`pkg/online/netplay/lagcomp` provides `LagCompensator`, which records sorted 2D and 3D hit volumes in a bounded tick ring. Queries clamp requested ticks to retained history and an optional per-peer rewind limit, report the effective tick and interpolation fraction, exclude the acting entity, and return deterministic entity-ordered hits. Shapes are tested through the physics packages so callers can use their existing collision geometry without creating a temporary world.
 
 The history is explicitly application-owned. A server records hit volumes after its authoritative step and supplies the tick and interpolation fraction carried by an action input. The compensator does not infer client timing from RTT or rewind the shooter automatically beyond the explicit exclusion argument.
 

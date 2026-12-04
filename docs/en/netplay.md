@@ -908,10 +908,12 @@ mirror.Interpolate(renderTick)
 
 ## Server-side lag compensation
 
+Import `github.com/nsgo-dev/game/pkg/online/netplay/lagcomp` for the physics-backed compensator.
+
 A server can keep the recent collision geometry it uses for hit detection with `LagCompensator`. Record hit volumes after each authoritative step, then pass the rendered tick and interpolation fraction carried by an action input to a query. The query clamps claims to retained history and any per-peer limit, reports the effective point in time, and excludes the acting entity.
 
 ```go
-history := netplay.NewLagCompensator(netplay.LagCompensationConfig{MaxTicks: 32})
+history := lagcomp.NewLagCompensator(lagcomp.LagCompensationConfig{MaxTicks: 32})
 history.Record(serverTick, twoDHitVolumes, threeDHitVolumes)
 history.SetPeerMaxRewind(peer, 12)
 rewind, hits := history.Raycast2D(peer, action.RenderTick, action.Interpolation, shooter, from, to)

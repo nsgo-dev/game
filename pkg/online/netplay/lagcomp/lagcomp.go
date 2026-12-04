@@ -1,14 +1,19 @@
-package netplay
+package lagcomp
 
 import (
 	"cmp"
 	"math"
 	"slices"
 
+	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/physics"
 	"github.com/nsgo-dev/game/pkg/physics3d"
 	"github.com/nsgo-dev/nsgo/core"
 )
+
+// Re-export the netplay identity types used by the compensator.
+type PeerID = netplay.PeerID
+type EntityID = netplay.EntityID
 
 // DefaultLagCompensationTicks is the default amount of server history retained.
 const DefaultLagCompensationTicks = 32
