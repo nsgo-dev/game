@@ -1782,3 +1782,37 @@ func TestMergegameSchemasAcceptTestdataAndRefuseBadValues(t *testing.T) {
 		}
 	}
 }
+
+func TestAssetGroupsSchemaAcceptsTestdataAndRefusesBadValues(t *testing.T) {
+	files, err := generate(root)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	var s *jsonschema.Schema
+	for _, f := range files {
+		if f.schema.ID == assets.GroupsSchemaURL {
+			s = f.schema
+		}
+	}
+	if s == nil {
+		t.Fatalf("no schema for %s", assets.GroupsSchemaURL)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "pkg", "assets", "testdata", "groups.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ValidateYAML(data); err != nil {
+		t.Fatalf("schema refused its testdata: %v", err)
+	}
+	for _, bad := range []string{
+		"version: 2\ngroups:\n  - {name: ui, include: [ui/*]}\n",
+		"version: 1\ngroups: []\n",
+		"version: 1\ngroups:\n  - {name: ui}\n",
+		"version: 1\ngroups:\n  - {name: '', include: [ui/*]}\n",
+		"version: 1\ngroups:\n  - {name: ui, include: [ui/*], nope: true}\n",
+	} {
+		if err := s.ValidateYAML([]byte(bad)); err == nil {
+			t.Errorf("schema accepted invalid YAML:\n%s", bad)
+		}
+	}
+}

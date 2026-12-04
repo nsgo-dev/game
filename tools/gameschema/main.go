@@ -262,7 +262,7 @@ var formats = []format{
 		title:   "NSGo asset groups manifest (version 1)",
 		typ:     reflect.TypeFor[assets.GroupsFile](),
 		pkg:     "assets",
-		version: 1,
+		version: assets.GroupsVersion,
 	},
 	{
 		url:       sceneformat.SchemaURL,

@@ -10,7 +10,7 @@ import "github.com/nsgo-dev/game/pkg/assets"
 
 All `Manager` and `Group` methods run on the engine goroutine; file reading and parsing run in background goroutines and post results back via `core.Scope.Post` so animations and `game.Loop` never hitch.
 
-An asset groups manifest is a versioned `assets/groups.yaml` file. `assets.ParseGroups` and `assets.EncodeGroups` validate and round-trip groups whose relative include and exclude globs select built assets and whose labels let a game request a logical set. The parser refuses unknown fields, duplicate group names or labels, malformed and absolute globs. Directory matching and shared reference-counted loading are separate manager work and can consume the same manifest later.
+An asset groups manifest is a versioned `assets/groups.yaml` file. `assets.ParseGroups` and `assets.EncodeGroups` validate and round-trip groups whose relative include and exclude globs select built assets and whose labels let a game request a logical set. The parser refuses unknown fields, duplicate group names, a label repeated within a group, and globs that are malformed or not clean relative paths inside the assets folder; groups may share labels. Directory matching and shared reference-counted loading are separate manager work and can consume the same manifest later.
 
 ## Creating a Manager and defining groups
 

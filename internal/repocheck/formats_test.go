@@ -178,6 +178,7 @@ var formatVersions = map[string]string{
 	"ai.UtilityVersion":                             "ai",
 	"anim3d.EventsSidecarVersion":                   "anim3d",
 	"animclip.StateMachineVersion":                  "animclip",
+	"assets.GroupsVersion":                          "assets#groups",
 	"assets/remote.CatalogVersion":                  "assets/remote#catalog",
 	"assets/remote.ManifestVersion":                 "assets/remote#manifest",
 	"battle.RulesVersion":                           "battle#rules",

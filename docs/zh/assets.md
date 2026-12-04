@@ -10,7 +10,7 @@ import "github.com/nsgo-dev/game/pkg/assets"
 
 `Manager` 与 `Group` 的方法均在引擎 goroutine 上调用；文件读取与解析在后台执行，并通过 `core.Scope.Post` 回到引擎 goroutine，确保动画与 `game.Loop` 不会卡顿。
 
-资源组清单是有版本的 `assets/groups.yaml` 文件。`assets.ParseGroups` 与 `assets.EncodeGroups` 会校验并往返读写资源组，资源组用相对路径的 include 和 exclude glob 选择构建资源，并用 labels 让游戏按逻辑集合请求资源。解析器会拒绝未知字段、重复的组名或标签、格式错误的 glob 以及绝对路径。目录匹配和共享引用计数加载属于后续的 manager 工作，可以继续使用同一清单。
+资源组清单是有版本的 `assets/groups.yaml` 文件。`assets.ParseGroups` 与 `assets.EncodeGroups` 会校验并往返读写资源组，资源组用相对路径的 include 和 exclude glob 选择构建资源，并用 labels 让游戏按逻辑集合请求资源。解析器会拒绝未知字段、重复的组名、同一组内重复的标签，以及格式错误或不是资源目录内规范相对路径的 glob；不同的组可以共用标签。目录匹配和共享引用计数加载属于后续的 manager 工作，可以继续使用同一清单。
 
 ## 创建 Manager 并定义资源组
 

@@ -2,14 +2,16 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://nsgo.games/schemas/assets-groups.v1.json",
   "title": "NSGo asset groups manifest (version 1)",
-  "description": "GroupsFile is the versioned manifest of asset groups and their labels.",
+  "description": "GroupsFile is the versioned manifest of asset groups and their labels, as a project's assets/groups.yaml holds it.",
   "type": "object",
   "properties": {
     "version": {
+      "description": "Version is the format version and must be GroupsVersion.",
       "type": "integer",
       "const": 1
     },
     "groups": {
+      "description": "Groups lists at least one group, each with a unique name.",
       "type": "array",
       "minItems": 1,
       "items": {
@@ -28,10 +30,12 @@
       "type": "object",
       "properties": {
         "name": {
+          "description": "Name is the group's non-empty name without surrounding spaces, unique within the manifest.",
           "type": "string",
           "minLength": 1
         },
         "include": {
+          "description": "Include lists at least one clean, relative slash-separated glob of the assets the group holds.",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -39,12 +43,14 @@
           }
         },
         "exclude": {
+          "description": "Exclude lists clean, relative slash-separated globs of assets left out of what Include selects.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "labels": {
+          "description": "Labels lists the logical sets the group belongs to, each non-empty, without surrounding spaces and listed once.",
           "type": "array",
           "items": {
             "type": "string"

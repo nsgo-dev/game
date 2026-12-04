@@ -11,26 +11,33 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const assetGroupsVersion = 1
+// GroupsVersion is the current asset groups manifest version.
+const GroupsVersion = 1
 
-// GroupsSchemaURL is where the JSON Schema of version 1 asset group manifests is published.
+// GroupsSchemaURL is where the JSON Schema of version 1 asset groups manifests is published.
 const GroupsSchemaURL = "https://nsgo.games/schemas/assets-groups.v1.json"
 
-// GroupsSchemaComment is the first line EncodeGroups writes so YAML editors can validate manifests.
+// GroupsSchemaComment is the first line EncodeGroups writes, which points YAML editors at GroupsSchemaURL.
 const GroupsSchemaComment = "# yaml-language-server: $schema=" + GroupsSchemaURL
 
-// GroupsFile is the versioned manifest of asset groups and their labels.
+// GroupsFile is the versioned manifest of asset groups and their labels, as a project's assets/groups.yaml holds it.
 type GroupsFile struct {
-	Version int              `yaml:"version" schema:"required"`
-	Groups  []AssetGroupSpec `yaml:"groups" schema:"required,minItems=1"`
+	// Version is the format version and must be GroupsVersion.
+	Version int `yaml:"version" schema:"required,const=1"`
+	// Groups lists at least one group, each with a unique name.
+	Groups []AssetGroupSpec `yaml:"groups" schema:"required,minItems=1"`
 }
 
 // AssetGroupSpec names one group and its relative include and exclude globs.
 type AssetGroupSpec struct {
-	Name    string   `yaml:"name" schema:"required,minLength=1"`
+	// Name is the group's non-empty name without surrounding spaces, unique within the manifest.
+	Name string `yaml:"name" schema:"required,minLength=1"`
+	// Include lists at least one clean, relative slash-separated glob of the assets the group holds.
 	Include []string `yaml:"include,omitempty,flow" schema:"required,minItems=1"`
+	// Exclude lists clean, relative slash-separated globs of assets left out of what Include selects.
 	Exclude []string `yaml:"exclude,omitempty,flow"`
-	Labels  []string `yaml:"labels,omitempty,flow"`
+	// Labels lists the logical sets the group belongs to, each non-empty, without surrounding spaces and listed once.
+	Labels []string `yaml:"labels,omitempty,flow"`
 }
 
 // ParseGroups decodes and validates a version 1 asset groups manifest.
@@ -57,12 +64,14 @@ func ParseGroups(data []byte) (*GroupsFile, error) {
 	return &f, nil
 }
 
-// EncodeGroups validates f and writes deterministic two-space YAML.
+// EncodeGroups validates f and writes deterministic two-space YAML after GroupsSchemaComment.
 func EncodeGroups(f *GroupsFile) ([]byte, error) {
 	if err := validateGroups(f); err != nil {
 		return nil, err
 	}
 	var buf bytes.Buffer
+	buf.WriteString(GroupsSchemaComment)
+	buf.WriteByte('\n')
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(f); err != nil {
@@ -79,8 +88,8 @@ func validateGroups(f *GroupsFile) error {
 	if f == nil {
 		return loaderr.Errorf("", "write a groups manifest", "assets: nil groups manifest")
 	}
-	if f.Version != assetGroupsVersion {
-		return loaderr.Errorf("version", "set version to 1", "assets: unsupported groups version %d", f.Version)
+	if f.Version != GroupsVersion {
+		return loaderr.Errorf("version", fmt.Sprintf("set version to %d", GroupsVersion), "assets: unsupported groups version %d", f.Version)
 	}
 	if len(f.Groups) == 0 {
 		return loaderr.Errorf("groups", "add at least one group", "assets: groups manifest has no groups")
@@ -89,8 +98,8 @@ func validateGroups(f *GroupsFile) error {
 	for i := range f.Groups {
 		g := &f.Groups[i]
 		base := loaderr.Path("groups", i)
-		if strings.TrimSpace(g.Name) == "" {
-			return loaderr.Errorf(loaderr.Join(base, "name"), "give the group a non-empty name", "assets: group has no name")
+		if !trimmedName(g.Name) {
+			return loaderr.Errorf(loaderr.Join(base, "name"), "give the group a non-empty name without surrounding spaces", "assets: group name %q is empty or has surrounding spaces", g.Name)
 		}
 		if seen[g.Name] {
 			return loaderr.Errorf(loaderr.Join(base, "name"), "give each group a unique name", "assets: duplicate group %q", g.Name)
@@ -105,9 +114,8 @@ func validateGroups(f *GroupsFile) error {
 		}{{"include", g.Include}, {"exclude", g.Exclude}} {
 			for j, pattern := range field.list {
 				p := loaderr.Join(loaderr.Join(base, field.name), j)
-				clean := path.Clean(pattern)
-				if pattern == "" || path.IsAbs(pattern) || clean == ".." || strings.HasPrefix(clean, "../") {
-					return loaderr.Errorf(p, "use a non-empty relative asset glob", "assets: group %q has invalid %s glob %q", g.Name, field.name, pattern)
+				if !relativeGlob(pattern) {
+					return loaderr.Errorf(p, "write a clean relative slash-separated glob inside the assets folder, such as ui/*.png", "assets: group %q has invalid %s glob %q", g.Name, field.name, pattern)
 				}
 				if _, err := path.Match(pattern, "asset"); err != nil {
 					return loaderr.Errorf(p, "write a valid path glob", "assets: group %q has malformed glob %q: %v", g.Name, pattern, err)
@@ -117,8 +125,8 @@ func validateGroups(f *GroupsFile) error {
 		labels := make(map[string]bool, len(g.Labels))
 		for j, label := range g.Labels {
 			p := loaderr.Join(loaderr.Join(base, "labels"), j)
-			if strings.TrimSpace(label) == "" {
-				return loaderr.Errorf(p, "write a non-empty label", "assets: group %q has an empty label", g.Name)
+			if !trimmedName(label) {
+				return loaderr.Errorf(p, "write a non-empty label without surrounding spaces", "assets: group %q has label %q, which is empty or has surrounding spaces", g.Name, label)
 			}
 			if labels[label] {
 				return loaderr.Errorf(p, "list each label once", "assets: group %q repeats label %q", g.Name, label)
@@ -127,4 +135,19 @@ func validateGroups(f *GroupsFile) error {
 		}
 	}
 	return nil
+}
+
+// trimmedName reports whether s is non-empty and has no surrounding spaces, so a name or label matches what a game asks for byte for byte.
+func trimmedName(s string) bool { return s != "" && strings.TrimSpace(s) == s }
+
+// relativeGlob reports whether pattern is a clean slash-separated glob that stays inside the assets folder: not absolute, not on a Windows volume, without . or .. elements, repeated or trailing slashes, which a clean asset path never has to match.
+func relativeGlob(pattern string) bool {
+	if pattern == "" || pattern == "." || path.IsAbs(pattern) || path.Clean(pattern) != pattern {
+		return false
+	}
+	if pattern == ".." || strings.HasPrefix(pattern, "../") || strings.HasPrefix(pattern, `\\`) {
+		return false
+	}
+	// A UNC prefix, refused above, or a drive letter such as C: makes the glob absolute on Windows.
+	return len(pattern) < 2 || pattern[1] != ':'
 }
