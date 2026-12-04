@@ -93,8 +93,9 @@ var (
 )
 
 type binding struct {
-	bridge *mcp.Bridge
-	cfg    Config
+	bridge   *mcp.Bridge
+	cfg      Config
+	software *softwarePreview
 }
 
 // Attach registers the 3D scene, camera, raycast, physics, and screenshot MCP

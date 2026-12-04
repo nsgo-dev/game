@@ -136,5 +136,5 @@ func MarshalCreditsFile(f CreditsFile) ([]byte, error) {
 
 // Credits converts the file metadata and entries to the compact runtime model.
 func (f CreditsFile) Credits() Credits {
-	return Credits{Title: f.Title, Version: f.AppVersion, Build: f.Build, Team: append([]CreditPerson(nil), f.Team...), Entries: append([]CreditEntry(nil), f.Entries...)}
+	return Credits{Title: f.Title, Version: f.AppVersion, Build: f.Build, Entries: append([]CreditEntry(nil), f.Entries...)}
 }

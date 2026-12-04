@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"image"
 	"image/draw"
 	"image/png"
@@ -25,6 +26,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/scenemodel"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
 )
 
 const (
@@ -72,6 +74,117 @@ var schemaScreenshot = json.RawMessage(`{
 		}
 	}
 }`)
+
+type softwarePreview struct {
+	renderer  *scenemodel.Renderer
+	device    *gpu.SoftwareRenderer
+	built     *scenemodel.Built
+	signature uint64
+	width     int
+	height    int
+}
+
+func (p *softwarePreview) close() {
+	if p == nil {
+		return
+	}
+	if p.renderer != nil {
+		_ = p.renderer.Close()
+	}
+	if p.device != nil {
+		p.device.Close()
+	}
+}
+
+func builtSignature(built *scenemodel.Built) uint64 {
+	if built == nil {
+		return 0
+	}
+	h := fnv.New64a()
+	write := func(v float32) { _, _ = h.Write([]byte(fmt.Sprintf("%08x", math.Float32bits(v)))) }
+	writeString := func(v string) { _, _ = h.Write([]byte(v)); _, _ = h.Write([]byte{0}) }
+	for _, d := range built.Drawables {
+		if d == nil {
+			continue
+		}
+		for _, p := range d.Parts {
+			write(p.Material.BaseColor.X)
+			write(p.Material.BaseColor.Y)
+			write(p.Material.BaseColor.Z)
+			write(p.Material.BaseColor.W)
+			write(p.Material.Metallic)
+			write(p.Material.Roughness)
+		}
+	}
+	write(built.Environment.Ambient.Color.X)
+	write(built.Environment.Ambient.Color.Y)
+	write(built.Environment.Ambient.Color.Z)
+	write(built.Environment.Ambient.Intensity)
+	for _, l := range built.Lights {
+		if l == nil {
+			continue
+		}
+		writeString(l.Doc.Color)
+		write(l.Doc.EffectiveIntensity())
+		write(l.Doc.Range)
+	}
+	return h.Sum64()
+}
+
+func (b *binding) renderSoftware(built *scenemodel.Built, cam *scene3d.Camera, width, height int, background core.Color) (*image.RGBA, error) {
+	if built == nil {
+		return nil, errors.New("mcp3d: software preview requires a built scene")
+	}
+	signature := builtSignature(built)
+	if b.software == nil || b.software.built != built || b.software.signature != signature {
+		if b.software != nil {
+			b.software.close()
+		}
+		sr := gpu.NewSoftwareRenderer(width, height, gpu.FormatDepth24Plus)
+		r, err := scenemodel.NewRenderer(nil, sr.Device(), built, scenemodel.RendererOptions{Label: "mcp3d-screenshot"})
+		if err != nil {
+			sr.Close()
+			return nil, fmt.Errorf("create software renderer: %w", err)
+		}
+		b.software = &softwarePreview{renderer: r, device: sr, built: built, signature: signature, width: width, height: height}
+	} else if b.software.width != width || b.software.height != height {
+		b.software.device.Resize(width, height)
+		b.software.width, b.software.height = width, height
+	}
+	p := b.software
+	camCopy := *cam
+	camCopy.SetViewport(float32(width), float32(height))
+	p.renderer.SetViewport(float32(width), float32(height))
+	if _, err := p.renderer.PrepareScene(&camCopy); err != nil {
+		return nil, fmt.Errorf("prepare software scene: %w", err)
+	}
+	enc := p.device.Device().BeginEncoder()
+	p.renderer.RecordShadows(enc)
+	pass := enc.BeginRenderPass(gpu.RenderPassDesc{
+		Label: "mcp3d-screenshot",
+		ColorAttachments: []gpu.ColorAttachment{{
+			LoadOp:     gpu.LoadClear,
+			StoreOp:    gpu.StoreStore,
+			ClearColor: p.renderer.ClearColor(background),
+		}},
+		DepthStencil: &gpu.DepthStencilAttachment{DepthLoadOp: gpu.LoadClear, DepthStoreOp: gpu.StoreDiscard, ClearDepth: 1},
+	})
+	if pass == nil {
+		return nil, errors.New("software renderer returned a nil render pass")
+	}
+	p.renderer.DrawSky(pass)
+	p.renderer.Draw(pass)
+	pass.End()
+	p.device.Device().Submit(enc.Finish())
+	p.device.WaitIdle()
+	if err := p.device.LastError(); err != nil {
+		return nil, fmt.Errorf("software renderer: %w", err)
+	}
+	src := p.device.Image()
+	img := image.NewRGBA(src.Bounds())
+	copy(img.Pix, src.Pix)
+	return img, nil
+}
 
 type screenshotArgs struct {
 	Width     *int                `json:"width"`
@@ -168,9 +281,12 @@ func (b *binding) handleScreenshot(ctx context.Context, raw json.RawMessage) (an
 		return nil, fmt.Errorf("%s: %w", ToolScreenshot, err)
 	}
 
+	built := b.activeBuilt()
+	// Keep the existing default overlay contract: without a CaptureFrame the wireframe overlay is on by default, including over the shaded software preview; callers pass "wireframe": false for a clean shaded frame.
 	ov := args.resolvedOverlays(b.cfg.CaptureFrame != nil)
 
 	var baseImg *image.RGBA
+	source := "wireframe"
 	if b.cfg.CaptureFrame != nil {
 		captured, err := b.cfg.CaptureFrame(ctx, w, h)
 		if err != nil {
@@ -185,7 +301,21 @@ func (b *binding) handleScreenshot(ctx context.Context, raw json.RawMessage) (an
 			return nil, fmt.Errorf("%s: %w", ToolScreenshot, err)
 		}
 		baseImg = image.NewRGBA(image.Rect(0, 0, w, h))
+		source = "capture"
 		draw.Draw(baseImg, baseImg.Bounds(), captured, captured.Bounds().Min, draw.Src)
+	}
+
+	bg := b.cfg.ScreenshotBackground
+	if bg == 0 {
+		bg = defaultScreenshotBG
+	}
+	if baseImg == nil && built != nil {
+		// cam is non-nil here: without a CaptureFrame a nil camera returned an error above. Render through the sanitized copy so the shaded frame and the overlays share one projection.
+		baseImg, err = b.renderSoftware(built, &safeCam, w, h, bg)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", ToolScreenshot, err)
+		}
+		source = "software"
 	}
 
 	var (
@@ -241,10 +371,6 @@ func (b *binding) handleScreenshot(ctx context.Context, raw json.RawMessage) (an
 				draw.Draw(baseImg, baseImg.Bounds(), ovImg, image.Point{}, draw.Over)
 			}
 		} else {
-			bg := b.cfg.ScreenshotBackground
-			if bg == 0 {
-				bg = defaultScreenshotBG
-			}
 			var err error
 			baseImg, err = mcp.RenderRGBA(&overlayDrawing, w, h, bg)
 			if err != nil {
@@ -265,6 +391,7 @@ func (b *binding) handleScreenshot(ctx context.Context, raw json.RawMessage) (an
 		Format:        "png",
 		Bytes:         len(pngBytes),
 		OverlaysDrawn: drawn,
+		Source:        source,
 	}
 
 	if relOutPath != "" {

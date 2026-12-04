@@ -1,0 +1,175 @@
+//go:build !release
+
+package mcp3d_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"image"
+	"image/png"
+	"math"
+	"testing"
+
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/mcp/mcp3d"
+	"github.com/nsgo-dev/game/pkg/scene3d"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/scenemodel"
+)
+
+// buildLitSphere builds a scene with a sphere at the origin lit by one point light in front of it and to the upper right.
+func buildLitSphere(t *testing.T) (*scene3d.Scene, *scenemodel.Built) {
+	t.Helper()
+	intensity := float32(30)
+	doc := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Name:    "lit",
+		Layers: []sceneformat.LayerDoc{{
+			Name: "world",
+			Objects: []sceneformat.ObjectDoc{
+				{ID: "ball", Mesh: "sphere"},
+				{ID: "lamp", X: 1.5, Y: 2, PosZ: 2.5, Light: &sceneformat.LightDoc{Kind: sceneformat.LightPoint, Intensity: &intensity}},
+			},
+		}},
+	}
+	sc := scene3d.NewScene()
+	built, err := scenemodel.Build(doc, sc.Root(), nil)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	sc.UpdateTransforms()
+	if len(built.Drawables) == 0 || len(built.Drawables[0].Parts) == 0 || len(built.Lights) != 1 {
+		t.Fatalf("built scene has %d drawables and %d lights, want a sphere and one light", len(built.Drawables), len(built.Lights))
+	}
+	return sc, built
+}
+
+func softwareShot(t *testing.T, b *mcp.Bridge, args string) (mcp3d.ScreenshotResult, *image.RGBA) {
+	t.Helper()
+	raw, err := b.CallTool(context.Background(), mcp3d.ToolScreenshot, json.RawMessage(args))
+	if err != nil {
+		t.Fatalf("game3d_screenshot %s: %v", args, err)
+	}
+	var res mcp3d.ScreenshotResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatal(err)
+	}
+	data, err := base64.StdEncoding.DecodeString(res.PNGBase64)
+	if err != nil {
+		t.Fatalf("decode png_base64: %v", err)
+	}
+	decoded, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("png.Decode: %v", err)
+	}
+	img, ok := decoded.(*image.RGBA)
+	if !ok {
+		img = image.NewRGBA(decoded.Bounds())
+		for y := range decoded.Bounds().Dy() {
+			for x := range decoded.Bounds().Dx() {
+				img.Set(x, y, decoded.At(x, y))
+			}
+		}
+	}
+	return res, img
+}
+
+func differingPixels(a, b *image.RGBA) int {
+	if a.Bounds() != b.Bounds() {
+		return a.Bounds().Dx() * a.Bounds().Dy()
+	}
+	n := 0
+	for i := 0; i < len(a.Pix); i += 4 {
+		if !bytes.Equal(a.Pix[i:i+4], b.Pix[i:i+4]) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestScreenshotSoftwarePreviewShadesBuiltScene(t *testing.T) {
+	sc, built := buildLitSphere(t)
+	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{Z: 4}, math3d.DegToRad(45), 4.0/3.0, 0.1, 50)
+	cam.LookAt(math3d.Vec3{}, math3d.Vec3Up())
+
+	b := mcp.New(mcp.Config{})
+	if err := mcp3d.Attach(b, mcp3d.Config{Scene: sc, Built: built, Camera: cam}); err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+
+	const clean = `{"width":96,"height":72,"wireframe":false}`
+	res, base := softwareShot(t, b, clean)
+	if res.Source != "software" || res.Width != 96 || res.Height != 72 || res.OverlaysDrawn.Meshes != 0 {
+		t.Fatalf("clean software screenshot result = %+v", res)
+	}
+	// With no colour sky and no ScreenshotBackground, the frame is cleared to the documented dark slate #0d1322.
+	if got := base.RGBAAt(0, 0); got.R != 0x0d || got.G != 0x13 || got.B != 0x22 || got.A != 0xff {
+		t.Fatalf("corner pixel = %v, want the default background #0d1322", got)
+	}
+	if got := base.RGBAAt(48, 36); got == base.RGBAAt(0, 0) {
+		t.Fatalf("centre pixel %v equals the background; the sphere was not shaded", got)
+	}
+
+	// A material colour change shows up in the shaded frame.
+	built.Drawables[0].Parts[0].Material.BaseColor = math3d.Vec4{X: 0.9, Y: 0.1, Z: 0.1, W: 1}
+	_, recolored := softwareShot(t, b, clean)
+	if n := differingPixels(base, recolored); n < 50 {
+		t.Fatalf("material colour change altered %d pixels, want the sphere to change", n)
+	}
+
+	// A light intensity change shows up too.
+	dim := float32(2)
+	built.Lights[0].Doc.Intensity = &dim
+	_, dimmed := softwareShot(t, b, clean)
+	if n := differingPixels(recolored, dimmed); n < 50 {
+		t.Fatalf("light intensity change altered %d pixels, want the sphere to change", n)
+	}
+
+	// The wireframe overlay still draws over the shaded frame when asked.
+	res, wired := softwareShot(t, b, `{"width":96,"height":72,"wireframe":true}`)
+	if res.Source != "software" || res.OverlaysDrawn.Meshes == 0 || res.OverlaysDrawn.Lines == 0 {
+		t.Fatalf("wireframe software screenshot result = %+v", res)
+	}
+	if n := differingPixels(dimmed, wired); n == 0 {
+		t.Fatal("wireframe overlay did not change the shaded frame")
+	}
+
+	// Without an explicit wireframe argument the overlay keeps its existing default (on when CaptureFrame is nil).
+	res, _ = softwareShot(t, b, `{"width":96,"height":72}`)
+	if res.OverlaysDrawn.Meshes == 0 {
+		t.Fatalf("default software screenshot drew no wireframe meshes: %+v", res)
+	}
+
+	// A resized request reuses the preview and returns the new size.
+	res, resized := softwareShot(t, b, `{"width":64,"height":48,"wireframe":false}`)
+	if res.Width != 64 || res.Height != 48 || resized.Bounds().Dx() != 64 || resized.Bounds().Dy() != 48 {
+		t.Fatalf("resized software screenshot = %+v (%v)", res, resized.Bounds())
+	}
+}
+
+func TestScreenshotSoftwarePreviewUsesSanitizedCamera(t *testing.T) {
+	shot := func(fovy float32) *image.RGBA {
+		sc, built := buildLitSphere(t)
+		cam := scene3d.NewPerspectiveCamera(math3d.Vec3{Z: 4}, math3d.DegToRad(45), 4.0/3.0, 0.1, 50)
+		cam.LookAt(math3d.Vec3{}, math3d.Vec3Up())
+		cam.Projection.FOVY = fovy
+		b := mcp.New(mcp.Config{})
+		if err := mcp3d.Attach(b, mcp3d.Config{Scene: sc, Built: built, Camera: cam}); err != nil {
+			t.Fatalf("Attach: %v", err)
+		}
+		res, img := softwareShot(t, b, `{"width":96,"height":72,"wireframe":false}`)
+		if res.Source != "software" {
+			t.Fatalf("source = %q, want software", res.Source)
+		}
+		return img
+	}
+	// A NaN vertical field of view is a degenerate projection that scene3d does not repair but sanitizeCamera replaces with 60 degrees for the overlays; the shaded frame must be drawn through the same repaired camera.
+	degenerate := shot(float32(math.NaN()))
+	repaired := shot(math3d.DegToRad(60))
+	if n := differingPixels(degenerate, repaired); n != 0 {
+		t.Fatalf("shaded frame of a NaN-FOV camera differs from the sanitized 60-degree frame in %d pixels", n)
+	}
+}

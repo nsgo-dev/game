@@ -226,6 +226,7 @@ type ScreenshotResult struct {
 	Bytes         int                     `json:"bytes"`
 	PNGBase64     string                  `json:"png_base64,omitempty"`
 	OverlaysDrawn ScreenshotOverlaysDrawn `json:"overlays_drawn"`
+	Source        string                  `json:"source"`
 }
 
 // Provider is implemented by a game that supplies custom 3D scene graph, camera, and raycast data instead of (or alongside) scene3d and physics3d. Raycast reports false when the ray hits nothing.
@@ -265,7 +266,7 @@ type Config struct {
 	// Provider optionally supplies custom 3D nodes, camera, and raycast behavior when Scene/Camera are unset (or alongside them for raycasts).
 	Provider Provider
 
-	// CaptureFrame optionally returns an already-rendered 3D frame (for example from a GPU readback) that game3d_screenshot composites wireframe overlays onto. When nil, game3d_screenshot renders a deterministic software wireframe view through render3d.DebugDraw.
+	// CaptureFrame optionally returns an already-rendered 3D frame (for example from a GPU readback) that game3d_screenshot composites wireframe overlays onto. When nil and Built is set, game3d_screenshot renders a shaded deterministic software frame. When Built is nil, it renders a deterministic software wireframe view through render3d.DebugDraw.
 	CaptureFrame func(ctx context.Context, width, height int) (*image.RGBA, error)
 	// ScreenshotDir confines relative output paths written by game3d_screenshot through os.Root. When empty, falls back to the attached Bridge's ScreenshotDir.
 	ScreenshotDir string

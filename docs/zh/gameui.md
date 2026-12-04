@@ -796,20 +796,3 @@ credits, err := gameui.ParseCreditsFile(data)
 if err != nil { return err }
 view := credits.Credits()
 ```
-
-## Credits 与 About 界面
-
-`NewCreditsScreen` 根据 `Credits`、排序后的资源条目、团队成员以及 `core.ThirdPartyNotices()` 生成可聚焦、可滚动的致谢界面。它填满布局时给定的区域，每一行都按这个宽度自动换行，所以较长的通知行在窄的手机屏幕上也能完整显示；通知比屏幕长时，NavUp 和 NavDown 会滚动浏览，滚到末尾后再按 NavDown 会把焦点移到返回按钮。没有第三方通知时（开发构建就是这样）显示 `CreditsText.NoNotices` 占位文本。`NewAboutPanel` 显示标题、版本、构建号、平台，以及设置了 `AboutPanelConfig.OS` 时的操作系统，并提供 Credits 按钮和返回操作。两个界面在标题、版本或构建号为空时都回退到 `core.App()`，返回按钮和 `NavBack`（手柄 B 键或 Escape）都会调用 `OnBack`。`CreditsText` 用于本地化界面文字，未设置的字段沿用 `DefaultCreditsText` 的英文默认值，切换语言时重新构建界面即可。`SettingsMenuConfig.OnAbout` 在设置页脚加入一个由 `SettingsText.About` 命名的 About 按钮，可以用 NavLeft 和 NavRight 在 Reset 与 Back 之间切换到它；未配置时页脚保持不变。
-
-```go
-credits := gameui.NewCreditsScreen(gameui.CreditsScreenConfig{
-    Credits: creditsFile.Credits(),
-    Notices: core.ThirdPartyNotices(),
-    OnBack: closeCredits,
-})
-about := gameui.NewAboutPanel(gameui.AboutPanelConfig{
-    Credits: creditsFile.Credits(),
-    OnCredits: showCredits,
-    OnBack: closeAbout,
-})
-```
