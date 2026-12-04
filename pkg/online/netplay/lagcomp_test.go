@@ -50,3 +50,20 @@ func TestLagCompensatorOverlap2D(t *testing.T) {
 		t.Fatalf("overlap = %+v", hits)
 	}
 }
+
+func TestLagCompensatorRaycast2DIntoDoesNotAllocate(t *testing.T) {
+	l := NewLagCompensator(LagCompensationConfig{MaxTicks: 32})
+	volumes := make([]HitVolume2D, 64)
+	for i := range volumes {
+		volumes[i] = HitVolume2D{Entity: EntityID(i + 1), Shape: physics.CircleShape(physics.Circle{X: float32(i + 2), R: .5})}
+	}
+	l.Record(30, volumes, nil)
+	dst := make([]LagHit2D, 0, 64)
+	allocs := testing.AllocsPerRun(100, func() {
+		dst = dst[:0]
+		_, dst = l.Raycast2DInto(dst, 1, 30, 0, 0, core.Point{}, core.Point{X: 100})
+	})
+	if allocs != 0 {
+		t.Fatalf("Raycast2DInto allocated %.1f times per query", allocs)
+	}
+}
