@@ -279,6 +279,10 @@ func TestClosingMidDragKeepsTheBoard(t *testing.T) {
 	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleBackground})
 	app.Advance(stepTime)
 	stored := keep(app)
+	// Nothing changed before the drag, so the slot only exists if leaving the foreground saved.
+	if _, ok := stored[savePrefix+".slot."+saveSlot]; !ok {
+		t.Fatal("leaving the foreground mid-drag did not save the garden")
+	}
 	if got := savedBoard(t, app); !reflect.DeepEqual(got, start) {
 		t.Fatal("the save made while dragging is not the board before the drag")
 	}
