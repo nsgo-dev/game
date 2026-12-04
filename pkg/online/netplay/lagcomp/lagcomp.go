@@ -12,7 +12,10 @@ import (
 )
 
 // Re-export the netplay identity types used by the compensator.
+// PeerID identifies a connected peer.
 type PeerID = netplay.PeerID
+
+// EntityID identifies a replicated entity.
 type EntityID = netplay.EntityID
 
 // DefaultLagCompensationTicks is the default amount of server history retained.
