@@ -23,6 +23,19 @@ func deliberateHotCPUWork(n int) uint64 {
 
 var hotCPUSink uint64
 
+// runHotCPUWork burns CPU in deliberateHotCPUWork for d, yielding cooperatively every 2ms so sysmon never async-preempts it. An async preemption suspends the thread and injects a call to runtime.asyncPreempt; on a loaded Windows runner the resumed thread then waits for a CPU at that injected PC, and the Windows profiler samples every non-blocked thread wherever it is, so the samples land on asyncPreempt with deliberateHotCPUWork below the leaf (Cum > 0, Flat = 0). A voluntary runtime.Gosched happens outside deliberateHotCPUWork, so samples taken there never count against it. The caller runs it with GOMAXPROCS 1 so Gosched finds no idle P to wake and costs no syscall.
+func runHotCPUWork(d time.Duration) {
+	deadline := time.Now().Add(d)
+	lastYield := time.Now()
+	for time.Now().Before(deadline) {
+		hotCPUSink ^= deliberateHotCPUWork(200_000)
+		if time.Since(lastYield) >= 2*time.Millisecond {
+			runtime.Gosched()
+			lastYield = time.Now()
+		}
+	}
+}
+
 //go:noinline
 func deliberateHeapAllocation(chunks int) [][]byte {
 	out := make([][]byte, chunks)
@@ -112,14 +125,12 @@ func TestSummarizeHotCPUFunction(t *testing.T) {
 		t.Skip("CPU profiling is unavailable in WebAssembly")
 	}
 
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	var buf bytes.Buffer
 	if err := StartCPUProfile(&buf); err != nil {
 		t.Fatalf("StartCPUProfile: %v", err)
 	}
-	deadline := time.Now().Add(250 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		hotCPUSink ^= deliberateHotCPUWork(200_000)
-	}
+	runHotCPUWork(250 * time.Millisecond)
 	StopCPUProfile()
 
 	sum, err := Summarize(buf.Bytes(), 10)
