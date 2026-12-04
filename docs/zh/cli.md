@@ -918,3 +918,14 @@ ln -s game.fish ~/.config/fish/completions/nsgo.fish
 ```
 
 如果那里已有 `nsgo` 自己的补全，就不要创建 `nsgo` 的链接。想单独输入 `game` 时，用 `go install github.com/nsgo-dev/game/cmd/game@latest` 安装命令，或者把 `game` 定义为运行 `go tool game` 的 shell 函数，这样在模块内它沿用 `go.mod` 固定的版本：zsh 和 bash 中写 `game() { go tool game "$@"; }`，fish 中写 `function game; go tool game $argv; end`。
+
+## 无窗口渲染 3D 场景
+
+`game render` 使用确定性的 software GPU 绘制场景文件并写入 PNG，不需要打开项目或窗口。
+
+```sh
+go tool game render scenes/level.scene.yaml
+go tool game render -size 1920x1080 -camera overview -shading unlit -out build/level.png scenes/level.scene.yaml
+```
+
+场景必须包含活动 3D 摄像机，也可以用 `-camera` 指定对象 ID。`-size` 默认是 `1280x720`，`-shading` 默认是 `lit`，`-msaa` 接受 `1` 或 `4` 个采样。

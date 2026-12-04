@@ -918,3 +918,14 @@ ln -s game.fish ~/.config/fish/completions/nsgo.fish
 ```
 
 Leave out the `nsgo` link when `nsgo` has a completion of its own there. To type `game` alone, install the command with `go install github.com/nsgo-dev/game/cmd/game@latest`, or define `game` as a shell function that runs `go tool game`, which keeps the version a module's `go.mod` pins inside the module: `game() { go tool game "$@"; }` in zsh and bash, and `function game; go tool game $argv; end` in fish.
+
+## Render a 3D scene
+
+`game render` draws a scene file with the deterministic software GPU and writes a PNG without opening a project or window.
+
+```sh
+go tool game render scenes/level.scene.yaml
+go tool game render -size 1920x1080 -camera overview -shading unlit -out build/level.png scenes/level.scene.yaml
+```
+
+The scene must include an active 3D camera, or pass `-camera` with its object ID. `-size` defaults to `1280x720`, `-shading` to `lit`, and `-msaa` accepts `1` or `4` samples.

@@ -283,6 +283,23 @@ go tool game size [flags] [package]
 | `-markdown` |  | output the report as a Markdown summary |
 | `-wasm file` |  | optional path to an already built .wasm file; if empty in wasm mode, builds the budget's target with GOOS=js GOARCH=wasm |
 
+## game render
+
+Render a 3D scene file headlessly to a PNG.
+
+```sh
+go tool game render [flags] <scene.yaml>
+```
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-camera string` |  | camera object ID |
+| `-in string` |  | project directory from which the scene's paths start |
+| `-msaa int` | `1` | software renderer sample count |
+| `-out string` | `render.png` | PNG file to write |
+| `-shading string` | `lit` | shading mode: lit or unlit |
+| `-size string` | `1280x720` | output size in pixels as WxH |
+
 ## game new
 
 Create a game project in a directory from a template, with its go.mod requiring the game layer and the game and nsgo tools.
