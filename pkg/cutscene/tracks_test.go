@@ -514,6 +514,64 @@ func TestAnimationTrackEaseInOutHoldAndScrubbing(t *testing.T) {
 	}
 }
 
+func TestControlTrackNestedCutsceneSeekRestoresPoses(t *testing.T) {
+	doc := makeSceneForTracks()
+	childYAML := `version: 2
+kind: timeline
+length: 1s
+tracks:
+  - kind: actor
+    target: knight
+    clips:
+      - start: 0s
+        duration: 1s
+        action: walk
+        fromX: 10
+        toX: 210
+`
+	parentYAML := `version: 2
+kind: timeline
+length: 3s
+tracks:
+  - kind: control
+    clips:
+      - id: sub1
+        start: 1s
+        duration: 1s
+        cutscene: cutscenes/child.cutscene.yaml
+`
+	fsys := fstest.MapFS{
+		"cutscenes/child.cutscene.yaml": {Data: []byte(childYAML)},
+	}
+	parentDoc, err := cutscene.Parse([]byte(parentYAML))
+	if err != nil {
+		t.Fatalf("Parse parent: %v", err)
+	}
+	tp, err := cutscene.NewTimelinePlayer(parentDoc, cutscene.TimelineTarget{
+		Doc:          doc,
+		FS:           fsys,
+		CutscenePath: "cutscenes/parent.cutscene.yaml",
+	})
+	if err != nil {
+		t.Fatalf("NewTimelinePlayer parent: %v", err)
+	}
+	knight := &doc.Layers[0].Objects[0]
+
+	tp.Seek(1500 * time.Millisecond)
+	if math.Abs(float64(knight.X-110)) > 1e-3 {
+		t.Fatalf("Seek inside nested clip set X=%v, want 110", knight.X)
+	}
+	tp.Seek(500 * time.Millisecond)
+	if knight.X != 10 {
+		t.Fatalf("Seek before nested clip left X=%v, want base 10", knight.X)
+	}
+	tp.Seek(1500 * time.Millisecond)
+	tp.Seek(2500 * time.Millisecond)
+	if knight.X != 210 {
+		t.Fatalf("Seek after nested clip left X=%v, want final 210", knight.X)
+	}
+}
+
 func TestControlTrackNestedCutsceneAndCycles(t *testing.T) {
 	doc := makeSceneForTracks()
 	childYAML := `version: 2

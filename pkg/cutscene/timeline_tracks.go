@@ -537,7 +537,8 @@ func (p *TimelinePlayer) appendActiveParticleEmitters(out *[]*particles.Emitter)
 	for i := range p.nestedCutscenes {
 		nc := &p.nestedCutscenes[i]
 		start := time.Duration(nc.clip.Start)
-		end := start + time.Duration(nc.clip.Duration)
+		dur := time.Duration(nc.clip.Duration)
+		end := start + dur
 		if p.elapsed >= start && (p.elapsed < end || (p.elapsed == p.length && end == p.length)) {
 			nc.player.appendActiveParticleEmitters(out)
 		}
@@ -874,18 +875,36 @@ func (p *TimelinePlayer) seekNestedCutscenes(at time.Duration) {
 	for i := range p.nestedCutscenes {
 		nc := &p.nestedCutscenes[i]
 		start := time.Duration(nc.clip.Start)
-		end := start + time.Duration(nc.clip.Duration)
+		dur := time.Duration(nc.clip.Duration)
+		end := start + dur
 		if at >= start && (at < end || (at == p.length && end == p.length)) {
 			local := min(at-start, nc.player.length)
 			nc.player.Seek(local)
 			if p.gen != gen {
 				return
 			}
-		} else {
-			nc.player.stopAllMusic(0)
-			nc.player.stopAllNestedMusic(0)
-			nc.player.playing = false
+			continue
 		}
+		if at < start {
+			// A seek before the control clip must remove any pose left by a
+			// previous seek inside the clip. Reset restores the nested player's
+			// initial snapshots, including 2D and 3D track state.
+			nc.player.Reset()
+			if p.gen != gen {
+				return
+			}
+			continue
+		}
+		// Seeking after the clip still needs to evaluate the nested player's
+		// final pose before stopping it. Otherwise the last in-window pose
+		// remains visible until another operation resets the child.
+		nc.player.Seek(min(dur, nc.player.length))
+		if p.gen != gen {
+			return
+		}
+		nc.player.stopAllMusic(0)
+		nc.player.stopAllNestedMusic(0)
+		nc.player.playing = false
 	}
 }
 
