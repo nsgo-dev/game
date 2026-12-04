@@ -273,10 +273,9 @@ func (a *Analytics) allowed() bool {
 		return false
 	}
 	if manager != nil {
-		// A SetConsent in progress owns the transition, so a stale grant read during that window must not restore wasAllowed.
 		a.mu.Lock()
 		ok := manager.Allowed(purpose)
-		if ok && a.setConsentDepth == 0 {
+		if ok {
 			a.wasAllowed = true
 		}
 		a.mu.Unlock()
