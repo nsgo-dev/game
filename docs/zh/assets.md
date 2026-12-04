@@ -63,7 +63,7 @@ if hero.Done() {
 
 | 方法 | 共享依据 |
 |---|---|
-| `AcquireAtlas(jsonURI, img, done)` | 解析后的 JSON 与图片 URI，以及当前生效的图集缩放。带内联 `Data`、`Pixels` 或 `Offscreen` 内容的图片不共享。 |
+| `AcquireAtlas(jsonURI, img, done)` | 解析后的 JSON URI、图片源（解析后的 URI、`Scales`、`Variants`、`Version` 与 `Size`），以及当前生效的图集缩放。带内联 `Data`、`Pixels` 或 `Offscreen` 内容的图片不共享。 |
 | `AcquireSound(src, done)` | 解析后的 URI；带内联 `Data` 的音源不共享。请释放句柄，不要对声音调用 `Close`。 |
 | `AcquireBytes(uri, done)` | 解析后的 URI。所有持有者共享同一个切片，不得修改。 |
 | `AcquireCustom[T](m, uri, load, release, done)` | 解析后的 URI 与 `T`：将同一文件 Acquire 为同一类型时，返回第一次 Acquire 解析出的值。`load` 为 nil 时读取 `[]byte`。 |

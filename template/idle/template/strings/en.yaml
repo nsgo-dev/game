@@ -18,19 +18,3 @@ strings:
   overlay.won.button: Play on
   overlay.welcome.title: Welcome back
   overlay.welcome.button: Continue
-  save.version: 'Version {version} ({build})'
-  save.versionOnly: 'Version {version}'
-  save.newer: This save needs a newer version
-  save.update: Update the game to keep saving. This session will not be saved.
-  save.damaged: The save is damaged
-  save.kept: The damaged save was kept aside. This session will not be saved.
-  save.unreadable: The save could not be read
-  save.incompatible: This version cannot upgrade the save
-  save.untouched: The save was left untouched. This session will not be saved.
-  save.full: Storage is full
-  save.freeSpace: Free up space for this game, then try saving again.
-  save.failed: The game could not be saved
-  save.tryAgain: Try saving again.
-  save.details: Details
-  save.retry: Retry
-  save.copy: Copy details

@@ -335,3 +335,44 @@ func TestAcquireDisposalClosesHeldAssets(t *testing.T) {
 	}
 	late.Release()
 }
+
+func TestAcquireAtlasKeysByImageSource(t *testing.T) {
+	var (
+		mgr          *assets.Manager
+		reads        atomic.Int32
+		plain, same  *assets.Handle[*sprite.Atlas]
+		sized, newer *assets.Handle[*sprite.Atlas]
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mgr = assets.NewManager(cx, assets.WithReadAsset(func(_ context.Context, uri string) ([]byte, error) {
+			if uri != heroJSONURI {
+				return nil, fmt.Errorf("unexpected uri %q", uri)
+			}
+			reads.Add(1)
+			return []byte(heroAtlasJSON), nil
+		}))
+		withSize := core.Src(heroPNGURI)
+		withSize.Size = core.Size{Width: 64, Height: 64}
+		withVersion := core.Src(heroPNGURI)
+		withVersion.Version = 2
+		plain = mgr.AcquireAtlas(heroJSONURI, core.Src(heroPNGURI), nil)
+		same = mgr.AcquireAtlas(heroJSONURI, core.Src(heroPNGURI), nil)
+		sized = mgr.AcquireAtlas(heroJSONURI, withSize, nil)
+		newer = mgr.AcquireAtlas(heroJSONURI, withVersion, nil)
+		return core.View{}
+	}, envWithMedia()...)
+
+	app.WaitUntil(time.Second, func() bool { return plain.Done() && sized.Done() && newer.Done() })
+	if reads.Load() != 3 {
+		t.Fatalf("atlas reads = %d, want 3 (one per distinct image source)", reads.Load())
+	}
+	if same.Value() != plain.Value() {
+		t.Fatal("two acquires of the same image source hold different atlases")
+	}
+	if sized.Value() == plain.Value() || sized.Value().Image.Size != (core.Size{Width: 64, Height: 64}) {
+		t.Fatalf("an image source with its own Size shared another's atlas: %+v", sized.Value().Image)
+	}
+	if newer.Value() == plain.Value() || newer.Value().Image.Version != 2 {
+		t.Fatalf("an image source with its own Version shared another's atlas: %+v", newer.Value().Image)
+	}
+}

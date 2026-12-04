@@ -115,7 +115,7 @@ func (h *Handle[T]) Release() {
 	}
 }
 
-// AcquireAtlas returns a handle to the atlas jsonURI describes over img, loading it as LoadAtlas does unless the Manager already holds it. Atlases are shared by their resolved JSON and image URIs and the atlas scale in effect; an image with inline Data, Pixels or Offscreen content is never shared. done, when non-nil, runs on the engine goroutine after AcquireAtlas returns, once the atlas is ready or failed, unless the handle is released first.
+// AcquireAtlas returns a handle to the atlas jsonURI describes over img, loading it as LoadAtlas does unless the Manager already holds it. Atlases are shared by their resolved JSON URI, their image source (URI, Scales, Variants, Version and Size) and the atlas scale in effect; an image with inline Data, Pixels or Offscreen content is never shared. done, when non-nil, runs on the engine goroutine after AcquireAtlas returns, once the atlas is ready or failed, unless the handle is released first.
 func (m *Manager) AcquireAtlas(jsonURI string, img core.ImageSource, done func(*sprite.Atlas, error)) *Handle[*sprite.Atlas] {
 	if m.isDisposed() {
 		return &Handle[*sprite.Atlas]{}
@@ -125,7 +125,8 @@ func (m *Manager) AcquireAtlas(jsonURI string, img core.ImageSource, done func(*
 	key := cacheKey{kind: kindAtlas}
 	shareable := resolvedImg.URI != "" && len(resolvedImg.Data) == 0 && resolvedImg.Pixels == nil && resolvedImg.Offscreen == nil
 	if shareable {
-		key.id = fmt.Sprintf("%s\x00%s\x00%v\x00%v", resolvedJSON, resolvedImg.URI, resolvedImg.Scales, m.effectiveAtlasScale())
+		// The atlas keeps the image source it was loaded with (Atlas.Image), so every field of it that a caller can set apart from the inline content is part of the identity. fmt prints maps with sorted keys, so Variants formats the same every time.
+		key.id = fmt.Sprintf("%s\x00%s\x00%v\x00%v\x00%d\x00%v\x00%v", resolvedJSON, resolvedImg.URI, resolvedImg.Scales, resolvedImg.Variants, resolvedImg.Version, resolvedImg.Size, m.effectiveAtlasScale())
 	}
 	return acquire(m, key, shareable, nil, done, func(ctx context.Context, finish func(any, error)) {
 		m.loadAtlas(ctx, jsonURI, img, func(a *sprite.Atlas, err error) { finish(a, err) })

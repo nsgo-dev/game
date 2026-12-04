@@ -75,8 +75,8 @@ type hearthGame struct {
 	tick *core.Signal[uint64]
 	// shown is the overlay on screen.
 	shown *core.Signal[overlay]
-	// saveNotice is a player-facing save/load failure with expandable diagnostics.
-	saveNotice     *core.Signal[saveNotice]
+	// problem is a save error to show, empty when saving works.
+	problem        *core.Signal[string]
 	canvasScale    *core.Signal[float32]
 	canvasSampling *core.Signal[core.ImageSampling]
 	locale         *core.Signal[string]
@@ -117,7 +117,7 @@ func newHearthGame(cx *core.Scope, data *hearthData) *hearthGame {
 		quality:        qual,
 		tick:           core.NewSignal(cx, uint64(0)),
 		shown:          core.NewSignal(cx, overlayNone),
-		saveNotice:     core.NewSignal(cx, saveNotice{}),
+		problem:        core.NewSignal(cx, ""),
 		canvasScale:    core.NewSignal(cx, qual.CanvasScale()),
 		canvasSampling: core.NewSignal(cx, qual.CanvasSampling()),
 		locale:         core.NewSignal(cx, idleLocale(cx.Env().Locale())),
@@ -168,7 +168,7 @@ func (g *hearthGame) load(data *hearthData) {
 	case errors.Is(err, save.ErrNotFound):
 	default:
 		g.store = nil
-		g.saveNotice.Set(idleNotice(err, true))
+		g.problem.Set(fmt.Sprintf("The save could not be read, so this game is not saved: %v", err))
 	}
 	g.h = newHearth(data)
 	g.h.charges.Value(now)
@@ -215,10 +215,10 @@ func (g *hearthGame) save() {
 		return
 	}
 	if err := g.store.Save(saveSlot, snapshot(g.h, g.format.Notation, g.seen)); err != nil {
-		g.saveNotice.Set(idleNotice(err, false))
+		g.problem.Set(fmt.Sprintf("The game could not be saved: %v", err))
 		return
 	}
-	g.saveNotice.Set(saveNotice{})
+	g.problem.Set("")
 }
 
 // update runs one fixed step: input, then the hearth, then the autosave. The hearth waits while a card shows, since the player cannot stoke under it.
@@ -369,8 +369,10 @@ func (g *hearthGame) renderHUD() core.Node {
 						},
 					},
 					core.Show{
-						When: func() bool { return g.saveNotice.Get().title != "" },
-						Then: g.saveNoticeView,
+						When: func() bool { return g.problem.Get() != "" },
+						Then: func(*core.Scope) core.Node {
+							return core.Text{TestID: "problem", ContentFunc: g.problem.Get, Style: core.Style{Color: colorDanger, FontSize: 12}}
+						},
 					},
 				},
 			},

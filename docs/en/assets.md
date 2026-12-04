@@ -63,7 +63,7 @@ if hero.Done() {
 
 | Method | Shared by |
 |---|---|
-| `AcquireAtlas(jsonURI, img, done)` | The resolved JSON and image URIs and the atlas scale in effect. An image with inline `Data`, `Pixels` or `Offscreen` content is not shared. |
+| `AcquireAtlas(jsonURI, img, done)` | The resolved JSON URI, the image source (its resolved URI, `Scales`, `Variants`, `Version` and `Size`) and the atlas scale in effect. An image with inline `Data`, `Pixels` or `Offscreen` content is not shared. |
 | `AcquireSound(src, done)` | The resolved URI; a source with inline `Data` is not shared. Release the handle instead of calling `Close` on the sound. |
 | `AcquireBytes(uri, done)` | The resolved URI. Every holder shares one slice, which must not be modified. |
 | `AcquireCustom[T](m, uri, load, release, done)` | The resolved URI and `T`: acquiring the same file into the same type returns the value the first acquire parsed. A nil `load` reads `[]byte`. |

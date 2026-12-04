@@ -796,20 +796,3 @@ credits, err := gameui.ParseCreditsFile(data)
 if err != nil { return err }
 view := credits.Credits()
 ```
-
-## Credits and About views
-
-`NewCreditsScreen` builds a focusable, scrollable attribution view from `Credits`, sorted asset entries, team members, and the text returned by `core.ThirdPartyNotices()`. It fills the bounds it is laid out in and wraps every line to that width, so long notice lines stay readable on narrow phone screens; when the notices are longer than the screen, NavUp and NavDown scroll through them and NavDown at the end moves focus to Back. Empty notices show the `CreditsText.NoNotices` placeholder, as they do in development builds. `NewAboutPanel` displays the title, version, build, platform and, when `AboutPanelConfig.OS` is set, the OS, and exposes a Credits button and a Back action. Both views fall back to `core.App()` for an empty title, version or build, and run `OnBack` from the Back button and from `NavBack` (gamepad B or Escape). `CreditsText` localizes their strings; unset fields keep the English defaults from `DefaultCreditsText`, and a locale change builds the view again. `SettingsMenuConfig.OnAbout` adds an About footer button labeled by `SettingsText.About`, reachable with NavLeft and NavRight between Reset and Back; when it is unset the footer is unchanged.
-
-```go
-credits := gameui.NewCreditsScreen(gameui.CreditsScreenConfig{
-    Credits: creditsFile.Credits(),
-    Notices: core.ThirdPartyNotices(),
-    OnBack:  closeCredits,
-})
-about := gameui.NewAboutPanel(gameui.AboutPanelConfig{
-    Credits: creditsFile.Credits(),
-    OnCredits: showCredits,
-    OnBack: closeAbout,
-})
-```

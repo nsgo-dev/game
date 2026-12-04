@@ -10,7 +10,7 @@ Status: implemented
 
 `pkg/assets/handle.go` adds a cache on `Manager` (`assetCache`) of `cacheEntry` values, each counting the handles that hold it. `Manager.AcquireAtlas`, `AcquireSound`, `AcquireBytes` and the generic `AcquireCustom[T]` return a `*Handle[T]` with `Value`, `Done`, `Err` and `Release`:
 
-- An entry is shared by `cacheKey{kind, id, typ}`: the resolved (locale-overridden) URI, plus for atlases the image URI, its scales and the atlas scale in effect, and for custom assets the Go type `T`. Sources with inline image or sound data have no stable identity and get an unshared entry.
+- An entry is shared by `cacheKey{kind, id, typ}`: the resolved (locale-overridden) URI, plus for atlases the image source (URI, `Scales`, `Variants`, `Version` and `Size`, since the atlas keeps the source it was loaded with) and the atlas scale in effect, and for custom assets the Go type `T`. Sources with inline image or sound data have no stable identity and get an unshared entry.
 - Every acquire of a key while its entry is live increments the count; the load runs once. Each handle's `done` callback runs on the engine goroutine after the acquire returns (queued on the load, or posted when the entry is already finished) and never after that handle's `Release`.
 - The last `Release` removes the entry, cancels its load context (`loadAtlas`, `loadBytes` and `loadCustom` now take a context; the public `Load*` pass `m.ctx`), and closes a loaded value: `Sound.Close` for sounds, the caller's `release` for custom assets. A result arriving after that is closed instead of stored.
 - A failed entry leaves the shared index at once, so the next acquire loads again; the failed handles keep their error.
