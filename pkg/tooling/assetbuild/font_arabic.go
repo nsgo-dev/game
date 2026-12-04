@@ -73,7 +73,7 @@ func (s *arabicShaper) glyph(form text.ArabicForm) (fontGlyph, bool) {
 	var pen, origin, advance fixed.Int26_6
 	var gids []gtfont.GID
 	for _, g := range out.Glyphs {
-		ours := g.ClusterIndex < end && g.ClusterIndex+g.RuneCount > start && !s.skip[g.GlyphID]
+		ours := g.TextIndex() < end && g.TextIndex()+g.RunesCount() > start && !s.skip[g.GlyphID]
 		if ours {
 			if g.GlyphID == 0 {
 				return fontGlyph{}, false
