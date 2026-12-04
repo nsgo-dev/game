@@ -176,9 +176,10 @@ jobs:
           git worktree add --detach "$base" "$previous"
           trap 'git worktree remove --force "$base" 2>/dev/null || true' EXIT
           report="$RUNNER_TEMP/api-report.md"
-          # Exit status 2 means the report lists incompatible changes. The pull request check already gated each of them, and the fragments that excused them are folded into CHANGELOG.md by now, so the release puts the summary under Changed in its notes and prints the full report to the run summary instead of failing; any other failure stops the release.
+          # Exit status 2 means the report lists incompatible changes. The pull request check already gated each of them, and the fragments that excused them are folded into CHANGELOG.md by now, so the release puts the summary under Changed in its notes and prints the full report to the run summary instead of failing; any other failure stops the release. The tool is built and run as a binary because `go run` exits 1 whenever the program exits non-zero, which would turn status 2 into a failure.
+          go build -o "$RUNNER_TEMP/apidiffcheck" ./tools/apidiffcheck
           status=0
-          go run ./tools/apidiffcheck \
+          "$RUNNER_TEMP/apidiffcheck" \
             -base "$base" \
             -head "$GITHUB_WORKSPACE" \
             -last-release "$base" \
