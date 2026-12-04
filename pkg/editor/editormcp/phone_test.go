@@ -409,6 +409,7 @@ func TestPhoneWebBuildPlayModeBridgeHeadlessBrowserIntegration(t *testing.T) {
 		return browserCmd.Process.Kill()
 	}
 	browserCmd.WaitDelay = 5 * time.Second
+	browserCmd.SysProcAttr = browserSysProcAttr()
 	if err := browserCmd.Start(); err != nil {
 		stopBrowser()
 		t.Fatalf("start headless browser %s: %v", browserPath, err)
@@ -430,17 +431,13 @@ func TestPhoneWebBuildPlayModeBridgeHeadlessBrowserIntegration(t *testing.T) {
 	stopAndWait := func() {
 		if runtime.GOOS == "windows" {
 			// The browser's network, GPU and other processes keep files in the profile open, which Windows refuses to delete, until they have exited, not when chrome.exe has.
-			if err := browser.end(); err != nil {
-				t.Errorf("end headless browser: %v", err)
-			}
+			browser.end(t)
 		}
 		stopBrowser()
 		select {
 		case <-browserDone:
 		case <-time.After(6 * time.Second):
-			if err := browser.end(); err != nil {
-				t.Errorf("end headless browser: %v", err)
-			}
+			browser.end(t)
 			<-browserDone
 		}
 	}
