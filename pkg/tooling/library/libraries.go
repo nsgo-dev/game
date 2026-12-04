@@ -56,13 +56,16 @@ func ProjectLocations(dir, official string, libraries []string) []string {
 	return out
 }
 
-// OpenAll opens the library at each location with Open, in order, and fails on the first that cannot be read.
+// OpenAll opens the library at each location with Open, in order, and fails on the first that cannot be read. A location that opens the index an earlier one opened, such as a directory and the index.yaml in it, is read once, so that its names are not ambiguous with themselves.
 func OpenAll(ctx context.Context, locations []string) (Libraries, error) {
 	libs := make(Libraries, 0, len(locations))
 	for _, loc := range locations {
 		l, err := Open(ctx, loc)
 		if err != nil {
 			return nil, err
+		}
+		if slices.ContainsFunc(libs, func(o *Library) bool { return o.Location == l.Location }) {
+			continue
 		}
 		libs = append(libs, l)
 	}

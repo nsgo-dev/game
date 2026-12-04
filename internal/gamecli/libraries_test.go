@@ -60,6 +60,15 @@ func TestLibraryReadsTheProjectsLibraries(t *testing.T) {
 		t.Fatalf("list tiles =\n%s", stdout)
 	}
 
+	// A name more than one library lists, named after one only the studio lists, refuses the whole install, so ward-art is not installed either.
+	a, _, stderr = newTestApp(t)
+	if code := run([]string{"library", "-project", dir, "install", "ward-art", "dungeon-tiles"}, a); code != 1 || !strings.Contains(stderr.String(), `pack "dungeon-tiles" is listed by 2 libraries`) {
+		t.Fatalf("install ward-art and an ambiguous pack: exit %d, stderr %q", code, stderr)
+	}
+	if f, err := project.ReadFS(os.DirFS(dir)); err != nil || f.FindPack("ward-art") != nil {
+		t.Fatalf("a refused install recorded ward-art: %v", err)
+	}
+
 	a, stdout, stderr = newTestApp(t)
 	if code := run([]string{"library", "-project", dir, "install", "ward-art"}, a); code != 0 || !strings.Contains(stdout.String(), "installed ward-art 1.0.0") {
 		t.Fatalf("install ward-art: exit %d, stdout %q, stderr %q", code, stdout, stderr)

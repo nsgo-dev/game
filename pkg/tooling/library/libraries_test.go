@@ -97,6 +97,15 @@ func TestLibrariesMergeSearchesAndRefuseAmbiguousNames(t *testing.T) {
 		t.Errorf("FindPlugin(healthkit) error = %q", err)
 	}
 
+	// A directory and the index.yaml in it are one library, read once, so its names are not ambiguous with themselves.
+	once, err := library.OpenAll(context.Background(), []string{shared, sharedLoc, studio})
+	if err != nil || len(once) != 2 || once[0].Location != sharedLoc || once[1].Location != studioLoc {
+		t.Fatalf("OpenAll of one library named twice = %v, %v", once, err)
+	}
+	if m, err := once.Find("dungeon-tiles"); err != nil || m.Library.Location != sharedLoc {
+		t.Errorf("Find(dungeon-tiles) in one library named twice: %v", err)
+	}
+
 	if _, err := library.OpenAll(context.Background(), []string{shared, filepath.Join(t.TempDir(), "none")}); err == nil {
 		t.Error("OpenAll read a missing library")
 	}

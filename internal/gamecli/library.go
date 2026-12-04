@@ -305,7 +305,14 @@ func libraryInstall(ctx context.Context, a *app, index, dir, into string, names 
 	if err != nil {
 		return err
 	}
-	for _, name := range names {
+	// Every name is looked up before any pack is installed, so that a name no library or more than one lists leaves the project as it was rather than with the packs named before it installed.
+	matches := make([]library.PackMatch, len(names))
+	for i, name := range names {
+		if matches[i], err = libs.Find(name); err != nil {
+			return pickLibraryHint(err)
+		}
+	}
+	for i, name := range names {
 		proj, err := readProjectIfAny(dir)
 		if err != nil {
 			return err
@@ -313,11 +320,7 @@ func libraryInstall(ctx context.Context, a *app, index, dir, into string, names 
 		if proj == nil {
 			return fmt.Errorf("no %s in %s; run game library install in a project, or name one with -project", project.FileName, dir)
 		}
-		m, err := libs.Find(name)
-		if err != nil {
-			return pickLibraryHint(err)
-		}
-		lib := m.Library
+		lib := matches[i].Library
 		var before *project.Pack
 		if p := proj.FindPack(name); p != nil {
 			before = p
