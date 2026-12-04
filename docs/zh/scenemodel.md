@@ -147,6 +147,22 @@ pass.End()
 
 未设置 `maxDistance` 时，方向光贴图覆盖所有可见绘制对象的包围盒，因此一个大物体（例如 100 米的地面）会让每个阴影纹素都很大。把 `maxDistance` 设为阴影需要覆盖的距离后，贴图的纹素集中在以相机为中心、该距离为半径的立方体内；当场景填满该立方体时，纹素尺寸约为 `2 * sqrt(3) * maxDistance / ShadowResolution`。
 
+`scenemodel.DirectionalShadowRegion(bounds, eye, maxDistance)` 无需设备、也无需 `Prepare`，就能返回这个区域和投射体填充距离；渲染器自己调用的也是这个函数，因此无头工具可以根据已构建的场景、相机位置和投射阴影的方向光的 `shadow.maxDistance`，报告方向光贴图的宽度与纹素大小，即一帧之后 `ShadowInfo` 报告的值：
+
+```go
+bounds, _ := built.WorldBounds()
+dir, _, _ := built.ShadowLights()
+region, padding, ok := scenemodel.DirectionalShadowRegion(bounds, cam.Pos, maxDistance)
+if ok && dir != nil {
+	cfg := render3d.DefaultDirectionalShadowConfig()
+	cfg.Resolution = scenemodel.DefaultShadowResolution // RendererOptions.ShadowResolution when set
+	cfg.CasterPadding = padding
+	if extent, err := cfg.FitExtent(dir.Direction, region); err == nil {
+		fmt.Printf("shadow texel %.3f m\n", extent/float32(cfg.Resolution))
+	}
+}
+```
+
 ### 运行时动态添加与移除 3D 对象
 
 `Renderer.Add(b *Built) (Handle, error)` 将运行时构建的对象或预制体（来自 `BuildObject`、`BuildPrefab` 或 `Build`）注册到正在运行的渲染器中，`Renderer.Remove(h Handle)` 将其移除：

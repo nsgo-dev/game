@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
@@ -221,5 +222,107 @@ func TestRendererLightShadowMaxDistanceFitsMapNearCamera(t *testing.T) {
 	}
 	if near < 8*whole {
 		t.Fatalf("texels per meter: %v with maxDistance 8, %v without; want at least 8x sharper", near, whole)
+	}
+}
+
+func TestDirectionalShadowRegionMatchesRendererFit(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		sun         string
+		maxDistance float32
+	}{
+		{"whole scene", "", 0},
+		{"maxDistance", "\n          shadow: {maxDistance: 8}", 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := newShadowSettingsRenderer(t, tc.sun, "", "", RendererOptions{})
+			cam := shadowTestCamera()
+			if _, err := r.PrepareScene(cam); err != nil {
+				t.Fatalf("PrepareScene: %v", err)
+			}
+			info := r.ShadowInfo().Directional
+			if !info.Active || info.Extent <= 0 {
+				t.Fatalf("ShadowInfo().Directional = %+v, want an active map with an extent", info)
+			}
+
+			// What a headless tool has: the built scene, the camera position and the light's maxDistance.
+			bounds, ok := r.built.WorldBounds()
+			if !ok {
+				t.Fatal("WorldBounds: no visible drawable")
+			}
+			region, padding, ok := DirectionalShadowRegion(bounds, cam.Pos, tc.maxDistance)
+			if !ok {
+				t.Fatal("DirectionalShadowRegion: ok = false, want a region")
+			}
+			if tc.maxDistance == 0 {
+				if region != bounds || padding != 0 {
+					t.Fatalf("region %+v padding %v, want the whole bounds %+v and no padding", region, padding, bounds)
+				}
+			} else {
+				if region == bounds {
+					t.Fatalf("region %+v, want the 200 m bounds clipped to maxDistance %v", region, tc.maxDistance)
+				}
+				if want := bounds.Max.Sub(bounds.Min).Len(); padding != want {
+					t.Fatalf("padding %v, want the bounds diagonal %v", padding, want)
+				}
+			}
+			if want, _, _ := r.dirShadowRegion(cam.Pos, tc.maxDistance); region != want {
+				t.Fatalf("region %+v, renderer fits %+v", region, want)
+			}
+
+			dir, _, _ := r.built.ShadowLights()
+			cfg := render3d.DefaultDirectionalShadowConfig()
+			cfg.Resolution = info.Resolution
+			cfg.CasterPadding = padding
+			extent, err := cfg.FitExtent(dir.Direction, region)
+			if err != nil {
+				t.Fatalf("FitExtent: %v", err)
+			}
+			if extent != info.Extent {
+				t.Fatalf("extent from DirectionalShadowRegion = %v, ShadowInfo reports %v", extent, info.Extent)
+			}
+			lvp, err := cfg.FitBounds(dir.Direction, region)
+			if err != nil {
+				t.Fatalf("FitBounds: %v", err)
+			}
+			if got := r.dirShadow.Uniforms().LightViewProj; lvp != got {
+				t.Fatalf("light view-projection from DirectionalShadowRegion = %v, renderer uses %v", lvp, got)
+			}
+		})
+	}
+}
+
+func TestDirectionalShadowRegionWithoutDevice(t *testing.T) {
+	bounds := math3d.AABB{Min: math3d.Vec3{X: -100, Y: -0.5, Z: -100}, Max: math3d.Vec3{X: 100, Y: 2.5, Z: 100}}
+	diagonal := bounds.Max.Sub(bounds.Min).Len()
+	eye := math3d.Vec3{Y: 1.2}
+	for _, tc := range []struct {
+		name        string
+		bounds      math3d.AABB
+		eye         math3d.Vec3
+		maxDistance float32
+		region      math3d.AABB
+		padding     float32
+		ok          bool
+	}{
+		{"no maxDistance", bounds, eye, 0, bounds, 0, true},
+		{"negative maxDistance", bounds, eye, -1, bounds, 0, true},
+		{"clipped", bounds, eye, 8, math3d.AABB{Min: math3d.Vec3{X: -8, Y: -0.5, Z: -8}, Max: math3d.Vec3{X: 8, Y: 2.5, Z: 8}}, diagonal, true},
+		{"maxDistance wider than bounds", bounds, eye, 1000, bounds, diagonal, true},
+		{"eye beyond maxDistance", bounds, math3d.Vec3{X: 500}, 8, math3d.AABB{}, 0, false},
+		{"empty bounds", math3d.AABBEmpty(), eye, 8, math3d.AABB{}, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			region, padding, ok := DirectionalShadowRegion(tc.bounds, tc.eye, tc.maxDistance)
+			if ok != tc.ok {
+				t.Fatalf("ok = %v, want %v (region %+v)", ok, tc.ok, region)
+			}
+			if !ok {
+				return
+			}
+			if region != tc.region || padding != tc.padding {
+				t.Fatalf("region %+v padding %v, want %+v %v", region, padding, tc.region, tc.padding)
+			}
+		})
 	}
 }

@@ -1098,11 +1098,24 @@ func depth32Bytes(width, height uint32) uint64 {
 	return uint64(width) * uint64(height) * 4
 }
 
-// dirShadowRegion returns the world-space box the directional shadow map covers this frame and the caster padding it needs. Without a maxDistance it is the bounds of every visible drawable. With one it is those bounds clipped to the cube around eye that holds every point within maxDistance of it, so the map's texels are spent near the camera; the padding is then the diameter of the full bounds, so occluders between the clipped box and the light still cast into it. ok is false when nothing is visible or nothing lies within maxDistance of eye.
+// dirShadowRegion returns DirectionalShadowRegion for the bounds of every visible drawable this frame; ok is false when nothing is visible or nothing lies within maxDistance of eye.
 func (r *Renderer) dirShadowRegion(eye math3d.Vec3, maxDistance float32) (region math3d.AABB, padding float32, ok bool) {
 	bounds, ok := r.worldBounds()
-	if !ok || maxDistance <= 0 {
-		return bounds, 0, ok
+	if !ok {
+		return bounds, 0, false
+	}
+	return DirectionalShadowRegion(bounds, eye, maxDistance)
+}
+
+// DirectionalShadowRegion returns the world-space box a Renderer fits its directional shadow map to, and the caster padding the fit needs, given bounds (the visible scene, such as Built.WorldBounds), the camera position eye and the shadow-casting directional light's LightDoc.Shadow.MaxDistance. It is pure: it needs no gpu.Device and no Prepare call, so a headless tool can compute the region, and through render3d.DirectionalShadowConfig.FitExtent the map's width and texel size, that Renderer.ShadowInfo reports after a frame.
+//
+// With maxDistance <= 0 the region is bounds and the padding is 0. Otherwise the region is bounds clipped to the cube around eye that holds every point within maxDistance of it, so the map's texels are spent near the camera, and the padding is the diagonal of bounds, so occluders between the clipped box and the light still cast into it; set it as render3d.DirectionalShadowConfig.CasterPadding. ok is false when bounds is empty or nothing in it lies within maxDistance of eye; the renderer then casts no directional shadow that frame.
+func DirectionalShadowRegion(bounds math3d.AABB, eye math3d.Vec3, maxDistance float32) (region math3d.AABB, padding float32, ok bool) {
+	if bounds.Empty() {
+		return bounds, 0, false
+	}
+	if maxDistance <= 0 {
+		return bounds, 0, true
 	}
 	region = math3d.AABB{
 		Min: math3d.Vec3{X: max(bounds.Min.X, eye.X-maxDistance), Y: max(bounds.Min.Y, eye.Y-maxDistance), Z: max(bounds.Min.Z, eye.Z-maxDistance)},
@@ -1880,7 +1893,7 @@ func (r *Renderer) PrepareScene(cam *scene3d.Camera) (render3d.RenderStats, erro
 	return r.prepareScene(cam, true)
 }
 
-// ShadowInfo returns the shadow maps used by the most recent prepared frame. It returns a zero value for a nil renderer. Before the first successful Prepare call every Active, Extent and TexelSize field is zero, while Resolution already reports each map's configured size.
+// ShadowInfo returns the shadow maps used by the most recent prepared frame. It returns a zero value for a nil renderer. Before the first successful Prepare call every Active, Extent and TexelSize field is zero, while Resolution already reports each map's configured size. DirectionalShadowRegion computes the directional map's region without a device or a prepared frame.
 func (r *Renderer) ShadowInfo() ShadowInfo {
 	if r == nil {
 		return ShadowInfo{}

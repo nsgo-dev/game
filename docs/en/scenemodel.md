@@ -147,6 +147,22 @@ Each frame the shadow maps follow the first visible shadow-casting light of each
 
 Without `maxDistance` the directional map covers the bounds of every visible drawable, so one large object, such as a 100 m ground, makes every shadow texel large. Setting `maxDistance` to the range shadows should reach spends the map's texels on the box of that radius around the camera; the texel size is about `2 * sqrt(3) * maxDistance / ShadowResolution` while the scene fills that box.
 
+`scenemodel.DirectionalShadowRegion(bounds, eye, maxDistance)` returns that region and the caster padding without a device or `Prepare`, through the function the renderer itself calls, so a headless tool can report the directional map's width and texel size, the values `ShadowInfo` reports after a frame, from a built scene, a camera position and the shadow-casting directional light's `shadow.maxDistance`:
+
+```go
+bounds, _ := built.WorldBounds()
+dir, _, _ := built.ShadowLights()
+region, padding, ok := scenemodel.DirectionalShadowRegion(bounds, cam.Pos, maxDistance)
+if ok && dir != nil {
+	cfg := render3d.DefaultDirectionalShadowConfig()
+	cfg.Resolution = scenemodel.DefaultShadowResolution // RendererOptions.ShadowResolution when set
+	cfg.CasterPadding = padding
+	if extent, err := cfg.FitExtent(dir.Direction, region); err == nil {
+		fmt.Printf("shadow texel %.3f m\n", extent/float32(cfg.Resolution))
+	}
+}
+```
+
 ### Spawning and removing 3D objects at run time
 
 `Renderer.Add(b *Built) (Handle, error)` registers a dynamically built object or prefab (from `BuildObject`, `BuildPrefab` or `Build`) with a running renderer, and `Renderer.Remove(h Handle)` removes it again:
