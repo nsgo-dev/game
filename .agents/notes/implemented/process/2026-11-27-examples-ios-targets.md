@@ -13,7 +13,7 @@ Every example under `examples/` that carries an `nsgo.yaml` (except the eight wo
 Two automated guardrails enforce this contract:
 
 - `internal/repocheck/examples_test.go` (`TestExamplesDeclareAllDefaultPlatforms`) walks `examples/` and fails whenever a non-exempt example's `nsgo.yaml` `build.targets` or `game.yaml` `export.presets` misses any platform in `releaseplan.DefaultPlatforms`. `TestCheckExampleTargetsDetectsDrift` tests the scanner against synthetic missing-platform fixtures.
-- `.github/workflows/examples.yml` adds an `examples-ios` job on `depot-macos-15` that loops over every `examples/*/go.mod` other than `caverun` and `tutorial` (which keep their own macOS test + iOS check matrix entries in `apple`) and runs `go tool nsgo check -target ios,ios_simulator` in each module.
+- `.github/workflows/examples.yml` loops over every example module other than `caverun` and `tutorial` (which keep their own macOS test and iOS check steps) on `depot-macos-15` and runs `go tool nsgo check -target ios,ios_simulator` in each module. The loop is a step of the single macOS job described in [Examples workflow runs its macOS work in one job](2026-12-04-examples-single-macos-job.md).
 
 ## Alternatives considered
 
@@ -23,5 +23,5 @@ Two automated guardrails enforce this contract:
 
 ## Consequences
 
-- **Benefits**: Copying any example's `nsgo.yaml` or `game.yaml` starts with all six platforms including iOS. New examples added under `examples/` are automatically checked by both `TestExamplesDeclareAllDefaultPlatforms` and the dynamic `examples-ios` CI loop without editing workflow files.
-- **Costs**: Adding a new platform to `releaseplan.DefaultPlatforms` will fail `TestExamplesDeclareAllDefaultPlatforms` until every non-exempt example declares it. `examples-ios` adds one `depot-macos-15` job to the Examples workflow, taking roughly two minutes to vet all non-`caverun`/`tutorial` example modules sequentially on a shared build cache.
+- **Benefits**: Copying any example's `nsgo.yaml` or `game.yaml` starts with all six platforms including iOS. New examples added under `examples/` are automatically checked by both `TestExamplesDeclareAllDefaultPlatforms` and the dynamic iOS CI loop without editing workflow files.
+- **Costs**: Adding a new platform to `releaseplan.DefaultPlatforms` will fail `TestExamplesDeclareAllDefaultPlatforms` until every non-exempt example declares it. The iOS loop adds roughly two minutes to the Examples workflow's macOS job to vet all non-`caverun`/`tutorial` example modules sequentially on a shared build cache.

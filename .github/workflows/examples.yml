@@ -81,41 +81,71 @@ jobs:
         working-directory: examples/tutorial/ch09-ship
         run: go tool nsgo publish -store all -dry-run
 
+  # All of the workflow's macOS work except the mobile smoke run, in one job: on a pull request the time waiting for a macOS runner, not the run itself, sets when the workflow finishes, so one job waits once instead of once per check. Each work step runs unless the run is cancelled, so one failing check does not hide the others, and the job still fails when any of them fails. The job runs when any example is selected, the union of the selections that gate its steps.
   apple:
-    name: Test and check ${{ matrix.example }} (macOS, iOS)
+    name: Test and check the examples (macOS, iOS)
     needs: scope
-    if: contains(fromJSON(needs.scope.outputs.examples), 'caverun') || contains(fromJSON(needs.scope.outputs.examples), 'tutorial')
-    strategy:
-      fail-fast: false
-      matrix:
-        example:
-          - caverun
-          - tutorial
+    if: needs.scope.outputs.examples != '[]'
     runs-on: depot-macos-15
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Check out
-        if: contains(fromJSON(needs.scope.outputs.examples), matrix.example)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
-        if: contains(fromJSON(needs.scope.outputs.examples), matrix.example)
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: examples/${{ matrix.example }}/go.mod
+          go-version-file: go.mod
           cache: true
           cache-dependency-path: |
-            examples/${{ matrix.example }}/go.sum
+            examples/*/go.sum
             go.sum
-      - name: Test on macOS
-        if: contains(fromJSON(needs.scope.outputs.examples), matrix.example)
-        working-directory: examples/${{ matrix.example }}
+      - name: Test Cave Run on macOS
+        if: ${{ !cancelled() && contains(fromJSON(needs.scope.outputs.examples), 'caverun') }}
+        working-directory: examples/caverun
         run: go tool nsgo test ./...
-      - name: Check iOS targets
-        if: contains(fromJSON(needs.scope.outputs.examples), matrix.example)
-        working-directory: examples/${{ matrix.example }}
+      - name: Check Cave Run's iOS targets
+        if: ${{ !cancelled() && contains(fromJSON(needs.scope.outputs.examples), 'caverun') }}
+        working-directory: examples/caverun
         run: go tool nsgo check -target ios,ios_simulator
+      - name: Test the tutorial on macOS
+        if: ${{ !cancelled() && contains(fromJSON(needs.scope.outputs.examples), 'tutorial') }}
+        working-directory: examples/tutorial
+        run: go tool nsgo test ./...
+      - name: Check the tutorial's iOS targets
+        if: ${{ !cancelled() && contains(fromJSON(needs.scope.outputs.examples), 'tutorial') }}
+        working-directory: examples/tutorial
+        run: go tool nsgo check -target ios,ios_simulator
+      # The selection is sorted JSON, so the comparisons below spell out every selection that holds only Cave Run and the tutorial, which the steps above check.
+      - name: Check the other examples' iOS targets
+        if: ${{ !cancelled() && needs.scope.outputs.examples != '[]' && needs.scope.outputs.examples != '["caverun"]' && needs.scope.outputs.examples != '["tutorial"]' && needs.scope.outputs.examples != '["caverun","tutorial"]' }}
+        env:
+          EXAMPLES: ${{ needs.scope.outputs.examples }}
+        run: |
+          set -euo pipefail
+          for example in $(jq -r '.[]' <<<"$EXAMPLES"); do
+            case "$example" in
+              caverun|tutorial) continue ;;
+            esac
+            echo "::group::examples/${example}"
+            (cd "examples/$example" && go tool nsgo check -target ios,ios_simulator)
+            echo "::endgroup::"
+          done
+      # Exercises the Steam depot build command documented in docs/en/steam.md without uploading to SteamPipe. Runs on main and on manual runs only, to keep the job short on pull requests.
+      - name: Build Cave Run Steam desktop depots with game release
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && contains(fromJSON(needs.scope.outputs.examples), 'caverun') }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/caverun-steam"
+          go run ./cmd/game release -channel steam -target macos_universal,windows_x64,linux_x64 -output "$out" examples/caverun
+          test -d "$out/Cave Run-0.1.0-macos_universal/Cave Run.app"
+          test -f "$out/Cave Run-0.1.0-windows_x64/Cave Run.exe"
+          test -f "$out/Cave Run-0.1.0-windows_x64/THIRD_PARTY_NOTICES.txt"
+          test -f "$out/Cave Run-0.1.0-linux_x64/Cave Run"
+          test -x "$out/Cave Run-0.1.0-linux_x64/steam-launch.sh"
+          test -f "$out/Cave Run-0.1.0-linux_x64/nsgo-gtk/licenses/NOTICE"
+          test -z "$(find "$out" -iname 'steam_appid.txt')"
 
   windows:
     name: Test ${{ matrix.example }} (Windows)
@@ -148,40 +178,6 @@ jobs:
       - name: Test on Windows
         working-directory: examples/${{ matrix.example }}
         run: go tool nsgo test ./...
-
-  # The selection is sorted JSON, so the comparisons below spell out every selection that holds only Cave Run and the tutorial, which the apple job checks.
-  examples-ios:
-    name: Check the other examples (iOS)
-    needs: scope
-    if: needs.scope.outputs.examples != '[]' && needs.scope.outputs.examples != '["caverun"]' && needs.scope.outputs.examples != '["tutorial"]' && needs.scope.outputs.examples != '["caverun","tutorial"]'
-    runs-on: depot-macos-15
-    timeout-minutes: 20
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            examples/*/go.sum
-            go.sum
-      - name: Check iOS targets
-        env:
-          EXAMPLES: ${{ needs.scope.outputs.examples }}
-        run: |
-          set -euo pipefail
-          for example in $(jq -r '.[]' <<<"$EXAMPLES"); do
-            case "$example" in
-              caverun|tutorial) continue ;;
-            esac
-            echo "::group::examples/${example}"
-            (cd "examples/$example" && go tool nsgo check -target ios,ios_simulator)
-            echo "::endgroup::"
-          done
 
   caverun-release:
     name: Check the examples and build web (Cave Run)
@@ -254,40 +250,6 @@ jobs:
           name: caverun-mod-kit
           path: dist/caverun-mod-kit
           if-no-files-found: error
-
-  caverun-steam-depots:
-    name: Build Steam desktop depots (Cave Run)
-    needs: scope
-    # Runs on main and on manual runs only, to keep pull requests off Depot's few macOS runners; the required job below accepts its skip on a pull request.
-    if: github.event_name != 'pull_request' && contains(fromJSON(needs.scope.outputs.examples), 'caverun')
-    runs-on: depot-macos-15
-    timeout-minutes: 25
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: examples/caverun/go.mod
-          cache: true
-          cache-dependency-path: |
-            examples/caverun/go.sum
-            go.sum
-      # Exercises the Steam depot build command documented in docs/en/steam.md without uploading to SteamPipe.
-      - name: Build Cave Run Steam desktop depots with game release
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/caverun-steam"
-          go run ./cmd/game release -channel steam -target macos_universal,windows_x64,linux_x64 -output "$out" examples/caverun
-          test -d "$out/Cave Run-0.1.0-macos_universal/Cave Run.app"
-          test -f "$out/Cave Run-0.1.0-windows_x64/Cave Run.exe"
-          test -f "$out/Cave Run-0.1.0-windows_x64/THIRD_PARTY_NOTICES.txt"
-          test -f "$out/Cave Run-0.1.0-linux_x64/Cave Run"
-          test -x "$out/Cave Run-0.1.0-linux_x64/steam-launch.sh"
-          test -f "$out/Cave Run-0.1.0-linux_x64/nsgo-gtk/licenses/NOTICE"
-          test -z "$(find "$out" -iname 'steam_appid.txt')"
 
   tutorial-web:
     name: Build web (tutorial)
@@ -760,7 +722,7 @@ jobs:
   required:
     name: Examples Required CI
     if: ${{ always() && !cancelled() }}
-    needs: [scope, examples, apple, windows, examples-ios, caverun-release, caverun-mod-kit, caverun-steam-depots, tutorial-web, release-build-tag, netarena-loadtest, mobile-smoke-ios, mobile-smoke-android]
+    needs: [scope, examples, apple, windows, caverun-release, caverun-mod-kit, tutorial-web, release-build-tag, netarena-loadtest, mobile-smoke-ios, mobile-smoke-android]
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     steps:
