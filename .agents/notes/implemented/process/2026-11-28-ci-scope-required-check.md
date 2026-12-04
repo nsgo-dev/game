@@ -47,6 +47,7 @@ The Test, Quality and Examples workflows still ran in full on every pull request
 
 ### Consequences
 
+- The Examples workflow no longer follows this slice: it selects the example modules a change can affect, skips the jobs of the others, and its aggregate accepts skipped lanes; see [Examples workflow runs only the affected examples](2026-12-04-examples-affected-selection.md).
 - A prose-only pull request still starts about 70 jobs (every lane and matrix entry of the four workflows, so that every check name reports); each spends its runner start-up and nothing more, except the four classifiers, the two matrix lists, the Check workflow's privacy scan and runner-label check, and the one Linux light lane. Runner start-up is the cost of keeping the names; only workflow-level path filters would save it, and they were rejected above.
 - A lane skipped by the classifier still counts as a failure in its workflow's required job if the classifier allowed it wrongly — the classifier is the only gate.
 - The `mobile` output of the classifier remains reserved: no job reads it yet, and a size-budget job that should also run on mobile-only changes can read `needs.scope.outputs.mobile` later.

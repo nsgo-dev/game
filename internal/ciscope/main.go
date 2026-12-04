@@ -1,8 +1,10 @@
-// Command ciscope classifies what a pull request changed so CI can skip the heavy steps a documentation-only change cannot affect. It writes full, mobile, mobile_smoke and docs to GITHUB_OUTPUT; anything it cannot classify, including a diff it cannot compute, is full (with mobile_smoke enabled).
+// Command ciscope classifies what a pull request changed so CI can skip the heavy steps a documentation-only change cannot affect. It writes full, mobile, mobile_smoke and docs to GITHUB_OUTPUT, and with -examples also examples, the example modules the change can affect (examples.go); anything it cannot classify, including a diff it cannot compute, is full (with mobile_smoke enabled and every example selected).
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -176,29 +178,53 @@ func fileAt(rev, p string) string {
 	return out
 }
 
-// scope classifies the pull request against base. Every path is listed on its own line, with renames split into the deleted and the added path, so a rename out of a code tree is full.
-func scope(base string) (Result, error) {
+// changedPaths returns the merge base of base and HEAD and every path the pull request changes, each on its own, with renames split into the deleted and the added path, so a rename out of a code tree counts both trees.
+func changedPaths(base string) (string, []string, error) {
 	mergeBase, err := git("merge-base", base, "HEAD")
 	if err != nil {
-		return Result{}, err
+		return "", nil, err
 	}
 	mergeBase = strings.TrimSpace(mergeBase)
 	out, err := git("diff", "--name-only", "--no-renames", "-z", mergeBase, "HEAD")
 	if err != nil {
+		return "", nil, err
+	}
+	var paths []string
+	for _, p := range strings.Split(out, "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return mergeBase, paths, nil
+}
+
+// scope classifies the pull request against base.
+func scope(base string) (Result, error) {
+	mergeBase, paths, err := changedPaths(base)
+	if err != nil {
 		return Result{}, err
 	}
-	paths := strings.Split(strings.TrimRight(out, "\x00"), "\x00")
+	return classifyAt(mergeBase, paths), nil
+}
+
+// classifyAt classifies paths, comparing each documentation file's copy at mergeBase with HEAD's.
+func classifyAt(mergeBase string, paths []string) Result {
 	docs := map[string]DocDelta{}
 	for _, p := range paths {
-		if p != "" && isDoc(p) {
+		if isDoc(p) {
 			docs[p] = DocDelta{Before: fileAt(mergeBase, p), After: fileAt("HEAD", p)}
 		}
 	}
-	return classify(paths, docs), nil
+	return classify(paths, docs)
 }
 
 func main() {
+	withExamples := flag.Bool("examples", false, "also write examples, the JSON list of the example modules under examples/ that the change can affect (every one outside a pull request)")
+	flag.Parse()
 	r := Result{Full: true, MobileSmoke: true}
+	var mergeBase string
+	var paths []string
+	diffed := false
 	base := strings.TrimSpace(os.Getenv("CI_BASE_SHA"))
 	switch {
 	case os.Getenv("GITHUB_EVENT_NAME") != "pull_request":
@@ -206,14 +232,37 @@ func main() {
 	case base == "":
 		fmt.Fprintln(os.Stderr, "ciscope: no pull request base, running the full suite")
 	default:
-		s, err := scope(base)
+		mb, ps, err := changedPaths(base)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "ciscope: %v; running the full suite\n", err)
 		} else {
-			r = s
+			r = classifyAt(mb, ps)
+			mergeBase, paths, diffed = mb, ps, true
 		}
 	}
 	lines := fmt.Sprintf("full=%t\nmobile=%t\nmobile_smoke=%t\ndocs=%t\n", r.Full, r.Mobile, r.MobileSmoke, r.Docs)
+	if *withExamples {
+		names, err := exampleModules()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		selected := names
+		if diffed {
+			s, err := selectExamples(paths, names, func() (layout, error) { return loadLayout(mergeBase, names) })
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "ciscope: %v; running every example\n", err)
+			} else {
+				selected = s
+			}
+		}
+		list, err := json.Marshal(selected)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		lines += "examples=" + string(list) + "\n"
+	}
 	fmt.Print(lines)
 	if out := os.Getenv("GITHUB_OUTPUT"); out != "" {
 		f, err := os.OpenFile(out, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644)

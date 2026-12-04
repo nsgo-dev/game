@@ -1,6 +1,6 @@
 name: Examples
 
-# Tests and cross-checks every example module under examples/ (one matrix entry per examples/<name>/go.mod); tests Cave Run and every chapter of the Star Catcher tutorial on macOS and Windows and checks their iOS targets; checks every other example's iOS targets on macOS; smoke-runs Cave Run and ch09-ship on an iOS simulator and an Android emulator; builds the web bundles of Cave Run and the tutorial; checks the scenes, maps and atlases of every sample game with game check.
+# Tests and cross-checks the example modules under examples/ that a change can affect (one matrix entry per selected examples/<name>/go.mod, every one on main and manual runs); tests Cave Run and every chapter of the Star Catcher tutorial on macOS and Windows and checks their iOS targets; checks every other example's iOS targets on macOS; smoke-runs Cave Run and ch09-ship on an iOS simulator and an Android emulator; builds the web bundles of Cave Run and the tutorial; checks the scenes, maps and atlases of every sample game with game check.
 on:
   push:
     branches:
@@ -16,15 +16,13 @@ permissions:
   contents: read
 
 jobs:
-  # Classifies the pull request once (internal/ciscope), the same classifier the Check workflow runs; the jobs below keep their names so their checks always report, and skip only their heavy steps when the change cannot affect them.
+  # Classifies the pull request once (internal/ciscope), the same classifier the Check workflow runs, and selects the example modules it can affect: an example runs when a file in it changes or a package its jobs load does, every example runs for a change the classifier cannot place, for go.mod, go.sum, go.work and this workflow, and on main and manual runs, and a documentation-only change runs none. A job whose examples are not selected is skipped, which the aggregate check below accepts.
   scope:
     name: Classify change scope
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      full: ${{ steps.scope.outputs.full }}
-      docs: ${{ steps.scope.outputs.docs }}
-      mobile: ${{ steps.scope.outputs.mobile }}
+      examples: ${{ steps.scope.outputs.examples }}
       mobile_smoke: ${{ steps.scope.outputs.mobile_smoke }}
     steps:
       - name: Check out
@@ -32,57 +30,39 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Selecting examples by package lists every example's packages with go list, which downloads their modules.
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: false
-      - name: Classify changed files
+          cache: true
+          cache-dependency-path: |
+            examples/*/go.sum
+            go.sum
+      - name: Classify changed files and select examples
         id: scope
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
-        run: go run ./internal/ciscope
-  example-list:
-    name: List the examples
-    needs: scope
-    runs-on: depot-ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      matrix: ${{ steps.list.outputs.matrix }}
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: examples
-      - name: List the example modules
-        id: list
-        run: |
-          for mod in examples/*/go.mod; do
-            dir="${mod%/go.mod}"
-            jq -cn --arg example "${dir#examples/}" '{$example}'
-          done | jq -cs '{include: .}' > "$RUNNER_TEMP/matrix.json"
-          cat "$RUNNER_TEMP/matrix.json"
-          echo "matrix=$(cat "$RUNNER_TEMP/matrix.json")" >> "$GITHUB_OUTPUT"
+        run: go run ./internal/ciscope -examples
 
-  # One entry per example module from example-list.
+  # One entry per selected example module; an empty selection skips the job rather than expanding an empty matrix, which GitHub fails.
   examples:
     name: Test and check ${{ matrix.example }}
-    needs: [example-list, scope]
+    needs: scope
+    if: needs.scope.outputs.examples != '[]'
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.example-list.outputs.matrix) }}
+      matrix:
+        example: ${{ fromJSON(needs.scope.outputs.examples) }}
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 20
     steps:
       - name: Check out
-        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
-        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/${{ matrix.example }}/go.mod
@@ -91,21 +71,20 @@ jobs:
             examples/${{ matrix.example }}/go.sum
             go.sum
       - name: Test
-        if: needs.scope.outputs.full == 'true'
         working-directory: examples/${{ matrix.example }}
         run: go tool nsgo test ./...
       - name: Check targets
-        if: needs.scope.outputs.full == 'true'
         working-directory: examples/${{ matrix.example }}
         run: go tool nsgo check -target macos,windows,linux,android,web
       - name: Validate tutorial store listings
-        if: matrix.example == 'tutorial' && needs.scope.outputs.full == 'true'
+        if: matrix.example == 'tutorial'
         working-directory: examples/tutorial/ch09-ship
         run: go tool nsgo publish -store all -dry-run
 
   apple:
     name: Test and check ${{ matrix.example }} (macOS, iOS)
     needs: scope
+    if: contains(fromJSON(needs.scope.outputs.examples), 'caverun') || contains(fromJSON(needs.scope.outputs.examples), 'tutorial')
     strategy:
       fail-fast: false
       matrix:
@@ -116,12 +95,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out
-        if: needs.scope.outputs.full == 'true'
+        if: contains(fromJSON(needs.scope.outputs.examples), matrix.example)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
-        if: needs.scope.outputs.full == 'true'
+        if: contains(fromJSON(needs.scope.outputs.examples), matrix.example)
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/${{ matrix.example }}/go.mod
@@ -130,36 +109,35 @@ jobs:
             examples/${{ matrix.example }}/go.sum
             go.sum
       - name: Test on macOS
-        if: needs.scope.outputs.full == 'true'
+        if: contains(fromJSON(needs.scope.outputs.examples), matrix.example)
         working-directory: examples/${{ matrix.example }}
         run: go tool nsgo test ./...
       - name: Check iOS targets
-        if: needs.scope.outputs.full == 'true'
+        if: contains(fromJSON(needs.scope.outputs.examples), matrix.example)
         working-directory: examples/${{ matrix.example }}
         run: go tool nsgo check -target ios,ios_simulator
 
   windows:
     name: Test ${{ matrix.example }} (Windows)
-    needs: [example-list, scope]
+    needs: scope
+    if: needs.scope.outputs.examples != '[]'
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.example-list.outputs.matrix) }}
+      matrix:
+        example: ${{ fromJSON(needs.scope.outputs.examples) }}
     runs-on: depot-windows-2025-4
     timeout-minutes: 25
     steps:
       - name: Check out
-        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Keep embedded YAML fixtures in repository line-ending form
-        if: needs.scope.outputs.full == 'true'
         shell: pwsh
         run: |
           git config core.autocrlf false
           git checkout --force HEAD
       - name: Set up Go
-        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/${{ matrix.example }}/go.mod
@@ -168,23 +146,22 @@ jobs:
             examples/${{ matrix.example }}/go.sum
             go.sum
       - name: Test on Windows
-        if: needs.scope.outputs.full == 'true'
         working-directory: examples/${{ matrix.example }}
         run: go tool nsgo test ./...
 
+  # The selection is sorted JSON, so the comparisons below spell out every selection that holds only Cave Run and the tutorial, which the apple job checks.
   examples-ios:
     name: Check the other examples (iOS)
     needs: scope
+    if: needs.scope.outputs.examples != '[]' && needs.scope.outputs.examples != '["caverun"]' && needs.scope.outputs.examples != '["tutorial"]' && needs.scope.outputs.examples != '["caverun","tutorial"]'
     runs-on: depot-macos-15
     timeout-minutes: 20
     steps:
       - name: Check out
-        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
-        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -193,31 +170,31 @@ jobs:
             examples/*/go.sum
             go.sum
       - name: Check iOS targets
-        if: needs.scope.outputs.full == 'true'
+        env:
+          EXAMPLES: ${{ needs.scope.outputs.examples }}
         run: |
-          for mod in examples/*/go.mod; do
-            dir="${mod%/go.mod}"
-            case "${dir#examples/}" in
+          set -euo pipefail
+          for example in $(jq -r '.[]' <<<"$EXAMPLES"); do
+            case "$example" in
               caverun|tutorial) continue ;;
             esac
-            echo "::group::${dir}"
-            (cd "$dir" && go tool nsgo check -target ios,ios_simulator)
+            echo "::group::examples/${example}"
+            (cd "examples/$example" && go tool nsgo check -target ios,ios_simulator)
             echo "::endgroup::"
           done
 
   caverun-release:
     name: Check the examples and build web (Cave Run)
     needs: scope
+    if: needs.scope.outputs.examples != '[]'
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 20
     steps:
       - name: Check out
-        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
-        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/caverun/go.mod
@@ -225,17 +202,17 @@ jobs:
           cache-dependency-path: |
             examples/caverun/go.sum
             go.sum
+      # Checks every example: the job runs whenever one is selected, and Cave Run is selected whenever the game command changes, so the check runs whenever an example's data or the checker can have changed.
       - name: Check the examples' scenes, maps and atlases
-        if: needs.scope.outputs.full == 'true'
         run: go run ./cmd/game check examples
       # Built through game release, so that its go -C <dir> tool nsgo build runs against a real game module.
       - name: Build Cave Run web bundle with game release
-        if: needs.scope.outputs.full == 'true'
+        if: contains(fromJSON(needs.scope.outputs.examples), 'caverun')
         run: |
           go run ./cmd/game release -target web -output examples/caverun/dist examples/caverun
           test -f examples/caverun/dist/releases/cave-run-0.1.0-web.zip
       - name: Upload Cave Run web artifact
-        if: needs.scope.outputs.full == 'true'
+        if: contains(fromJSON(needs.scope.outputs.examples), 'caverun')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: caverun-web
@@ -245,16 +222,15 @@ jobs:
   caverun-mod-kit:
     name: Build and verify Cave Run mod kit
     needs: scope
+    if: contains(fromJSON(needs.scope.outputs.examples), 'caverun')
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 15
     steps:
       - name: Check out
-        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
-        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/caverun/go.mod
@@ -263,7 +239,6 @@ jobs:
             examples/caverun/go.sum
             go.sum
       - name: Build Cave Run mod kit and verify its sample mod
-        if: needs.scope.outputs.full == 'true'
         run: |
           set -euo pipefail
           go build -o "$RUNNER_TEMP/game" ./cmd/game
@@ -274,7 +249,6 @@ jobs:
           "$RUNNER_TEMP/game" mod pack -out "$RUNNER_TEMP/caverun-sample-mod.zip" "$kit/sample-mod"
           test -f "$RUNNER_TEMP/caverun-sample-mod.zip"
       - name: Upload Cave Run mod kit artifact
-        if: needs.scope.outputs.full == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: caverun-mod-kit
@@ -285,17 +259,15 @@ jobs:
     name: Build Steam desktop depots (Cave Run)
     needs: scope
     # Runs on main and on manual runs only, to keep pull requests off Depot's few macOS runners; the required job below accepts its skip on a pull request.
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && contains(fromJSON(needs.scope.outputs.examples), 'caverun')
     runs-on: depot-macos-15
     timeout-minutes: 25
     steps:
       - name: Check out
-        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
-        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/caverun/go.mod
@@ -305,7 +277,6 @@ jobs:
             go.sum
       # Exercises the Steam depot build command documented in docs/en/steam.md without uploading to SteamPipe.
       - name: Build Cave Run Steam desktop depots with game release
-        if: needs.scope.outputs.full == 'true'
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/caverun-steam"
@@ -321,16 +292,15 @@ jobs:
   tutorial-web:
     name: Build web (tutorial)
     needs: scope
+    if: contains(fromJSON(needs.scope.outputs.examples), 'tutorial')
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 20
     steps:
       - name: Check out
-        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
-        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/tutorial/go.mod
@@ -339,14 +309,12 @@ jobs:
             examples/tutorial/go.sum
             go.sum
       - name: Build every chapter for the web
-        if: needs.scope.outputs.full == 'true'
         working-directory: examples/tutorial
         run: |
           for chapter in ch*/; do
             GOFLAGS=-tags=release go tool nsgo build -target web -output "$GITHUB_WORKSPACE/dist/tutorial/${chapter%/}" "./${chapter%/}"
           done
       - name: Upload the finished game's web artifact
-        if: needs.scope.outputs.full == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: starcatcher-web
@@ -356,16 +324,15 @@ jobs:
   release-build-tag:
     name: Verify release build tag strips debug code
     needs: scope
+    if: contains(fromJSON(needs.scope.outputs.examples), 'fieldmedic')
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 20
     steps:
       - name: Check out
-        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
-        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/fieldmedic/go.mod
@@ -374,14 +341,12 @@ jobs:
             examples/fieldmedic/go.sum
             go.sum
       - name: Make NSGo's pinned downloads ready
-        if: needs.scope.outputs.full == 'true'
         uses: ./.github/actions/nsgo-downloads
         with:
           files: appimage-runtime
           go-mod: examples/fieldmedic/go.mod
       # Builds an example that imports pkg/tooling/gamedebug for the host desktop target via game release, verifying both GOFLAGS=-tags=release propagation and pkg/tooling/gamedebug's release stub.
       - name: Build Field Medic for the host desktop target with game release
-        if: needs.scope.outputs.full == 'true'
         run: |
           set -euo pipefail
           arch=$(go env GOARCH)
@@ -396,7 +361,6 @@ jobs:
           test -f "$bin"
           go version -m "$bin" | grep -E '^\s*build\s+-tags=(.*,)?release(,|$)'
       - name: Verify pkg/tooling/gamedebug and tooling release stubs under -tags release
-        if: needs.scope.outputs.full == 'true'
         run: |
           set -euo pipefail
           for pkg in ./pkg/tooling/gamedebug ./pkg/tooling/hotreload ./pkg/tooling/devstate; do
@@ -409,16 +373,15 @@ jobs:
   netarena-loadtest:
     name: Load-test NetArena (16 clients over WebSocket and UDP)
     needs: scope
+    if: contains(fromJSON(needs.scope.outputs.examples), 'netarena')
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 15
     steps:
       - name: Check out
-        if: needs.scope.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
-        if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: examples/netarena/go.mod
@@ -427,7 +390,6 @@ jobs:
             examples/netarena/go.sum
             go.sum
       - name: Run 16-client WebSocket and UDP load tests against netarena server
-        if: needs.scope.outputs.full == 'true'
         run: |
           set -euo pipefail
           go build -o "$RUNNER_TEMP/game" ./cmd/game
@@ -481,7 +443,7 @@ jobs:
   mobile-smoke-ios:
     name: Smoke-run examples (iOS simulator)
     needs: scope
-    if: needs.scope.outputs.mobile_smoke == 'true'
+    if: needs.scope.outputs.mobile_smoke == 'true' && (contains(fromJSON(needs.scope.outputs.examples), 'caverun') || contains(fromJSON(needs.scope.outputs.examples), 'tutorial'))
     runs-on: depot-macos-15
     timeout-minutes: 30
     steps:
@@ -558,7 +520,7 @@ jobs:
   mobile-smoke-android:
     name: Smoke-run examples (Android emulator)
     needs: scope
-    if: needs.scope.outputs.mobile_smoke == 'true'
+    if: needs.scope.outputs.mobile_smoke == 'true' && (contains(fromJSON(needs.scope.outputs.examples), 'caverun') || contains(fromJSON(needs.scope.outputs.examples), 'tutorial'))
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 35
     env:
@@ -794,43 +756,31 @@ jobs:
           fi
           adb kill-server || true
 
-  # The one check to require for this workflow: it fails unless the classifier and every lane above passed, so branch protection needs only this check. A superseded run must stay cancelled instead of turning its required check into a misleading failure.
+  # The one check to require for this workflow: it fails unless the classifier passed and every lane above passed or was skipped, so branch protection needs only this check. With the classifier passed, a lane is skipped only when the change selects none of its examples. A superseded run must stay cancelled instead of turning its required check into a misleading failure.
   required:
     name: Examples Required CI
     if: ${{ always() && !cancelled() }}
-    needs: [scope, example-list, examples, apple, windows, examples-ios, caverun-release, caverun-mod-kit, caverun-steam-depots, tutorial-web, release-build-tag, netarena-loadtest, mobile-smoke-ios, mobile-smoke-android]
+    needs: [scope, examples, apple, windows, examples-ios, caverun-release, caverun-mod-kit, caverun-steam-depots, tutorial-web, release-build-tag, netarena-loadtest, mobile-smoke-ios, mobile-smoke-android]
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require every lane to pass
+      - name: Require every lane to pass or be skipped
         env:
           NEEDS: ${{ toJson(needs) }}
-          MOBILE_SMOKE: ${{ needs.scope.outputs.mobile_smoke }}
-          EVENT: ${{ github.event_name }}
+          EXAMPLES: ${{ needs.scope.outputs.examples }}
         run: |
-          # Every lane this workflow carries must have succeeded; only the mobile smoke lanes may skip when the classifier sets mobile_smoke=false, and the main-only macOS lanes on a pull request.
+          echo "examples=$EXAMPLES"
           failed=0
           while IFS= read -r lane; do
             name="${lane%%=*}"
             result="${lane#*=}"
             echo "$lane"
             case "$name" in
-              mobile-smoke-ios|mobile-smoke-android)
-                if [ "$MOBILE_SMOKE" = true ]; then
-                  [ "$result" = success ] || failed=1
-                else
-                  [ "$result" = success ] || [ "$result" = skipped ] || failed=1
-                fi
-                ;;
-              caverun-steam-depots)
-                if [ "$EVENT" = pull_request ]; then
-                  [ "$result" = success ] || [ "$result" = skipped ] || failed=1
-                else
-                  [ "$result" = success ] || failed=1
-                fi
+              scope)
+                [ "$result" = success ] || failed=1
                 ;;
               *)
-                [ "$result" = success ] || failed=1
+                [ "$result" = success ] || [ "$result" = skipped ] || failed=1
                 ;;
             esac
           done < <(jq -r 'to_entries[] | "\(.key)=\(.value.result)"' <<<"$NEEDS")

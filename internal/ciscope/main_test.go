@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,6 +114,98 @@ func TestScopeReadsTheBaseCopy(t *testing.T) {
 		}
 		if got != want {
 			t.Errorf("%s: scope = %+v, want %+v", branch, got, want)
+		}
+	}
+}
+
+func TestSelectExamples(t *testing.T) {
+	names := []string{"caverun", "netarena", "tutorial"}
+	l := layout{
+		goDirs:  map[string]bool{".": true, "pkg/audio": true, "pkg/online/netplay": true, "pkg/render3d": true, "pkg/render3d/testdata/helmet": true, "tools/changelog": true, "template/rpg2d": true, "cmd/game": true},
+		modDirs: map[string]bool{".": true, "tools": true, "template": true, "website": true, "pkg/render3d/testdata/helmet": true},
+		deps: map[string]map[string]bool{
+			"caverun":  {".": true, "pkg/audio": true, "pkg/render3d": true, "cmd/game": true},
+			"netarena": {".": true, "pkg/online/netplay": true},
+			"tutorial": {".": true, "pkg/audio": true, "template/rpg2d": true},
+		},
+	}
+	cases := []struct {
+		name  string
+		paths []string
+		want  []string
+		graph bool // whether the selection needs the package graph
+	}{
+		{"docs only", []string{"docs/en/editor.md", "docs/zh/editor.md", ".agents/notes/x.md"}, []string{}, false},
+		{"release", []string{"CHANGELOG.md", "changelog.d/a.md", "changelog.d/b.md"}, []string{}, false},
+		{"format reference", []string{"docs/en/formats.md"}, []string{}, false},
+		{"docs command", []string{"README.md"}, []string{}, false},
+		{"example code", []string{"examples/netarena/server.go"}, []string{"netarena"}, false},
+		{"example asset", []string{"examples/tutorial/ch01/assets/star.png"}, []string{"tutorial"}, false},
+		{"two examples", []string{"examples/tutorial/go.mod", "examples/caverun/README.md"}, []string{"caverun", "tutorial"}, false},
+		{"not an example module", []string{"examples/features/day-night/scene.yaml"}, names, false},
+		{"examples readme", []string{"examples/README.md"}, names, false},
+		{"root module", []string{"go.mod"}, names, false},
+		{"root sum", []string{"go.sum"}, names, false},
+		{"workspace", []string{"go.work"}, names, false},
+		{"examples workflow", []string{".github/workflows/examples.yml"}, names, false},
+		{"composite action", []string{".github/actions/nsgo-downloads/action.yml"}, names, false},
+		{"other workflow", []string{".github/workflows/test.yml"}, []string{}, false},
+		{"classifier", []string{"internal/ciscope/examples.go"}, names, false},
+		{"root package", []string{"pkg/online/netplay/conn.go"}, []string{"netarena"}, true},
+		{"shared package", []string{"pkg/audio/mixer.go"}, []string{"caverun", "tutorial"}, true},
+		{"embedded file", []string{"pkg/render3d/shaders/pbr.wgsl"}, []string{"caverun"}, true},
+		{"testdata module", []string{"pkg/render3d/testdata/helmet/main.go"}, []string{"caverun"}, true},
+		{"file the layout cannot place", []string{"pkg/brandnew/x.go"}, names, true},
+		{"root package file", []string{"loop.go"}, names, true},
+		{"root dotfile", []string{".gitattributes"}, names, true},
+		{"game command", []string{"cmd/game/main.go"}, []string{"caverun"}, true},
+		{"unused module", []string{"tools/changelog/main.go", "tools/go.mod", "website/src/app.ts"}, []string{}, true},
+		{"used module", []string{"template/go.sum"}, []string{"tutorial"}, true},
+		{"docs and code", []string{"CHANGELOG.md", "pkg/online/netplay/conn.go"}, []string{"netarena"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			loaded := false
+			got, err := selectExamples(tc.paths, names, func() (layout, error) {
+				loaded = true
+				return l, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("selectExamples(%q) = %q, want %q", tc.paths, got, tc.want)
+			}
+			if loaded != tc.graph && !slices.Equal(tc.want, names) {
+				t.Errorf("selectExamples(%q) loaded the package graph: %t, want %t", tc.paths, loaded, tc.graph)
+			}
+		})
+	}
+}
+
+// TestSelectExamplesLoadError keeps a package graph that fails to load from selecting fewer examples; main runs every example on the error.
+func TestSelectExamplesLoadError(t *testing.T) {
+	_, err := selectExamples([]string{"pkg/audio/mixer.go"}, []string{"caverun"}, func() (layout, error) { return layout{}, errors.New("go list failed") })
+	if err == nil {
+		t.Fatal("selectExamples succeeded without its package graph")
+	}
+}
+
+// TestExampleExtraRootsExist keeps exampleExtraRoots naming example modules and package directories that exist, since go list would otherwise fail on every pull request that needs the package graph.
+func TestExampleExtraRootsExist(t *testing.T) {
+	t.Chdir("../..")
+	names, err := exampleModules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, dirs := range exampleExtraRoots {
+		if !slices.Contains(names, name) {
+			t.Errorf("exampleExtraRoots names %s, which is not a module under examples/", name)
+		}
+		for _, d := range dirs {
+			if m, _ := filepath.Glob(filepath.Join(d, "*.go")); len(m) == 0 {
+				t.Errorf("exampleExtraRoots[%s] names %s, which holds no Go package", name, d)
+			}
 		}
 	}
 }

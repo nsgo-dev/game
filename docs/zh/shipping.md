@@ -178,7 +178,7 @@ go tool nsgo check -target macos,windows,linux,web,ios,android
 (cd examples/tutorial/ch09-ship && go tool nsgo test -target android -device <avd-or-serial> -run Smoke ./)
 ```
 
-在 CI 中，`.github/workflows/examples.yml` 会在推送到 `main`、`workflow_dispatch` 以及修改了 `examples/`、`pkg/input/`、`pkg/render*` 或 `.github/workflows/examples.yml` 的拉取请求上运行两个专用任务：
+在 CI 中，`.github/workflows/examples.yml` 会在推送到 `main`、`workflow_dispatch` 以及修改了 `examples/`、`pkg/input/`、`pkg/render*` 或 `.github/workflows/examples.yml` 且可能影响 Cave Run 或教程的拉取请求上运行两个专用任务：
 
 - **`mobile-smoke-ios`**（`depot-macos-15`）：创建并启动全新的 iPhone 模拟器（`xcrun simctl bootstatus -b`），在 `examples/caverun` 和 `examples/tutorial/ch09-ship` 中执行 `go tool nsgo test -target ios_simulator -run Smoke ./`，将 `.nsgo/test/screenshots` 作为 `mobile-smoke-ios-screenshots` 产物上传，并在 `if: always()` 步骤中关闭并删除该模拟器。
 - **`mobile-smoke-android`**（`depot-ubuntu-24.04-4`）：恢复缓存的 x86_64 Android API 30（`default`）AVD 与 NDK，检测到 `/dev/kvm` 时启用 KVM（否则回退为 `-accel off`），预热 `android_x64` Go 构建缓存，以 `-gpu swiftshader_indirect` 启动无头模拟器，在两个示例目录中执行 `go tool nsgo test -target android -device <avd> -run Smoke ./`，上传 `mobile-smoke-android-screenshots` 产物，并在 `if: always()` 步骤中关闭模拟器。由于 CI 模拟器使用 SwiftShader 软件渲染，发布前仍应在 Android 真机上复核最终的 GPU 着色器与帧率表现。
