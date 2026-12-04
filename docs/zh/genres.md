@@ -44,7 +44,7 @@
 
 ## 合成、农场与生活模拟
 
-目前没有专用模板。组合 [`datatable`](datatable.md)、[`dialogue`](dialogue.md)、[`inventory`](inventory.md)、[`quest`](quest.md)、[`worldmap`](worldmap.md)、[`save`](save.md) 和 [`gameui`](gameui.md)，俯视视角可从 [rpg2d](template-rpg2d.md) 开始。
+农场与生活模拟从 [farm2d](template-farm2d.md) 开始：用 [`gametime`](gametime.md) 实现带季节的昼夜时钟，用 [`farming`](farming.md) 实现作物，用 [`inventory`](inventory.md) 管理工具、种子和配方，另有村民日程和每天早上的存档。合成游戏目前没有专用模板。组合 [`datatable`](datatable.md)、[`dialogue`](dialogue.md)、[`inventory`](inventory.md)、[`quest`](quest.md)、[`worldmap`](worldmap.md)、[`save`](save.md) 和 [`gameui`](gameui.md)，俯视视角可从 [rpg2d](template-rpg2d.md) 开始。
 
 ## 生存与制作
 

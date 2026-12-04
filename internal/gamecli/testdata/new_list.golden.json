@@ -153,6 +153,47 @@
   },
   {
     "version": 1,
+    "id": "farm2d",
+    "title": {
+      "en": "Thistle Acre",
+      "zh": "蓟花农场"
+    },
+    "summary": {
+      "en": "A farming and life sim: a day clock and seasons, crops that grow on watered days, tools, a shop with opening hours, a villager with a schedule, crafting and nightly shipping",
+      "zh": "农场与生活模拟：昼夜时钟与季节、浇水才会生长的作物、工具、按营业时间开门的商店、按日程行动的村民、制作与每晚出货结算"
+    },
+    "genre": "farming",
+    "dimension": "2d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch",
+      "mouse"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Walk with the arrow keys, WASD, the left stick or the touch stick; use the held item on the tile you face with Space, Enter, the south button, the touch A button or a tap on that tile; switch items with Q and E or the shoulder buttons.",
+      "zh": "用方向键、WASD、左摇杆或触屏摇杆行走；用空格键、回车键、手柄南键、触屏 A 键或轻触面前的格子对面前的格子使用手中的物品；用 Q 和 E 键或肩键切换物品。"
+    },
+    "tags": [
+      "farming",
+      "life-sim",
+      "crafting",
+      "schedule"
+    ]
+  },
+  {
+    "version": 1,
     "id": "fighting2d",
     "title": {
       "en": "Fighting Game",

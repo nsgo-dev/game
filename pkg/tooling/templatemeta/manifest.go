@@ -35,7 +35,7 @@ const File = "template.yaml"
 const fixManifest = "write template.yaml as docs/en/templates.md describes"
 
 // Genres are the values a manifest's genre takes.
-var Genres = []string{"action", "arcade", "card", "co-op", "fighting", "fps", "idle", "platformer", "puzzle", "racing", "rhythm", "roguelike", "rpg", "rts", "shmup", "starter", "tower-defense", "visual-novel"}
+var Genres = []string{"action", "arcade", "card", "co-op", "farming", "fighting", "fps", "idle", "platformer", "puzzle", "racing", "rhythm", "roguelike", "rpg", "rts", "shmup", "starter", "tower-defense", "visual-novel"}
 
 // Dimensions are the values a manifest's dimension takes.
 var Dimensions = []string{"2d", "3d"}
@@ -69,7 +69,7 @@ type Manifest struct {
 	// Summary is the one-line description per locale code that game new -list prints and the Start Screen shows; en is required.
 	Summary map[string]string `yaml:"summary" json:"summary" schema:"required"`
 	// Genre is one of Genres.
-	Genre string `yaml:"genre" json:"genre" schema:"required,enum=action|arcade|card|co-op|fighting|fps|idle|platformer|puzzle|racing|rhythm|roguelike|rpg|rts|shmup|starter|tower-defense|visual-novel"`
+	Genre string `yaml:"genre" json:"genre" schema:"required,enum=action|arcade|card|co-op|farming|fighting|fps|idle|platformer|puzzle|racing|rhythm|roguelike|rpg|rts|shmup|starter|tower-defense|visual-novel"`
 	// Dimension is 2d or 3d.
 	Dimension string `yaml:"dimension" json:"dimension" schema:"required,enum=2d|3d"`
 	// Orientation is the screen orientation the game is laid out for: landscape, portrait or any.

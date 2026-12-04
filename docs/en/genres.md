@@ -44,7 +44,7 @@ Start with [idle](template-idle.md). Combine [`stats`](stats.md), [`save`](save.
 
 ## Merge, farming and life sim
 
-There is no dedicated template yet. Combine [`datatable`](datatable.md), [`dialogue`](dialogue.md), [`inventory`](inventory.md), [`quest`](quest.md), [`worldmap`](worldmap.md), [`save`](save.md) and [`gameui`](gameui.md), starting from [rpg2d](template-rpg2d.md) when a top-down view fits.
+Start a farming or life sim with [farm2d](template-farm2d.md): a day clock with seasons through [`gametime`](gametime.md), crops through [`farming`](farming.md), tools, seeds and recipes through [`inventory`](inventory.md), villager schedules and a save every morning. A merge game has no dedicated template yet. Combine [`datatable`](datatable.md), [`dialogue`](dialogue.md), [`inventory`](inventory.md), [`quest`](quest.md), [`worldmap`](worldmap.md), [`save`](save.md) and [`gameui`](gameui.md), starting from [rpg2d](template-rpg2d.md) when a top-down view fits.
 
 ## Survival and crafting
 

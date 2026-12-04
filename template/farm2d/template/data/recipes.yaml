@@ -1,0 +1,8 @@
+version: 1
+recipes:
+  - id: garden-salad
+    inputs: [{item: turnip, count: 2}, {item: potato, count: 1}]
+    outputs: [{item: salad, count: 1}]
+  - id: turnip-pickles
+    inputs: [{item: turnip, count: 3}]
+    outputs: [{item: pickles, count: 1}]

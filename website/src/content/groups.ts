@@ -23,6 +23,7 @@ const SIDEBAR_GROUPS: readonly { key: Exclude<GroupKey, 'other'>; slugs: readonl
       'template-fighting2d',
       'template-cards2d',
       'template-coop2d',
+      'template-farm2d',
       'template-idle',
       'template-match3',
       'template-rts2d',

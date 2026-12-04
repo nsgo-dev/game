@@ -1,0 +1,68 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/inventory.v1.json
+version: 1
+items:
+  - id: hoe
+    name: Hoe
+    description: Breaks soil for planting.
+    tags: [tool]
+  - id: watering-can
+    name: Watering Can
+    description: Waters tilled soil; refill it at the pond.
+    tags: [tool]
+    stats:
+      capacity: 20
+  - id: sickle
+    name: Sickle
+    description: Harvests ripe crops and clears withered ones.
+    tags: [tool]
+  - id: turnip-seeds
+    name: Turnip Seeds
+    description: Spring. Ripe after 3 watered days.
+    maxStack: 99
+    tags: [seed]
+    stats:
+      price: 20
+  - id: potato-seeds
+    name: Potato Seeds
+    description: Spring. Ripe after 6 watered days.
+    maxStack: 99
+    tags: [seed]
+    stats:
+      price: 40
+  - id: melon-seeds
+    name: Melon Seeds
+    description: Summer. Ripe after 8 watered days.
+    maxStack: 99
+    tags: [seed]
+    stats:
+      price: 80
+  - id: turnip
+    name: Turnip
+    maxStack: 99
+    tags: [crop]
+    stats:
+      sell: 35
+  - id: potato
+    name: Potato
+    maxStack: 99
+    tags: [crop]
+    stats:
+      sell: 80
+  - id: melon
+    name: Melon
+    maxStack: 99
+    tags: [crop]
+    stats:
+      sell: 250
+  - id: salad
+    name: Garden Salad
+    maxStack: 99
+    tags: [dish]
+    stats:
+      sell: 220
+  - id: pickles
+    name: Turnip Pickles
+    maxStack: 99
+    tags: [dish]
+    stats:
+      sell: 150

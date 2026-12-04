@@ -1,0 +1,29 @@
+version: 1
+people:
+  - id: mira
+    name: Mira
+    shop:
+      opens: "09:00"
+      closes: "17:00"
+      sells: [turnip-seeds, potato-seeds, melon-seeds]
+    schedule:
+      - at: "06:00"
+        cell: [21, 2]
+      - at: "08:30"
+        cell: [23, 3]
+      - at: "17:00"
+        cell: [26, 2]
+  - id: ollie
+    name: Ollie
+    gifts:
+      loved: [melon, salad]
+      liked: [turnip, potato]
+    schedule:
+      - at: "06:00"
+        cell: [22, 12]
+      - at: "09:00"
+        cell: [24, 7]
+      - at: "13:00"
+        cell: [15, 9]
+      - at: "18:00"
+        cell: [22, 12]

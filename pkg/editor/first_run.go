@@ -2272,7 +2272,8 @@ func pickTemplateForIdea(idea string, tmpls []ProjectTemplate, selected string) 
 		words    []string
 	}{
 		{"platformer2d", "2D platformer", []string{"platformer", "dungeon", "jump", "knight", "slime", "coin", "lever"}},
-		{"rpg2d", "2D RPG", []string{"rpg", "town", "quest", "dialogue", "farming", "mushroom", "cave", "trade"}},
+		{"farm2d", "Farming sim", []string{"farm", "crop", "harvest"}},
+		{"rpg2d", "2D RPG", []string{"rpg", "town", "quest", "dialogue", "mushroom", "cave", "trade"}},
 		{"racing3d", "3D racer", []string{"racing", "racer", "kart", "car", "lap", "track"}},
 		{"fps3d", "First-person shooter", []string{"fps", "first-person", "shooter"}},
 		{"action3d", "3D action adventure", []string{"3d", "courtyard", "orbit"}},

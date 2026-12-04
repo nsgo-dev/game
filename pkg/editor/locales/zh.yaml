@@ -4766,6 +4766,7 @@ strings:
   startScreen.filterGenre.arcade: 街机
   startScreen.filterGenre.card: 纸牌
   startScreen.filterGenre.co-op: 协作
+  startScreen.filterGenre.farming: 农场
   startScreen.filterGenre.fighting: 格斗
   startScreen.filterGenre.fps: FPS
   startScreen.filterGenre.idle: 放置

@@ -4766,6 +4766,7 @@ strings:
   startScreen.filterGenre.arcade: Arcade
   startScreen.filterGenre.card: Card
   startScreen.filterGenre.co-op: Co-op
+  startScreen.filterGenre.farming: Farming
   startScreen.filterGenre.fighting: Fighting
   startScreen.filterGenre.fps: FPS
   startScreen.filterGenre.idle: Idle

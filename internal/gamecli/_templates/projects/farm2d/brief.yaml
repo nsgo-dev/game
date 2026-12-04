@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
+version: 1
+basis: assumption
+pitch: 'A farming and life sim: till, plant and water a field through a 28-day season, sleep to grow the crops, ship the harvest for coins each night, buy seeds at a shop with opening hours and befriend a villager who keeps a daily schedule'
+genre: [farming sim, life sim]
+platforms: [desktop, web, mobile]
+artDirection: Placeholder art that is easy to replace with the game's own.
+toneAndAudio: Calm, readable feedback for every action, with room for the game's own sound direction.
+feel:
+  basis: assumption
+  summary: A day is short enough to finish a chore loop in a few minutes, and every night shows what the day earned.

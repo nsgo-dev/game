@@ -50,6 +50,7 @@ var defaultTemplateTitles = map[string]bool{
 	"spark slide":      true,
 	"relay yard":       true,
 	"hollowbrook":      true,
+	"thistle acre":     true,
 	"my game":          true,
 	"untitled game":    true,
 }

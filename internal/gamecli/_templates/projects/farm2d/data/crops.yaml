@@ -1,0 +1,23 @@
+version: 1
+crops:
+  - id: turnip
+    name: Turnip
+    seed: turnip-seeds
+    produce: turnip
+    stages: 4
+    daysPerStage: 1
+    seasons: [spring]
+  - id: potato
+    name: Potato
+    seed: potato-seeds
+    produce: potato
+    stages: 4
+    daysPerStage: 2
+    seasons: [spring]
+  - id: melon
+    name: Melon
+    seed: melon-seeds
+    produce: melon
+    stages: 5
+    daysPerStage: 2
+    seasons: [summer]
