@@ -1,6 +1,6 @@
 package particles
 
-// The compute modules behind [GPUEmitter3D]: clear_particles zeroes every slot, simulate ages and integrates live slots, spawn scatters the particles the CPU emitted into their slots, and pack writes one [ParticleInstanceStride] instance per slot, zero-sized for dead slots, in the layout [ParticleVertexLayouts] reads. Their arithmetic mirrors Emitter3D.step and Emitter3D.AppendInstances operation for operation, so the two simulators agree within float rounding.
+// The compute modules behind [GPUEmitter3D]: clear_particles zeroes every slot, simulate ages and integrates live slots, spawn scatters the particles the CPU emitted into their slots, sort_keys and sort_step order the slots back to front for alpha-blended effects, and pack writes one [ParticleInstanceStride] instance per slot, zero-sized for dead slots, in the layout [ParticleVertexLayouts] reads. Their arithmetic mirrors Emitter3D.step and Emitter3D.AppendInstances operation for operation, so the two simulators agree within float rounding.
 //
 // Each entry point is its own module, gpuSimCommonWGSL followed by the entry, because NSGo's WGSL compiler lowers only a module's first @compute entry point (nsgo v0.4.1, internal/shader/wgsl/pipeline.go), so a pipeline naming any later entry runs the first.
 
@@ -22,6 +22,9 @@ const gpuSimCommonWGSL = `struct Params {
 	rot_y: vec4<f32>,
 	rot_z: vec4<f32>,
 	origin: vec4<f32>,
+	sort: vec4<u32>,
+	cam_pos: vec4<f32>,
+	cam_fwd: vec4<f32>,
 }
 
 struct Particle {
@@ -42,6 +45,7 @@ struct Spawn {
 @group(0) @binding(2) var<storage, read_write> instances: array<u32>;
 @group(0) @binding(3) var<storage, read> spawns: array<Spawn>;
 @group(0) @binding(4) var<storage, read> stops: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> keys: array<vec2<u32>>;
 
 fn clamp01(v: f32) -> f32 {
 	if (!(v > 0.0)) {
@@ -140,6 +144,17 @@ fn desaturate_red(c: vec4<f32>) -> vec4<f32> {
 fn rotate_local(v: vec3<f32>) -> vec3<f32> {
 	return params.rot_x.xyz * v.x + params.rot_y.xyz * v.y + params.rot_z.xyz * v.z;
 }
+
+fn world_pos(p: Particle) -> vec3<f32> {
+	var pos = p.pos_age.xyz;
+	if (params.flags.x != 0u) {
+		if (params.flags.y != 0u) {
+			pos = rotate_local(pos);
+		}
+		pos = pos + params.origin.xyz;
+	}
+	return pos;
+}
 `
 
 const gpuSimClearWGSL = `@compute @workgroup_size(64)
@@ -201,6 +216,68 @@ fn spawn(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 `
 
+// gpuSimSortKeysWGSL writes one (key, slot) pair per entry of the padded sort range: live slots key on their depth along the camera's forward axis so that ascending keys run back to front, as Emitter3D.SortByDepth's float32SortKeyDesc does, and dead slots and padding take the largest key so they sort last.
+//
+// It complements bits with an XOR against all ones rather than the ~ operator, because NSGo's software renderer does not evaluate ~ (shaderir.ComplementOp falls through the unary switch in internal/driver/gpu_software.go and yields zero, nsgo v0.4.1), which would key every live particle 0 under nsgotest.
+const gpuSimSortKeysWGSL = `fn depth_key_desc(d: f32) -> u32 {
+	if (d != d) {
+		return 0xffffffffu;
+	}
+	var u = bitcast<u32>(d);
+	if ((u >> 31u) != 0u) {
+		u = u ^ 0xffffffffu;
+	} else {
+		u = u ^ 0x80000000u;
+	}
+	return u ^ 0xffffffffu;
+}
+
+@compute @workgroup_size(64)
+fn sort_keys(@builtin(global_invocation_id) gid: vec3<u32>) {
+	let i = gid.x;
+	if (i >= params.sort.x) {
+		return;
+	}
+	var key = 0xffffffffu;
+	if (i < params.counts.x) {
+		let p = particles[i];
+		if (p.vel_life.w > 0.0) {
+			key = depth_key_desc(dot(world_pos(p) - params.cam_pos.xyz, params.cam_fwd.xyz));
+		}
+	}
+	keys[i] = vec2<u32>(key, i);
+}
+`
+
+// gpuSimSortStepWGSL is one compare-and-swap stage (block k, distance j) of a bitonic sort of (key, slot) pairs, ascending by key and then slot, so the order is total and the same on every device. It is a module of its own, with its own bindings, as every stage reads only its (k, j) and the pairs.
+const gpuSimSortStepWGSL = `struct SortStep {
+	v: vec4<u32>,
+}
+
+@group(0) @binding(0) var<uniform> sort_stage: SortStep;
+@group(0) @binding(1) var<storage, read_write> pairs: array<vec2<u32>>;
+
+@compute @workgroup_size(64)
+fn sort_step(@builtin(global_invocation_id) gid: vec3<u32>) {
+	let i = gid.x;
+	if (i >= sort_stage.v.z) {
+		return;
+	}
+	let l = i ^ sort_stage.v.y;
+	if (l <= i) {
+		return;
+	}
+	let a = pairs[i];
+	let b = pairs[l];
+	let a_after = a.x > b.x || (a.x == b.x && a.y > b.y);
+	let ascending = (i & sort_stage.v.x) == 0u;
+	if (a_after == ascending) {
+		pairs[i] = b;
+		pairs[l] = a;
+	}
+}
+`
+
 const gpuSimPackWGSL = `@compute @workgroup_size(64)
 fn pack(@builtin(global_invocation_id) gid: vec3<u32>) {
 	let i = gid.x;
@@ -208,7 +285,11 @@ fn pack(@builtin(global_invocation_id) gid: vec3<u32>) {
 		return;
 	}
 	let base = i * 10u;
-	let p = particles[i];
+	var slot = i;
+	if (params.sort.y != 0u) {
+		slot = keys[i].y;
+	}
+	let p = particles[slot];
 	if (p.vel_life.w <= 0.0) {
 		for (var k = 0u; k < 10u; k = k + 1u) {
 			instances[base + k] = 0u;
@@ -243,13 +324,7 @@ fn pack(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 	let local = params.flags.x != 0u;
 	let local_rot = params.flags.y != 0u;
-	var pos = p.pos_age.xyz;
-	if (local) {
-		if (local_rot) {
-			pos = rotate_local(pos);
-		}
-		pos = pos + params.origin.xyz;
-	}
+	let pos = world_pos(p);
 
 	var sz = size;
 	if (!(sz > 0.0)) {

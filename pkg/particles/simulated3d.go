@@ -118,6 +118,14 @@ func (s *SimulatedEmitter3D) Count() int {
 	return s.cpu.Count()
 }
 
+// DrawnInstances returns the number of instances the next Draw draws: every slot, live or not, on the GPU, whose dead slots are zero-sized, and the particles the last Prepare uploaded on the CPU.
+func (s *SimulatedEmitter3D) DrawnInstances() int {
+	if s.gpuEmit != nil {
+		return s.gpuEmit.Capacity()
+	}
+	return int(s.cpuDraw.Count())
+}
+
 // Active reports whether at least one particle is live.
 func (s *SimulatedEmitter3D) Active() bool { return s.Count() > 0 }
 
@@ -139,10 +147,10 @@ func (s *SimulatedEmitter3D) Reset() {
 	s.cpu.Reset()
 }
 
-// Prepare makes the particles ready to draw facing (camRight, camUp): on the GPU it records the queued simulation into pass, which may then be nil only on the CPU; on the CPU it packs and uploads the live particles, sorted back to front from camPos along camForward unless the blend is additive. Call it every frame the emitter steps, also while it is off screen and Draw is skipped, as the GPU simulator's queue grows until it runs.
+// Prepare makes the particles ready to draw facing (camRight, camUp), sorted back to front from camPos along camForward unless the blend is additive: on the GPU it records the queued simulation and the sort into pass, which may be nil only on the CPU; on the CPU it sorts, packs and uploads the live particles. Call it every frame the emitter steps, also while it is off screen and Draw is skipped, as the GPU simulator's queue grows until it runs.
 func (s *SimulatedEmitter3D) Prepare(pass *gpu.ComputePass, camPos, camForward, camRight, camUp math3d.Vec3) error {
 	if s.gpuEmit != nil {
-		return s.gpuEmit.Simulate(pass, camRight, camUp)
+		return s.gpuEmit.Simulate(pass, camPos, camForward, camRight, camUp)
 	}
 	if s.cpu.Blend != BlendAdditive {
 		s.cpu.SortByDepth(camPos, camForward)

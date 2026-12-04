@@ -311,6 +311,8 @@ func (e *Editor) initPlayBridge(playOverlay *gamedebug.Overlay, playProf *gamede
 				TextureBytes:     rs.TextureBytes,
 				BufferBytes:      rs.BufferBytes,
 				GPUMs:            rs.GPUMs,
+				Particles:        rs.Particles,
+				GPUParticles:     rs.GPUParticles,
 			}
 			if len(rs.Passes) > 0 {
 				out.Passes = make([]gamemcp.PerfPassTime, len(rs.Passes))

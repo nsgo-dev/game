@@ -994,6 +994,8 @@ type PerfRender3DStats struct {
 	BufferBytes      uint64         `json:"buffer_bytes"`
 	GPUMs            float64        `json:"gpu_ms,omitempty"`
 	Passes           []PerfPassTime `json:"passes,omitempty"`
+	Particles        int            `json:"particles,omitempty"`
+	GPUParticles     int            `json:"gpu_particles,omitempty"`
 }
 
 // PerfMemoryGroup summarizes tracked asset memory for one gamedebug.MemoryTracker group.

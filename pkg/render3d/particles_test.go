@@ -1,6 +1,7 @@
 package render3d_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -92,4 +93,68 @@ func abs32(v float32) float32 {
 		return -v
 	}
 	return v
+}
+
+func TestParticleStatsCountsBothSimulators(t *testing.T) {
+	cfg := particles.Emitter3DConfig{
+		Simulation:           particles.SimulationGPU,
+		MaxParticles:         50,
+		FallbackMaxParticles: 10,
+		LifetimeMin:          time.Hour,
+		LifetimeMax:          time.Hour,
+		SizeMin:              1,
+		SizeMax:              1,
+		Seed:                 1639,
+	}
+	gpuDev := gpu.NewSoftwareRenderer(16, 16, gpu.FormatUndefined).Device()
+	cpuDev := gpu.NewSoftwareRendererWithFeatures(16, 16, gpu.FormatUndefined, gpu.Features{StorageBuffers: true}).Device()
+	onGPU, err := particles.NewSimulatedEmitter3D(nil, gpuDev, cfg, particles.SimulatedEmitter3DOptions{})
+	if err != nil {
+		t.Fatalf("GPU emitter: %v", err)
+	}
+	defer onGPU.Close()
+	onCPU, err := particles.NewSimulatedEmitter3D(nil, cpuDev, cfg, particles.SimulatedEmitter3DOptions{})
+	if err != nil {
+		t.Fatalf("CPU fallback: %v", err)
+	}
+	defer onCPU.Close()
+	if !onGPU.OnGPU() || onCPU.OnGPU() {
+		t.Fatalf("OnGPU = %v and %v, want the compute device on the GPU and the other on the CPU", onGPU.OnGPU(), onCPU.OnGPU())
+	}
+
+	if got := render3d.ParticleStats(onCPU); got.TotalDrawCalls != 0 || got.Particles != 0 {
+		t.Fatalf("CPU emitter before Prepare: %+v, want nothing drawn", got)
+	}
+	onGPU.Burst(20)
+	onCPU.Burst(20)
+	if err := onCPU.Prepare(nil, math3d.Vec3{Z: 5}, math3d.Vec3Forward(), math3d.Vec3Right(), math3d.Vec3Up()); err != nil {
+		t.Fatalf("CPU Prepare: %v", err)
+	}
+
+	got := render3d.ParticleStats(onGPU, nil, onCPU)
+	// The CPU fallback holds FallbackMaxParticles; the GPU emitter draws all MaxParticles slots.
+	want := render3d.RenderStats{
+		Particles:        30,
+		GPUParticles:     20,
+		TransparentDraws: 2,
+		TotalDrawCalls:   2,
+		Triangles:        2 * (50 + 10),
+		Vertices:         4 * (50 + 10),
+	}
+	if got.Particles != want.Particles || got.GPUParticles != want.GPUParticles || got.TransparentDraws != want.TransparentDraws ||
+		got.TotalDrawCalls != want.TotalDrawCalls || got.Triangles != want.Triangles || got.Vertices != want.Vertices {
+		t.Fatalf("ParticleStats = %+v, want %+v", got, want)
+	}
+
+	plan := render3d.RenderStats{TotalDrawCalls: 3, OpaqueDraws: 3, Particles: 1, GPUParticles: 1}
+	sum := plan.Add(got)
+	if sum.TotalDrawCalls != 5 || sum.Particles != 31 || sum.GPUParticles != 21 {
+		t.Fatalf("Add = %+v, want 5 draws, 31 particles and 21 on the GPU", sum)
+	}
+	if s := sum.Summary(); !strings.Contains(s, "particles=31 (gpu=21)") {
+		t.Fatalf("Summary() = %q, want particles=31 (gpu=21)", s)
+	}
+	if s := (render3d.RenderStats{}).Summary(); strings.Contains(s, "particles") {
+		t.Fatalf("Summary() without particles = %q, want no particle field", s)
+	}
 }

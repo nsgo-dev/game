@@ -1073,7 +1073,7 @@ sword.Draw(d, basis, cam.ViewProj(), viewportBounds)
 
 ## 渲染统计、GPU 计时与 GPU 预算
 
-`plan.Stats`（`RenderStats`）精确记录裁剪/可见物体数、DrawCall 数、实例化批次数、三角形与顶点数、材质/管线切换次数、显存占用以及可选的逐通道 GPU 执行耗时（`GPUMs` 与 `Passes []PassTime`）。
+`plan.Stats`（`RenderStats`）精确记录裁剪/可见物体数、DrawCall 数、实例化批次数、三角形与顶点数、材质/管线切换次数、显存占用以及可选的逐通道 GPU 执行耗时（`GPUMs` 与 `Passes []PassTime`）。用 `Add` 合并 `ParticleStats(emitters...)`，可计入在渲染计划之外绘制的 3D 粒子（`Particles`，其中在计算着色器中模拟的记入 `GPUParticles`）及其绘制次数、三角形与顶点数（见[粒子](particles.md)）。
 
 使用 `GPUTimer` 在 CPU 帧耗时之外测量每个渲染通道的 GPU 执行时间：
 

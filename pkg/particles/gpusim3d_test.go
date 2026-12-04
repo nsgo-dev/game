@@ -85,7 +85,7 @@ func simulateOnce(t *testing.T, sr *gpu.SoftwareRenderer, g *particles.GPUEmitte
 	dev := sr.Device()
 	enc := dev.BeginEncoder()
 	cp := enc.BeginComputePass()
-	if err := g.Simulate(cp, camRight, camUp); err != nil {
+	if err := g.Simulate(cp, math3d.Vec3{}, math3d.Vec3Forward(), camRight, camUp); err != nil {
 		t.Fatalf("Simulate: %v", err)
 	}
 	cp.End()
@@ -539,5 +539,130 @@ blend: additive
 				t.Fatalf("Count after 50 ms at 100000/s = %d, want %d", sim.Count(), want)
 			}
 		})
+	}
+}
+
+// TestGPUEmitter3DSortsBackToFront runs alpha-blended emitters in world and rotated local space and checks that Simulate packs the live particles first, in the order Emitter3D.SortByDepth gives them, with depth non-increasing along the camera's forward axis and every dead slot after them.
+func TestGPUEmitter3DSortsBackToFront(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  particles.Emitter3DConfig
+	}{
+		{"world", particles.Emitter3DConfig{
+			Position: math3d.Vec3{X: 0.5, Y: -1, Z: 3}, Shape: particles.Sphere(2), Spread: math.Pi,
+			Gravity: math3d.Vec3{Y: -3}, Drag: 0.3,
+		}},
+		{"local-rotated", particles.Emitter3DConfig{
+			Position: math3d.Vec3{X: -1, Z: 2}, Rotation: math3d.QuatFromAxisAngle(math3d.Vec3{X: 1, Y: 1}.Norm(), 0.8),
+			Space: particles.SpaceLocal, Shape: particles.Box(3, 1, 4), Spread: 1.2, Blend: particles.BlendPremultiplied,
+		}},
+	}
+	camPos := math3d.Vec3{X: 2, Y: 1, Z: -6}
+	camFwd := math3d.Vec3{X: -0.2, Y: -0.1, Z: 1}.Norm()
+	camRight := math3d.Vec3{X: 1, Z: 0.2}.Norm()
+	camUp := math3d.Vec3Up()
+	depth := func(in packedInstance) float64 {
+		d := math3d.Vec3{X: in.f[0], Y: in.f[1], Z: in.f[2]}.Sub(camPos).Dot(camFwd)
+		return float64(d)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := tc.cfg
+			cfg.Simulation = particles.SimulationGPU
+			// Not a power of two, so the sort pads past the last slot.
+			cfg.MaxParticles = 100
+			cfg.Rate = 150
+			cfg.LifetimeMin = 200 * time.Millisecond
+			cfg.LifetimeMax = 600 * time.Millisecond
+			cfg.SpeedMin, cfg.SpeedMax = 1, 5
+			cfg.SizeMin, cfg.SizeMax = 0.1, 0.3
+			cfg.Seed = 1639
+
+			sr := gpu.NewSoftwareRenderer(16, 16, gpu.FormatUndefined)
+			g, err := particles.NewGPUEmitter3D(nil, sr.Device(), cfg, particles.GPUEmitter3DOptions{Label: tc.name})
+			if err != nil {
+				t.Fatalf("NewGPUEmitter3D: %v", err)
+			}
+			defer g.Close()
+			if !g.Sorted() {
+				t.Fatal("Sorted() = false for a blend that is not additive")
+			}
+			cpu := particles.NewEmitter3D(cfg)
+			g.Burst(30)
+			cpu.Burst(30)
+			for frame := range 6 {
+				for range 2 {
+					g.Step(50 * time.Millisecond)
+					cpu.Step(50 * time.Millisecond)
+				}
+				enc := sr.Device().BeginEncoder()
+				cp := enc.BeginComputePass()
+				if err := g.Simulate(cp, camPos, camFwd, camRight, camUp); err != nil {
+					t.Fatalf("Simulate: %v", err)
+				}
+				cp.End()
+				sr.Device().Submit(enc.Finish())
+				got := decodeSlots(t, readInstances(t, sr, g), false)
+
+				cpu.SortByDepth(camPos, camFwd)
+				want := decodeSlots(t, cpu.AppendInstances(nil, camRight, camUp), false)
+				if len(want) == 0 {
+					t.Fatalf("frame %d: CPU has no live particles", frame)
+				}
+				var zero packedInstance
+				for i, in := range got {
+					if (i < len(want)) == (in == zero) {
+						t.Fatalf("frame %d: slot %d live = %v, want the %d live particles first and dead slots after", frame, i, in != zero, len(want))
+					}
+				}
+				for i := 1; i < len(want); i++ {
+					if prev, cur := depth(got[i-1]), depth(got[i]); cur > prev+1e-4 {
+						t.Fatalf("frame %d: instance %d depth %v follows %v, want back to front", frame, i, cur, prev)
+					}
+				}
+				for i, w := range want {
+					for k := range 3 {
+						if !closeF(got[i].f[k], w.f[k]) {
+							t.Fatalf("frame %d: instance %d position %v, CPU sorted %v", frame, i, got[i].f[:3], w.f[:3])
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestGPUEmitter3DAdditiveKeepsSlotOrder(t *testing.T) {
+	sr := gpu.NewSoftwareRenderer(16, 16, gpu.FormatUndefined)
+	cfg := particles.Emitter3DConfig{Simulation: particles.SimulationGPU, MaxParticles: 8, Blend: particles.BlendAdditive, LifetimeMin: time.Hour, SizeMin: 1, SizeMax: 1, Spread: math.Pi, SpeedMin: 1, SpeedMax: 1, Seed: 3}
+	g, err := particles.NewGPUEmitter3D(nil, sr.Device(), cfg, particles.GPUEmitter3DOptions{})
+	if err != nil {
+		t.Fatalf("NewGPUEmitter3D: %v", err)
+	}
+	defer g.Close()
+	if g.Sorted() {
+		t.Fatal("Sorted() = true for an additive emitter")
+	}
+	g.Burst(5)
+	g.Step(100 * time.Millisecond)
+	cpu := particles.NewEmitter3D(cfg)
+	cpu.Burst(5)
+	cpu.Step(100 * time.Millisecond)
+	enc := sr.Device().BeginEncoder()
+	cp := enc.BeginComputePass()
+	if err := g.Simulate(cp, math3d.Vec3{Z: -10}, math3d.Vec3Forward(), math3d.Vec3Right(), math3d.Vec3Up()); err != nil {
+		t.Fatalf("Simulate: %v", err)
+	}
+	cp.End()
+	sr.Device().Submit(enc.Finish())
+	got := decodeSlots(t, readInstances(t, sr, g), false)
+	want := decodeSlots(t, cpu.AppendInstances(nil, math3d.Vec3Right(), math3d.Vec3Up()), false)
+	// Slots fill from 0 in spawn order, as the CPU emitter stores its particles, so an unsorted pack matches the CPU's unsorted order.
+	for i, w := range want {
+		for k := range 3 {
+			if !closeF(got[i].f[k], w.f[k]) {
+				t.Fatalf("instance %d position %v, CPU %v", i, got[i].f[:3], w.f[:3])
+			}
+		}
 	}
 }

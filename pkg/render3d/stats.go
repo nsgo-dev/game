@@ -2,8 +2,7 @@ package render3d
 
 import "fmt"
 
-// RenderStats captures per-frame culling, batching, state-switch, geometry,
-// GPU memory, and optional GPU pass timing telemetry for a [RenderPlan] (#288, #1439).
+// RenderStats captures per-frame culling, batching, state-switch, geometry, GPU memory, and optional GPU pass timing telemetry for a [RenderPlan] (#288, #1439), and the particles [ParticleStats] reports (#1639).
 type RenderStats struct {
 	TotalItems       int
 	CulledItems      int
@@ -21,6 +20,9 @@ type RenderStats struct {
 	BufferBytes      uint64
 	GPUMs            float64
 	Passes           []PassTime
+	// Particles counts the live 3D particles drawn, and GPUParticles those of them simulated in compute shaders.
+	Particles    int
+	GPUParticles int
 }
 
 // Add combines s and other, useful when aggregating multiple render passes
@@ -51,6 +53,8 @@ func (s RenderStats) Add(other RenderStats) RenderStats {
 		BufferBytes:  max(s.BufferBytes, other.BufferBytes),
 		GPUMs:        s.GPUMs + other.GPUMs,
 		Passes:       passes,
+		Particles:    s.Particles + other.Particles,
+		GPUParticles: s.GPUParticles + other.GPUParticles,
 	}
 }
 
@@ -71,6 +75,9 @@ func (s RenderStats) Summary() string {
 		s.TextureBytes,
 		s.BufferBytes,
 	)
+	if s.Particles > 0 || s.GPUParticles > 0 {
+		base = fmt.Sprintf("%s particles=%d (gpu=%d)", base, s.Particles, s.GPUParticles)
+	}
 	if s.GPUMs > 0 || len(s.Passes) > 0 {
 		return fmt.Sprintf("%s gpu=%.2fms", base, s.GPUMs)
 	}

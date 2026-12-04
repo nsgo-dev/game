@@ -343,6 +343,8 @@ func TestPerfRender3DAndStandaloneProviders(t *testing.T) {
 		PipelineSwitches: 3,
 		TextureBytes:     16 << 20,
 		BufferBytes:      4 << 20,
+		Particles:        5_000,
+		GPUParticles:     4_000,
 	}
 
 	toMCPStats := func(s render3d.RenderStats) mcp.PerfRender3DStats {
@@ -362,6 +364,8 @@ func TestPerfRender3DAndStandaloneProviders(t *testing.T) {
 			TextureBytes:     s.TextureBytes,
 			BufferBytes:      s.BufferBytes,
 			GPUMs:            s.GPUMs,
+			Particles:        s.Particles,
+			GPUParticles:     s.GPUParticles,
 		}
 		if len(s.Passes) > 0 {
 			out.Passes = make([]mcp.PerfPassTime, len(s.Passes))
@@ -397,7 +401,7 @@ func TestPerfRender3DAndStandaloneProviders(t *testing.T) {
 			t.Fatalf("top-level draw counts = (%d,%d,%d,%d), want (16,6,48000,96000)",
 				res.DrawCalls, res.Batches, res.Triangles, res.Vertices)
 		}
-		if res.Render3D == nil || res.Render3D.CulledItems != 35 || res.Render3D.Occluded != 15 || res.Render3D.MaterialSwitches != 9 || res.Render3D.TextureBytes != 16<<20 || res.Render3D.BufferBytes != 4<<20 {
+		if res.Render3D == nil || res.Render3D.CulledItems != 35 || res.Render3D.Occluded != 15 || res.Render3D.MaterialSwitches != 9 || res.Render3D.TextureBytes != 16<<20 || res.Render3D.BufferBytes != 4<<20 || res.Render3D.Particles != 5_000 || res.Render3D.GPUParticles != 4_000 {
 			t.Fatalf("render3d = %+v, want exact match with %+v", res.Render3D, r3d)
 		}
 	})

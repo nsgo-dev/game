@@ -1073,7 +1073,7 @@ sword.Draw(d, basis, cam.ViewProj(), viewportBounds)
 
 ## Render stats, GPU timing, and GPU budgets
 
-`plan.Stats` (`RenderStats`) reports exact culled/visible counts, draw calls, instanced batches, triangles, vertices, material/pipeline switches, GPU memory, and optional per-pass GPU durations (`GPUMs` and `Passes []PassTime`).
+`plan.Stats` (`RenderStats`) reports exact culled/visible counts, draw calls, instanced batches, triangles, vertices, material/pipeline switches, GPU memory, and optional per-pass GPU durations (`GPUMs` and `Passes []PassTime`). Add `ParticleStats(emitters...)` to count the 3D particles drawn outside the plan (`Particles`, of which `GPUParticles` simulate in compute shaders) with their draws, triangles and vertices ([particles](particles.md)).
 
 Measure per-pass GPU execution time alongside CPU frame time with `GPUTimer`:
 
