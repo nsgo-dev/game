@@ -126,10 +126,10 @@ func TestNodeCycleRejectionAndReparenting(t *testing.T) {
 	if err := c.AddChild(a); !errors.Is(err, scene3d.ErrCycle) {
 		t.Fatalf("AddChild(grandparent) = %v, want ErrCycle", err)
 	}
-	if err := a.Reparent(c); !errors.Is(err, scene3d.ErrCycle) {
+	if err := a.SetParent(c, true); !errors.Is(err, scene3d.ErrCycle) {
 		t.Fatalf("Reparent(descendant) = %v, want ErrCycle", err)
 	}
-	if err := a.ReparentKeepWorld(c); !errors.Is(err, scene3d.ErrCycle) {
+	if err := a.SetParent(c, false); !errors.Is(err, scene3d.ErrCycle) {
 		t.Fatalf("ReparentKeepWorld(descendant) = %v, want ErrCycle", err)
 	}
 	if err := c.Attach("socket", a); !errors.Is(err, scene3d.ErrCycle) {
@@ -150,7 +150,7 @@ func TestNodeCycleRejectionAndReparenting(t *testing.T) {
 	newParent.SetPosition(math3d.Vec3{X: -5, Y: 2, Z: 1})
 	newParent.SetRotation(math3d.QuatFromAxisAngle(math3d.Vec3Up(), math3d.DegToRad(45)))
 
-	if err := c.ReparentKeepWorld(newParent); err != nil {
+	if err := c.SetParent(newParent, true); err != nil {
 		t.Fatalf("ReparentKeepWorld: %v", err)
 	}
 	if c.Parent() != newParent {
@@ -828,7 +828,7 @@ func TestReparentKeepWorldNonUniformRotatedParent(t *testing.T) {
 	aligned := scene3d.NewNode("aligned")
 	aligned.SetLocal(math3d.Transform{Pos: math3d.Vec3{X: 1}, Rot: parent.Local.Rot, Scale: math3d.Vec3{X: 2, Y: 1, Z: 1}})
 	before := aligned.WorldMatrix()
-	if err := aligned.ReparentKeepWorld(parent); err != nil {
+	if err := aligned.SetParent(parent, true); err != nil {
 		t.Fatalf("ReparentKeepWorld(aligned): %v", err)
 	}
 	if aligned.Parent() != parent {
@@ -842,7 +842,7 @@ func TestReparentKeepWorldNonUniformRotatedParent(t *testing.T) {
 	plain := scene3d.NewNode("plain")
 	plain.SetPosition(math3d.Vec3{X: 1})
 	local := plain.Local
-	if err := plain.ReparentKeepWorld(parent); !errors.Is(err, scene3d.ErrNotDecomposable) {
+	if err := plain.SetParent(parent, true); !errors.Is(err, scene3d.ErrNotDecomposable) {
 		t.Fatalf("ReparentKeepWorld(sheared) = %v, want ErrNotDecomposable", err)
 	}
 	if plain.Parent() != nil || plain.Local != local {
@@ -852,7 +852,7 @@ func TestReparentKeepWorldNonUniformRotatedParent(t *testing.T) {
 	// A singular parent cannot be inverted.
 	flat := scene3d.NewNode("flat")
 	flat.SetScale(math3d.Vec3{X: 1, Y: 0, Z: 1})
-	if err := plain.ReparentKeepWorld(flat); !errors.Is(err, scene3d.ErrNotDecomposable) {
+	if err := plain.SetParent(flat, true); !errors.Is(err, scene3d.ErrNotDecomposable) {
 		t.Fatalf("ReparentKeepWorld(singular) = %v, want ErrNotDecomposable", err)
 	}
 }

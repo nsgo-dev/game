@@ -656,7 +656,7 @@ func TestSceneBVHExactEquivalenceDynamic(t *testing.T) {
 		groups[g].SetRotation(math3d.QuatFromAxisAngle(math3d.Vec3Up(), float32(g)*0.3))
 	}
 	for i := range 30 {
-		_ = nodes[i].ReparentKeepWorld(groups[(i+7)%len(groups)])
+		_ = nodes[i].SetParent(groups[(i+7)%len(groups)], true)
 	}
 	for i := 950; i < 1000; i++ {
 		sc.Remove(nodes[i])

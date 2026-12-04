@@ -208,10 +208,9 @@ func (n *Node) detachFromScene() {
 	}
 }
 
-// Reparent moves n under newParent while keeping n's Local transform unchanged.
-// Passing nil detaches n from its current parent. It returns ErrCycle if
-// newParent is n or a descendant of n.
-func (n *Node) Reparent(newParent *Node) error {
+// setParent moves n under newParent while keeping n's Local transform
+// unchanged. Passing nil detaches n from its current parent.
+func (n *Node) setParent(newParent *Node) error {
 	if n == nil {
 		return ErrNilNode
 	}
@@ -224,10 +223,13 @@ func (n *Node) Reparent(newParent *Node) error {
 	return newParent.AddChild(n)
 }
 
-// ReparentKeepWorld moves n under newParent while adjusting n.Local so n remains at its current world matrix. Passing nil detaches n to root.
+// setParentKeepWorld moves n under newParent while adjusting n.Local so n
+// remains at its current world matrix. Passing nil detaches n to root.
 //
-// It returns ErrNotDecomposable and changes nothing when newParent's world matrix is singular or the exact local transform needs shear, which a Transform cannot hold (a rotated child under a non-uniformly scaled parent).
-func (n *Node) ReparentKeepWorld(newParent *Node) error {
+// It returns ErrNotDecomposable and changes nothing when newParent's world
+// matrix is singular or the exact local transform needs shear, which a
+// Transform cannot hold (a rotated child under a non-uniformly scaled parent).
+func (n *Node) setParentKeepWorld(newParent *Node) error {
 	if n == nil {
 		return ErrNilNode
 	}
@@ -236,7 +238,7 @@ func (n *Node) ReparentKeepWorld(newParent *Node) error {
 	}
 	if newParent == nil {
 		world := n.WorldTransform()
-		if err := n.Reparent(nil); err != nil {
+		if err := n.setParent(nil); err != nil {
 			return err
 		}
 		n.SetLocal(world)
@@ -251,7 +253,7 @@ func (n *Node) ReparentKeepWorld(newParent *Node) error {
 	if !ok {
 		return ErrNotDecomposable
 	}
-	if err := n.Reparent(newParent); err != nil {
+	if err := n.setParent(newParent); err != nil {
 		return err
 	}
 	n.SetLocal(math3d.Transform{Pos: pos, Rot: rot, Scale: scale})
@@ -263,9 +265,9 @@ func (n *Node) ReparentKeepWorld(newParent *Node) error {
 // world transform; when false, n.Local is left unchanged.
 func (n *Node) SetParent(newParent *Node, keepWorld bool) error {
 	if keepWorld {
-		return n.ReparentKeepWorld(newParent)
+		return n.setParentKeepWorld(newParent)
 	}
-	return n.Reparent(newParent)
+	return n.setParent(newParent)
 }
 
 // Detach removes n from its current parent. When keepWorld is true, n.Local is

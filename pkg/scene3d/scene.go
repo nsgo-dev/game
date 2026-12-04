@@ -282,12 +282,6 @@ func (s *Scene) QueryFrustum(vp math3d.Mat4) []*Node {
 	return s.CullFrustum(math3d.FrustumFromMat4(vp))
 }
 
-// QueryFrustumVolume returns all visible, enabled nodes whose world bounds
-// intersect f.
-func (s *Scene) QueryFrustumVolume(f math3d.Frustum) []*Node {
-	return s.CullFrustum(f)
-}
-
 // QueryAABB returns all visible, enabled nodes whose world bounds overlap or
 // touch box, accelerated by the scene's dynamic BVH.
 func (s *Scene) QueryAABB(box math3d.AABB) []*Node {
