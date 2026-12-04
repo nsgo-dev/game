@@ -18,6 +18,36 @@ func TestDoctorValidProject(t *testing.T) {
 		t.Fatalf("findings=%+v", got)
 	}
 }
+
+func TestDoctorJSONCleanProjectIsEmptyArray(t *testing.T) {
+	old := doctorGoList
+	doctorGoList = func(_, _ string) (string, error) { return "v0.3.4", nil }
+	t.Cleanup(func() { doctorGoList = old })
+
+	a, stdout, stderr := newTestApp(t)
+	dir := filepath.Join("testdata", "doctor", "valid")
+	if code := run([]string{"doctor", "-json", dir}, a); code != 0 {
+		t.Fatalf("doctor -json exit %d (stderr: %s)", code, stderr)
+	}
+	if got := stdout.String(); got != "[]\n" {
+		t.Fatalf("doctor -json output = %q, want %q", got, "[]\n")
+	}
+}
+
+func TestDoctorJSONFindingsAreSingleArray(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module [broken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a, stdout, stderr := newTestApp(t)
+	if code := run([]string{"doctor", "-json", dir}, a); code != 1 {
+		t.Fatalf("doctor -json exit %d, want 1 (stderr: %s)", code, stderr)
+	}
+	if got := stdout.String(); !strings.HasPrefix(got, "[\n") || strings.Contains(got, "doctor: no problems") {
+		t.Fatalf("doctor -json output = %q, want one JSON array", got)
+	}
+}
+
 func TestDoctorReportsModuleAndDefaultID(t *testing.T) {
 	old := doctorGoList
 	doctorGoList = func(_, module string) (string, error) {

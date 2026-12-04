@@ -63,7 +63,7 @@ func defineDoctor(a *app, fs *flag.FlagSet) func() error {
 				return errors.New("project needs attention")
 			}
 		}
-		if len(findings) == 0 {
+		if !*jsonOut && len(findings) == 0 {
 			fmt.Fprintln(a.stdout, "doctor: no problems")
 		}
 		return nil
@@ -71,7 +71,7 @@ func defineDoctor(a *app, fs *flag.FlagSet) func() error {
 }
 
 func doctor(dir string) []doctorFinding {
-	var out []doctorFinding
+	out := make([]doctorFinding, 0)
 	add := func(sev, file, msg, fix string) { out = append(out, doctorFinding{sev, file, msg, fix}) }
 	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
 	if err != nil {

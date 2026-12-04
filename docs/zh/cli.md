@@ -63,7 +63,7 @@ go tool game help
 
 ### doctor
 
-在项目根目录运行 `go tool game doctor`，或传入项目目录。它解析 `go.mod`，检查其中是否声明固定版本的 `game` 和 `nsgo` 工具（包括 `tool (...)` 块），并检查两个模块可以解析；随后校验 `game.yaml`，检查它与 `nsgo.yaml` 是否一致，提示默认的 `dev.nsgo.*` ID，并报告需要其他主机的发布目标。包含 Apple 预设时，它还运行编辑器使用的同一套发布就绪检查。普通输出每行一个 `file: severity: message; fix: ...` 发现；`-json` 输出供智能体和编辑器集成使用的稳定发现对象。错误返回 1，警告和提示返回 0。
+在项目根目录运行 `go tool game doctor`，或传入项目目录。它解析 `go.mod`，检查其中是否声明固定版本的 `game` 和 `nsgo` 工具（包括 `tool (...)` 块），并检查两个模块可以解析；随后校验 `game.yaml`，检查它与 `nsgo.yaml` 是否一致，提示默认的 `dev.nsgo.*` ID，并报告需要其他主机的发布目标。包含 Apple 预设时，它还运行编辑器使用的同一套发布就绪检查。普通输出每行一个 `file: severity: message; fix: ...` 发现；`-json` 输出一个 JSON 数组，内含供智能体和编辑器集成使用的稳定发现对象；项目没有问题时输出 `[]`。错误返回 1，警告和提示返回 0。
 
 ### 项目 CLI 扩展
 

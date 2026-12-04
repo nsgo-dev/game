@@ -45,7 +45,3 @@ go run github.com/nsgo-dev/game/cmd/game@latest new -template idle mygame
 - **要保存的新状态。** 在 `savedGame` 中加字段，提高 `saveVersion`，并为旧存档注册 `save.WithMigration`。
 - **离线规则。** `hearth.yaml` 中的 `offline` 设置最短时间、上限、速率和重放步长。
 - **外观。** `shop.go` 中的 `drawFlame` 绘制炉火，`newShop` 设置 `gameui` 主题。
-
-### 存档提示
-
-如果无法打开炉火存档，游戏会保留原存档并提示它是否需要更新版本、已损坏、无法被当前版本升级或无法读取；提示语言与 HUD 其余部分一致。写入失败（包括存储空间已满）时会显示重试操作。**详情**包含存档槽、版本、构建（应用有构建号时）和诊断文本，**复制详情**会将其复制到剪贴板，便于提交给支持人员。
