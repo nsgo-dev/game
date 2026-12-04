@@ -130,7 +130,7 @@ go run github.com/nsgo-dev/game/cmd/game size -kind aab release/MyGame.aab
 2. **`caverun-web-size-budget`**（`depot-ubuntu-24.04-4`）：执行 `game release -target web` 构建 `examples/caverun`，再对照 `benchmarks/caverun-web-budget.json` 检查生成的 `.wasm`。
 3. **`caverun-android-size-budget`**（`depot-ubuntu-24.04-4`）：构建 Cave Run 商店 AAB，对照 `benchmarks/caverun-android-aab-budget.json` 检查体积。
 4. **`android-size-budget`**（`depot-ubuntu-24.04-4`）：执行 `go tool nsgo build -target android -channel store ./internal/sizeprobe`，对照 `benchmarks/android-aab-budget.json` 检查生成的 `.aab`，并将 Markdown 报告写入 `$GITHUB_STEP_SUMMARY`。
-5. **`ios-size-budget`**（`depot-macos-15`）：执行 `go tool nsgo build -target ios ./internal/sizeprobe`，对照 `benchmarks/ios-ipa-budget.json` 检查生成的 `.ipa`，并将 Markdown 报告写入 `$GITHUB_STEP_SUMMARY`。
+5. **`ios-size-budget`**（`depot-macos-15`）：执行 `go tool nsgo build -target ios ./internal/sizeprobe`，对照 `benchmarks/ios-ipa-budget.json` 检查生成的 `.ipa`，并将 Markdown 报告写入 `$GITHUB_STEP_SUMMARY`。它只在 `main` 和手动触发时运行，不在 pull request 上运行，以免占用数量有限的 macOS runner。
 6. **`starburst-web-startup-budget`**（`depot-ubuntu-24.04-4`）：执行 `game release -target web` 构建 `examples/starburst`，通过本地 HTTP 服务提供预压缩资源，使用无头 Chromium 按 [`benchmarks/startup-budget.json`](../../benchmarks/startup-budget.json) 中的慢速 4G 网络配置测量首帧与首次可玩时间，对照预算校验并将 Markdown 报告写入 `$GITHUB_STEP_SUMMARY`。
 
 ## 启动时间预算

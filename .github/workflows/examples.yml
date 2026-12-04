@@ -284,6 +284,8 @@ jobs:
   caverun-steam-depots:
     name: Build Steam desktop depots (Cave Run)
     needs: scope
+    # Runs on main and on manual runs only, to keep pull requests off Depot's few macOS runners; the required job below accepts its skip on a pull request.
+    if: github.event_name != 'pull_request'
     runs-on: depot-macos-15
     timeout-minutes: 25
     steps:
@@ -804,8 +806,9 @@ jobs:
         env:
           NEEDS: ${{ toJson(needs) }}
           MOBILE_SMOKE: ${{ needs.scope.outputs.mobile_smoke }}
+          EVENT: ${{ github.event_name }}
         run: |
-          # Every lane this workflow carries must have succeeded; only the mobile smoke lanes may skip when the classifier sets mobile_smoke=false.
+          # Every lane this workflow carries must have succeeded; only the mobile smoke lanes may skip when the classifier sets mobile_smoke=false, and the main-only macOS lanes on a pull request.
           failed=0
           while IFS= read -r lane; do
             name="${lane%%=*}"
@@ -817,6 +820,13 @@ jobs:
                   [ "$result" = success ] || failed=1
                 else
                   [ "$result" = success ] || [ "$result" = skipped ] || failed=1
+                fi
+                ;;
+              caverun-steam-depots)
+                if [ "$EVENT" = pull_request ]; then
+                  [ "$result" = success ] || [ "$result" = skipped ] || failed=1
+                else
+                  [ "$result" = success ] || failed=1
                 fi
                 ;;
               *)

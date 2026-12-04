@@ -410,6 +410,8 @@ jobs:
   ios-size-budget:
     name: iOS IPA size budget
     needs: scope
+    # Runs on main and on manual runs only, to keep pull requests off Depot's few macOS runners; the required job below accepts its skip on a pull request.
+    if: github.event_name != 'pull_request'
     runs-on: depot-macos-15
     timeout-minutes: 20
     steps:
@@ -714,11 +716,15 @@ jobs:
       - name: Require every lane to pass
         env:
           NEEDS: ${{ toJson(needs) }}
+          EVENT: ${{ github.event_name }}
         run: |
-          # Every lane this workflow carries must have succeeded; a skip is a failure, because only the classifier decides what skips.
+          # Every lane this workflow carries must have succeeded; a skip is a failure, because only the classifier decides what skips, except for the main-only macOS lane on a pull request.
           failed=0
           while IFS= read -r lane; do
             echo "$lane"
+            if [ "$EVENT" = pull_request ] && [ "$lane" = ios-size-budget=skipped ]; then
+              continue
+            fi
             [ "${lane#*=}" = success ] || failed=1
           done < <(jq -r 'to_entries[] | "\(.key)=\(.value.result)"' <<<"$NEEDS")
           exit "$failed"
