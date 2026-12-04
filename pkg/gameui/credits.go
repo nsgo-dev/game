@@ -20,6 +20,8 @@ type Credits struct {
 	Version string
 	// Build is an optional build identifier.
 	Build string
+	// Team lists the game's own contributors in presentation order.
+	Team []CreditPerson
 	// Entries contains third-party acknowledgements.
 	Entries []CreditEntry
 }
