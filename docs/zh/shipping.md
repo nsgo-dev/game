@@ -162,7 +162,7 @@ go tool nsgo check -target macos,windows,linux,web,ios,android
 
 无头测试运行 `go tool nsgo test`；在真实平台上运行测试则使用 `go tool nsgo test -target macos|windows|linux|web|ios_simulator|android`。
 
-### 移动端冒烟测试
+### 冒烟测试
 
 无头测试无法验证手机布局、原生触摸事件送达或 GPU/Canvas 画面输出。Cave Run（`examples/caverun`）与 Star Catcher 教程终章（`examples/tutorial/ch09-ship`）都提供了仅在 `-target` 下运行的冒烟测试（`TestMobileSmoke`，无头运行时因 `nsgotest.Target()` 为空而跳过）：启动应用、点击开始按钮、向游戏视图或屏幕虚拟触控发送原生触摸输入、推进约一秒，并断言角色发生位移、截取的 PNG 帧非空白且前后帧画面有变化，最后通过 `App.Screenshot` 将截图保存到 `.nsgo/test/screenshots/<target>`。
 
@@ -182,6 +182,13 @@ go tool nsgo check -target macos,windows,linux,web,ios,android
 
 - **`mobile-smoke-ios`**（`depot-macos-15`）：创建并启动全新的 iPhone 模拟器（`xcrun simctl bootstatus -b`），在 `examples/caverun` 和 `examples/tutorial/ch09-ship` 中执行 `go tool nsgo test -target ios_simulator -run Smoke ./`，将 `.nsgo/test/screenshots` 作为 `mobile-smoke-ios-screenshots` 产物上传，并在 `if: always()` 步骤中关闭并删除该模拟器。
 - **`mobile-smoke-android`**（`depot-ubuntu-24.04-4`）：恢复缓存的 x86_64 Android API 30（`default`）AVD 与 NDK，检测到 `/dev/kvm` 时启用 KVM（否则回退为 `-accel off`），预热 `android_x64` Go 构建缓存，以 `-gpu swiftshader_indirect` 启动无头模拟器，在两个示例目录中执行 `go tool nsgo test -target android -device <avd> -run Smoke ./`，上传 `mobile-smoke-android-screenshots` 产物，并在 `if: always()` 步骤中关闭模拟器。由于 CI 模拟器使用 SwiftShader 软件渲染，发布前仍应在 Android 真机上复核最终的 GPU 着色器与帧率表现。
+
+Web 端由 **`web-smoke`** 任务（`depot-ubuntu-24.04-4`）做同样的检查，触发条件与上面相同，`tools/startupcheck/` 有改动时也会运行。它用 `go run ./cmd/game release -target web` 构建 Cave Run，用 `go tool nsgo build -target web` 构建 ch09-ship，再由 `tools/startupcheck/smoke-web.mjs` 在 Playwright 的无头 Chromium 中打开每个游戏、点击开始按钮、按住右方向键一秒；游戏视图的任一帧为空白、前后两帧没有差异，或出现未捕获的页面错误、控制台错误或 Go panic 时任务失败。两帧截图作为 `web-smoke-screenshots` 产物上传。在本地对已构建的包运行：
+
+```sh
+bunx --bun --package=playwright@1.65.1 playwright install chromium
+bunx --bun --package=playwright@1.65.1 node tools/startupcheck/smoke-web.mjs <web-bundle-dir> caverun|starcatcher [screenshot-dir]
+```
 
 ## 构建发布包
 

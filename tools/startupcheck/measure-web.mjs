@@ -1,29 +1,7 @@
-import { spawn } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
-import { createRequire } from "node:module"
-import path from "node:path"
-import { createInterface } from "node:readline"
+import { readFileSync } from "node:fs"
 import process from "node:process"
-import { pathToFileURL } from "node:url"
 
-async function loadPlaywright() {
-  try {
-    return await import("playwright")
-  } catch {
-    for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
-      if (!dir) continue
-      const esm = path.resolve(dir, "..", "playwright", "index.mjs")
-      if (existsSync(esm)) {
-        return await import(pathToFileURL(esm).href)
-      }
-      const cjs = path.resolve(dir, "..", "playwright", "index.js")
-      if (existsSync(cjs)) {
-        return createRequire(import.meta.url)(cjs)
-      }
-    }
-    throw new Error("cannot locate playwright package; run via bunx --package=playwright@1.65.1")
-  }
-}
+import { launchChromium, loadPlaywright, serveBundle } from "./browser.mjs"
 
 const { chromium } = await loadPlaywright()
 
@@ -41,33 +19,10 @@ const profile = budget.network_profile ?? {
   latency_ms: 150,
 }
 
-const repoRoot = new URL("../../", import.meta.url)
-const server = spawn("go", ["run", "./tools/startupcheck", "-serve", webDir], {
-  cwd: repoRoot,
-  stdio: ["ignore", "pipe", "inherit"],
-  detached: true,
-})
+const server = await serveBundle(webDir)
+const { url } = server
 
-const lines = createInterface({ input: server.stdout })
-const infoLine = await new Promise((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error("startupcheck static server did not start")), 30_000)
-  lines.once("line", (line) => {
-    clearTimeout(timer)
-    resolve(line)
-  })
-  server.once("error", reject)
-  server.once("exit", (code) => {
-    clearTimeout(timer)
-    reject(new Error(`startupcheck static server exited early with code ${code}`))
-  })
-})
-const { url } = JSON.parse(infoLine)
-
-const launchOptions = { headless: true }
-if (process.env.CHROMIUM_EXECUTABLE_PATH) {
-  launchOptions.executablePath = process.env.CHROMIUM_EXECUTABLE_PATH
-}
-const browser = await chromium.launch(launchOptions)
+const browser = await launchChromium(chromium)
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
   const page = await context.newPage()
@@ -171,15 +126,5 @@ try {
   console.log(JSON.stringify(measurement))
 } finally {
   await Promise.race([browser.close(), new Promise((resolve) => setTimeout(resolve, 1_000))])
-  if (server.exitCode === null) {
-    try {
-      process.kill(process.platform === "win32" ? server.pid : -server.pid, "SIGTERM")
-    } catch {
-      server.kill("SIGTERM")
-    }
-    await Promise.race([
-      new Promise((resolve) => server.once("exit", resolve)),
-      new Promise((resolve) => setTimeout(resolve, 1_000)),
-    ])
-  }
+  await server.stop()
 }

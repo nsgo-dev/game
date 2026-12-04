@@ -162,7 +162,7 @@ go tool nsgo check -target macos,windows,linux,web,ios,android
 
 Run headless tests with `go tool nsgo test`, or run tests on a real platform with `go tool nsgo test -target macos|windows|linux|web|ios_simulator|android`.
 
-### Mobile smoke tests
+### Smoke tests
 
 Headless tests cannot verify phone layouts, native touch delivery, or GPU/Canvas presentation. Both Cave Run (`examples/caverun`) and the finished Star Catcher tutorial (`examples/tutorial/ch09-ship`) ship a target-gated smoke test (`TestMobileSmoke`, skipped headless when `nsgotest.Target()` is empty) that launches the app, presses Start, sends native touch input to the game view or on-screen touch controls, advances roughly a second, asserts that the player moved and that captured PNG frames are non-blank and change between captures, and saves a screenshot with `App.Screenshot` under `.nsgo/test/screenshots/<target>`.
 
@@ -182,6 +182,13 @@ In CI, `.github/workflows/examples.yml` runs two dedicated jobs on pushes to `ma
 
 - **`mobile-smoke-ios`** (`depot-macos-15`): creates and boots a fresh iPhone simulator (`xcrun simctl bootstatus -b`), runs `go tool nsgo test -target ios_simulator -run Smoke ./` in `examples/caverun` and `examples/tutorial/ch09-ship`, uploads `.nsgo/test/screenshots` as the `mobile-smoke-ios-screenshots` artifact, and shuts down and deletes the simulator in an `if: always()` step.
 - **`mobile-smoke-android`** (`depot-ubuntu-24.04-4`): restores a cached x86_64 Android API 30 (`default`) AVD and NDK, enables KVM when `/dev/kvm` is present (falling back to `-accel off` otherwise), pre-warms the `android_x64` Go build cache, boots the headless emulator with `-gpu swiftshader_indirect`, runs `go tool nsgo test -target android -device <avd> -run Smoke ./` in both examples, uploads `mobile-smoke-android-screenshots`, and kills the emulator in an `if: always()` step. Because the CI emulator renders with SwiftShader in software, still validate final GPU shader and frame-pacing behavior on a physical Android device before shipping.
+
+The web gets the same check in the **`web-smoke`** job (`depot-ubuntu-24.04-4`), which runs on the same triggers and also when `tools/startupcheck/` changes. It builds Cave Run with `go run ./cmd/game release -target web` and ch09-ship with `go tool nsgo build -target web`, and `tools/startupcheck/smoke-web.mjs` opens each in Playwright's headless Chromium, presses Start, holds the right arrow key for a second, and fails when either frame of the game view is blank, when the two frames do not differ, or on an uncaught page error, a console error or a Go panic. The frames are uploaded as the `web-smoke-screenshots` artifact. To run it locally against a built bundle:
+
+```sh
+bunx --bun --package=playwright@1.65.1 playwright install chromium
+bunx --bun --package=playwright@1.65.1 node tools/startupcheck/smoke-web.mjs <web-bundle-dir> caverun|starcatcher [screenshot-dir]
+```
 
 ## Build release packages
 

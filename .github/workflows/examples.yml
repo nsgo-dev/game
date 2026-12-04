@@ -1,6 +1,6 @@
 name: Examples
 
-# Tests and cross-checks the example modules under examples/ that a change can affect (one matrix entry per selected examples/<name>/go.mod, every one on main and manual runs); tests Cave Run and every chapter of the Star Catcher tutorial on macOS and Windows and checks their iOS targets; checks every other example's iOS targets on macOS; smoke-runs Cave Run and ch09-ship on an iOS simulator and an Android emulator; builds the web bundles of Cave Run and the tutorial; checks the scenes, maps and atlases of every sample game with game check.
+# Tests and cross-checks the example modules under examples/ that a change can affect (one matrix entry per selected examples/<name>/go.mod, every one on main and manual runs); tests Cave Run and every chapter of the Star Catcher tutorial on macOS and Windows and checks their iOS targets; checks every other example's iOS targets on macOS; smoke-runs Cave Run and ch09-ship on an iOS simulator, an Android emulator and in headless Chromium; builds the web bundles of Cave Run and the tutorial; checks the scenes, maps and atlases of every sample game with game check.
 on:
   push:
     branches:
@@ -24,6 +24,7 @@ jobs:
     outputs:
       examples: ${{ steps.scope.outputs.examples }}
       mobile_smoke: ${{ steps.scope.outputs.mobile_smoke }}
+      web_smoke: ${{ steps.scope.outputs.web_smoke }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -718,11 +719,65 @@ jobs:
           fi
           adb kill-server || true
 
+  web-smoke:
+    name: Smoke-run examples (Chromium)
+    needs: scope
+    if: needs.scope.outputs.web_smoke == 'true'
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 25
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            examples/caverun/go.sum
+            examples/tutorial/go.sum
+            tools/go.sum
+            go.sum
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+      - name: Install Chromium
+        run: bunx --bun --package=playwright@1.65.1 playwright install --with-deps chromium
+      # Cave Run is built the way caverun-release builds it, and ch09-ship the way tutorial-web does.
+      - name: Build Cave Run and Star Catcher (ch09-ship) for the web
+        run: |
+          set -euo pipefail
+          go run ./cmd/game release -target web -output "$RUNNER_TEMP/caverun" examples/caverun
+          (cd examples/tutorial && GOFLAGS=-tags=release go tool nsgo build -target web -output "$RUNNER_TEMP/ch09-ship" ./ch09-ship)
+          # Each build writes its bundle to <name>-<version>-web inside its output directory.
+          for game in caverun ch09-ship; do
+            bundle=$(find "$RUNNER_TEMP/$game" -maxdepth 1 -type d -name '*-web' -print -quit)
+            if [ -z "$bundle" ]; then
+              echo "::error::no web bundle directory in $RUNNER_TEMP/$game"
+              exit 1
+            fi
+            echo "WEB_BUNDLE_${game//-/_}=$bundle" >> "$GITHUB_ENV"
+          done
+      - name: Smoke-run Cave Run in Chromium
+        run: bunx --bun --package=playwright@1.65.1 node tools/startupcheck/smoke-web.mjs "$WEB_BUNDLE_caverun" caverun "$RUNNER_TEMP/web-smoke-screenshots"
+      - name: Smoke-run Star Catcher (ch09-ship) in Chromium
+        run: bunx --bun --package=playwright@1.65.1 node tools/startupcheck/smoke-web.mjs "$WEB_BUNDLE_ch09_ship" starcatcher "$RUNNER_TEMP/web-smoke-screenshots"
+      - name: Upload Chromium screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-smoke-screenshots
+          path: ${{ runner.temp }}/web-smoke-screenshots
+          if-no-files-found: warn
+
   # The one check to require for this workflow: it fails unless the classifier passed and every lane above passed or was skipped, so branch protection needs only this check. With the classifier passed, a lane is skipped only when the change selects none of its examples. A superseded run must stay cancelled instead of turning its required check into a misleading failure.
   required:
     name: Examples Required CI
     if: ${{ always() && !cancelled() }}
-    needs: [scope, examples, apple, windows, caverun-release, caverun-mod-kit, tutorial-web, release-build-tag, netarena-loadtest, mobile-smoke-ios, mobile-smoke-android]
+    needs: [scope, examples, apple, windows, caverun-release, caverun-mod-kit, tutorial-web, release-build-tag, netarena-loadtest, mobile-smoke-ios, mobile-smoke-android, web-smoke]
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     steps:

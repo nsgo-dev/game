@@ -13,42 +13,43 @@ import (
 
 func TestClassify(t *testing.T) {
 	cases := []struct {
-		name                                string
-		paths                               []string
-		deltas                              map[string]DocDelta
-		full, mobile, mobileSmoke, docsSeen bool
+		name                                          string
+		paths                                         []string
+		deltas                                        map[string]DocDelta
+		full, mobile, mobileSmoke, webSmoke, docsSeen bool
 	}{
-		{"go", []string{"pkg/game.go"}, nil, true, false, false, false},
-		{"module", []string{"go.mod"}, nil, true, false, false, false},
-		{"template", []string{"template/starter/x.go"}, nil, true, false, false, false},
-		{"template readme", []string{"template/rpg2d/README.md"}, nil, true, false, false, false},
-		{"skill", []string{"skills/nsgo-game/SKILL.md"}, nil, true, false, false, false},
-		{"workflow", []string{".github/workflows/test.yml"}, nil, true, false, false, false},
-		{"examples workflow", []string{".github/workflows/examples.yml"}, nil, true, false, true, false},
-		{"example code", []string{"examples/caverun/game.go"}, nil, true, false, true, false},
-		{"pkg input", []string{"pkg/input/touchcontrols.go"}, nil, true, false, true, false},
-		{"pkg render", []string{"pkg/render/batch.go"}, nil, true, false, true, false},
-		{"pkg render3d", []string{"pkg/render3d/scene.go"}, nil, true, false, true, false},
-		{"docs", []string{"docs/en/editor.md", "docs/zh/editor.md"}, map[string]DocDelta{"docs/en/editor.md": {Before: "old prose", After: "new prose"}}, false, false, false, true},
-		{"format reference", []string{"docs/zh/formats.md"}, map[string]DocDelta{"docs/zh/formats.md": {Before: "old prose", After: "new prose"}}, true, false, false, false},
-		{"changelog", []string{"CHANGELOG.md"}, map[string]DocDelta{"CHANGELOG.md": {Before: "a", After: "b"}}, true, false, false, false},
-		{"library pack readme", []string{"library/packs/cc0-adventurers/README.md"}, nil, true, false, false, false},
-		{"docs about ios", []string{"docs/en/ios.md"}, nil, false, false, false, true},
-		{"root markdown", []string{"README.md", "CONTRIBUTING.md"}, map[string]DocDelta{"README.md": {Before: "a", After: "b"}}, false, false, false, true},
-		{"shell block", []string{"docs/en/getting-started.md"}, map[string]DocDelta{"docs/en/getting-started.md": {Before: "```sh\ngame build\n```", After: "```sh\ngame build -target web\n```"}}, true, false, false, true},
-		{"prose next to a shell block", []string{"docs/en/getting-started.md"}, map[string]DocDelta{"docs/en/getting-started.md": {Before: "Old.\n\n```sh\ngame build\n```", After: "New.\n\n```sh\ngame build\n```"}}, false, false, false, true},
-		{"go block", []string{"docs/en/scenes.md"}, map[string]DocDelta{"docs/en/scenes.md": {Before: "```go\nx := 1\n```", After: "```go\nx := 2\n```"}}, false, false, false, true},
-		{"command", []string{"README.md"}, map[string]DocDelta{"README.md": {Before: "Run go tool game new old.", After: "Run go tool game new new."}}, true, false, false, true},
-		{"rename", []string{"docs/en/old.md", "docs/en/new.md"}, nil, false, false, false, true},
-		{"rename out of code", []string{"pkg/game/README.md", "docs/en/game.md"}, nil, true, false, false, true},
-		{"size budget", []string{"benchmarks/ios-ipa-budget.json"}, nil, true, true, false, false},
-		{"unknown", []string{"some/new.file"}, nil, true, false, false, false},
-		{"empty", nil, nil, true, false, true, false},
+		{"go", []string{"pkg/game.go"}, nil, true, false, false, false, false},
+		{"module", []string{"go.mod"}, nil, true, false, false, false, false},
+		{"template", []string{"template/starter/x.go"}, nil, true, false, false, false, false},
+		{"template readme", []string{"template/rpg2d/README.md"}, nil, true, false, false, false, false},
+		{"skill", []string{"skills/nsgo-game/SKILL.md"}, nil, true, false, false, false, false},
+		{"workflow", []string{".github/workflows/test.yml"}, nil, true, false, false, false, false},
+		{"examples workflow", []string{".github/workflows/examples.yml"}, nil, true, false, true, true, false},
+		{"example code", []string{"examples/caverun/game.go"}, nil, true, false, true, true, false},
+		{"pkg input", []string{"pkg/input/touchcontrols.go"}, nil, true, false, true, true, false},
+		{"pkg render", []string{"pkg/render/batch.go"}, nil, true, false, true, true, false},
+		{"pkg render3d", []string{"pkg/render3d/scene.go"}, nil, true, false, true, true, false},
+		{"web smoke script", []string{"tools/startupcheck/smoke-web.mjs"}, nil, true, false, false, true, false},
+		{"docs", []string{"docs/en/editor.md", "docs/zh/editor.md"}, map[string]DocDelta{"docs/en/editor.md": {Before: "old prose", After: "new prose"}}, false, false, false, false, true},
+		{"format reference", []string{"docs/zh/formats.md"}, map[string]DocDelta{"docs/zh/formats.md": {Before: "old prose", After: "new prose"}}, true, false, false, false, false},
+		{"changelog", []string{"CHANGELOG.md"}, map[string]DocDelta{"CHANGELOG.md": {Before: "a", After: "b"}}, true, false, false, false, false},
+		{"library pack readme", []string{"library/packs/cc0-adventurers/README.md"}, nil, true, false, false, false, false},
+		{"docs about ios", []string{"docs/en/ios.md"}, nil, false, false, false, false, true},
+		{"root markdown", []string{"README.md", "CONTRIBUTING.md"}, map[string]DocDelta{"README.md": {Before: "a", After: "b"}}, false, false, false, false, true},
+		{"shell block", []string{"docs/en/getting-started.md"}, map[string]DocDelta{"docs/en/getting-started.md": {Before: "```sh\ngame build\n```", After: "```sh\ngame build -target web\n```"}}, true, false, false, false, true},
+		{"prose next to a shell block", []string{"docs/en/getting-started.md"}, map[string]DocDelta{"docs/en/getting-started.md": {Before: "Old.\n\n```sh\ngame build\n```", After: "New.\n\n```sh\ngame build\n```"}}, false, false, false, false, true},
+		{"go block", []string{"docs/en/scenes.md"}, map[string]DocDelta{"docs/en/scenes.md": {Before: "```go\nx := 1\n```", After: "```go\nx := 2\n```"}}, false, false, false, false, true},
+		{"command", []string{"README.md"}, map[string]DocDelta{"README.md": {Before: "Run go tool game new old.", After: "Run go tool game new new."}}, true, false, false, false, true},
+		{"rename", []string{"docs/en/old.md", "docs/en/new.md"}, nil, false, false, false, false, true},
+		{"rename out of code", []string{"pkg/game/README.md", "docs/en/game.md"}, nil, true, false, false, false, true},
+		{"size budget", []string{"benchmarks/ios-ipa-budget.json"}, nil, true, true, false, false, false},
+		{"unknown", []string{"some/new.file"}, nil, true, false, false, false, false},
+		{"empty", nil, nil, true, false, true, true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := classify(tc.paths, tc.deltas)
-			want := Result{Full: tc.full, Mobile: tc.mobile, MobileSmoke: tc.mobileSmoke, Docs: tc.docsSeen}
+			want := Result{Full: tc.full, Mobile: tc.mobile, MobileSmoke: tc.mobileSmoke, WebSmoke: tc.webSmoke, Docs: tc.docsSeen}
 			if r != want {
 				t.Fatalf("classify(%q) = %+v, want %+v", tc.paths, r, want)
 			}

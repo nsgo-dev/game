@@ -18,6 +18,16 @@ bunx --bun --package=playwright@1.65.1 node tools/startupcheck/measure-web.mjs "
 
 Set `CHROMIUM_EXECUTABLE_PATH` when running locally against an existing Chrome or Chromium binary instead of Playwright's downloaded browser.
 
+## Smoke run
+
+`smoke-web.mjs` opens a built bundle of Cave Run (`caverun`) or Star Catcher's last chapter (`starcatcher`) in the same headless Chromium and bundle server, presses Start, holds the right arrow key for a second, and fails when the game view's frame before or after is blank, when the two frames do not differ (the thresholds of the examples' `smoke_test.go`), or on an uncaught page error, a console error or a Go panic. It saves the frames, and a full-page capture on failure, to the screenshot directory (default `web-smoke-screenshots`). The `web-smoke` job in `.github/workflows/examples.yml` runs it.
+
+```sh
+bunx --bun --package=playwright@1.65.1 node tools/startupcheck/smoke-web.mjs <web-bundle-dir> caverun|starcatcher [screenshot-dir]
+```
+
+`browser.mjs` holds what both scripts share: loading Playwright, launching Chromium and serving the bundle.
+
 ## Flags (`go run ./tools/startupcheck`)
 
 - `-serve <dir>`: serve a web bundle directory on `127.0.0.1:0` with `application/wasm` and `.br`/`.gz` content-encoding negotiation, printing `{"url":"..."}` on stdout.
