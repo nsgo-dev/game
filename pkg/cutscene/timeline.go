@@ -184,9 +184,13 @@ type TimelineFieldError struct {
 	Err     error
 }
 
+// Error returns the historical timeline refusal message.
 func (e *TimelineFieldError) Error() string { return e.Message }
+
+// Unwrap returns the underlying load error, when one was recorded.
 func (e *TimelineFieldError) Unwrap() error { return e.Err }
 
+// As exposes the timeline field as a load error for errors.As callers.
 func (e *TimelineFieldError) As(target any) bool {
 	if p, ok := target.(**loaderr.Error); ok {
 		*p = &loaderr.Error{Field: e.Field, Problem: e.Message}
