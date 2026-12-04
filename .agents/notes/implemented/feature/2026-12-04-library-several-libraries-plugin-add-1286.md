@@ -16,7 +16,7 @@ Status: implemented
 
 `library.ProjectLocations(dir, official, libraries)` returns the shared library first unless the list names it, then each listed library in order, relative paths joined to the project's directory. Listing the shared URL moves it to its listed position rather than adding it twice; there is no way to drop it, as the issue implies it always. `library.OpenAll` opens every location and fails on the first that cannot be read, so a mistyped or unreachable studio index is reported rather than silently shrinking the results. A location that opens an index an earlier one opened, such as `libs` and `libs/index.yaml`, is read once, so its names are not ambiguous with themselves.
 
-`-index` keeps meaning one library, and now means only that one: given, nothing else is read; left out, the project's libraries are read (only the shared one when the directory has no `game.yaml`). The CLI's shared library comes from `app.sharedLibrary`, which `Run` sets to `library.DefaultIndex` and the tests to the repository's `library` directory, so no test fetches the network.
+`-index` keeps meaning one library, and now means only that one: given, nothing else is read; left out, the project's libraries are read (only the shared one when the directory has no `game.yaml`). `sign` and `revoke`, which change a local index, now need `-index`, as an empty one would otherwise surface as a bare file error. The CLI's shared library comes from `app.sharedLibrary`, which `Run` sets to `library.DefaultIndex` and the tests to the repository's `library` directory, so no test fetches the network.
 
 ### Merged results and ambiguity
 

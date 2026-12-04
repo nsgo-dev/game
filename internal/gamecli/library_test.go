@@ -310,6 +310,13 @@ func TestLibraryKeygenSignRevoke(t *testing.T) {
 	if _, stderr := game(2, "-index", lib, "revoke", "-key", filepath.Join(keys, "example.root.key"), "example", "abc"); !strings.Contains(stderr, "neither a release key ID") {
 		t.Fatalf("revoking a malformed ID: %q", stderr)
 	}
+	// sign and revoke change a local index, which only -index names: the shared library and the project's libraries are read, never changed.
+	if _, stderr := game(2, "sign", "-key", filepath.Join(keys, "example.release.key"), "-cert", filepath.Join(keys, "example.release.cert"), "dungeon-tiles"); !strings.Contains(stderr, "sign needs -index") {
+		t.Fatalf("sign without -index: %q", stderr)
+	}
+	if _, stderr := game(2, "revoke", "-key", filepath.Join(keys, "example.root.key"), "example", entry.SHA256); !strings.Contains(stderr, "revoke needs -index") {
+		t.Fatalf("revoke without -index: %q", stderr)
+	}
 	if _, stderr := game(2, "-key", "x", "list"); !strings.Contains(stderr, "-key is for sign and revoke") {
 		t.Fatalf("-key on list: %q", stderr)
 	}

@@ -41,7 +41,7 @@ var libraryCommand = &command{
 }
 
 func defineLibrary(a *app, fs *flag.FlagSet) func() error {
-	index := fs.String("index", "", "read only this library's index, an https URL, an index file or a directory holding index.yaml, instead of the shared library and the ones the project's game.yaml lists under libraries")
+	index := fs.String("index", "", "read only this library's index, an https URL, an index file or a directory holding index.yaml, instead of the shared library and the ones the project's game.yaml lists under libraries; sign and revoke: the local index file or directory to change")
 	dir := fs.String("project", ".", "the project directory holding game.yaml, which install and remove change and list marks installed packs from")
 	kind := fs.String("kind", "", "list only packs of this kind, without Go plugins: "+strings.Join(project.PackKinds, ", "))
 	into := fs.String("dir", "", "install the pack into this directory of the project instead of the one it is installed in or its manifest names (one pack at a time)")
@@ -139,6 +139,9 @@ func defineLibrary(a *app, fs *flag.FlagSet) func() error {
 			if *key == "" || *cert == "" {
 				return usagef("sign needs -key and -cert")
 			}
+			if *index == "" {
+				return usagef("sign needs -index, the local index file or directory to change")
+			}
 			return librarySign(a, *index, *key, *cert, args)
 		case "revoke":
 			if len(args) < 2 {
@@ -146,6 +149,9 @@ func defineLibrary(a *app, fs *flag.FlagSet) func() error {
 			}
 			if *key == "" {
 				return usagef("revoke needs -key, the publisher's root key file")
+			}
+			if *index == "" {
+				return usagef("revoke needs -index, the local index file or directory to change")
 			}
 			return libraryRevoke(a, *index, *key, args[0], args[1:])
 		default:
