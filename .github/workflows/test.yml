@@ -51,18 +51,27 @@ jobs:
       fail-fast: false
       matrix:
         shard:
-          - name: packages 1/2
-            packages: other-1
+          - name: packages 1/3
+            packages: other
+            index: 1
             flags: ""
-          - name: packages 2/2
-            packages: other-2
+          - name: packages 2/3
+            packages: other
+            index: 2
+            flags: ""
+          - name: packages 3/3
+            packages: other
+            index: 3
             flags: ""
           - name: editor A-C
             packages: editor
             flags: -run=^Test([0-9]|[A-C])
-          - name: editor D-L
+          - name: editor D-G
             packages: editor
-            flags: -run=^Test[D-L]
+            flags: -run=^Test[D-G]
+          - name: editor H-L
+            packages: editor
+            flags: -run=^Test[H-L]
           - name: editor M-P
             packages: editor
             flags: -run=^Test[M-P]
@@ -91,18 +100,14 @@ jobs:
         if: needs.scope.outputs.full == 'true'
         env:
           SHARD_PACKAGES: ${{ matrix.shard.packages }}
+          SHARD_INDEX: ${{ matrix.shard.index }}
           SHARD_FLAGS: ${{ matrix.shard.flags }}
         run: |
           if [ "$SHARD_PACKAGES" = editor ]; then
             pkgs=./pkg/editor
           else
-            # Every other package, dealt alternately into two shards so neither runs the whole module (17 minutes in one job).
-            all=$(go list ./... | grep -vx 'github.com/nsgo-dev/game/pkg/editor')
-            if [ "$SHARD_PACKAGES" = other-1 ]; then
-              pkgs=$(awk 'NR % 2 == 1' <<<"$all")
-            else
-              pkgs=$(awk 'NR % 2 == 0' <<<"$all")
-            fi
+            # Every other package, dealt round-robin into three shards so none runs the whole module (17 minutes in one job, 13-14 in each of two halves).
+            pkgs=$(go list ./... | grep -vx 'github.com/nsgo-dev/game/pkg/editor' | awk -v i="$SHARD_INDEX" -v n=3 'NR % n == i % n')
           fi
           # shellcheck disable=SC2086 # one argument per package
           go tool nsgo test $pkgs -- -race -timeout=25m ${SHARD_FLAGS:+"$SHARD_FLAGS"}
@@ -169,14 +174,30 @@ jobs:
         run: |
           go install "github.com/rhysd/actionlint/cmd/actionlint@$ACTIONLINT_VERSION"
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      # Never pass -short here: TestGeneratedProjectCIWorkflowRuns, which runs the generated project's CI on each OS, runs only in this step.
       - name: Test
         if: needs.scope.outputs.full == 'true'
         shell: bash
         run: |
           # internal/gamecli builds and tests a project from every template, which takes Windows past go test's default 10-minute package timeout.
           if [ -z "$SHARD" ]; then
+            if [ "$RUNNER_OS" != macOS ]; then
+              go tool nsgo test ./... -- -timeout=25m
+              exit
+            fi
+            # On macOS the tools module's tests run beside the root suite, so the scarce macOS runner is held for less time; either failing fails the step.
+            (cd tools && go tool nsgo test ./...) >"$RUNNER_TEMP/tools.log" 2>&1 &
+            tools_pid=$!
+            set +e
             go tool nsgo test ./... -- -timeout=25m
-            exit
+            root=$?
+            wait "$tools_pid"
+            tools=$?
+            set -e
+            echo "::group::tools module"
+            cat "$RUNNER_TEMP/tools.log"
+            echo "::endgroup::"
+            exit $(( root || tools ))
           fi
           case "$SHARD" in
             "editor A-L") exec go tool nsgo test ./pkg/editor -- -timeout=25m '-run=^Test([0-9]|[A-L])' ;;
@@ -195,11 +216,7 @@ jobs:
           GAME_CHECK_ISSUE_LINKS: "1"
           GITHUB_TOKEN: ${{ github.token }}
           REQUIRE_ACTIONLINT: ${{ runner.os == 'Linux' && '1' || '0' }}
-      # The tools module (changelog, agenteval, gameschema, gameapi) is its own module, which ./... from the root does not reach; go tool nsgo test takes one directory, so it tests the module root. The last Windows package shard runs it after its package share.
-      - name: Test the tools module
-        if: needs.scope.outputs.full == 'true' && (matrix.shard == '' || matrix.shard == 'packages 4/4')
-        working-directory: tools
-        run: go tool nsgo test ./...
+      # The tools module (changelog, agenteval, gameschema, gameapi) is its own module, which ./... from the root does not reach. On macOS the Test step above runs it beside the root suite; on Linux and Windows the tools job below runs it, off this job's critical path.
 
       # The light lane, on Linux when the change is documentation only: the repocheck suite (the README, catalogs, formats, skills, docs parity and issue links) and every other test that reads a page under docs/, which internal/repocheck's TestDocsReadersRunInTheLightLane keeps listed here.
       - name: Test the repository checks and the tests that read docs/
@@ -220,6 +237,40 @@ jobs:
       - name: Check the changed files for whitespace errors
         if: needs.scope.outputs.full != 'true' && runner.os == 'Linux'
         run: git diff --check HEAD^1 HEAD
+
+  # The tools module's tests on Linux and Windows, in their own jobs so the root suite's jobs do not wait for them; go tool nsgo test takes one directory, so it tests the module root.
+  tools:
+    name: Test the tools module (${{ matrix.os }})
+    needs: scope
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [depot-ubuntu-24.04-4, depot-windows-2025-4]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - name: Check out
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Keep text fixtures in repository line-ending form
+        if: runner.os == 'Windows' && needs.scope.outputs.full == 'true'
+        shell: pwsh
+        run: |
+          git config core.autocrlf false
+          git checkout --force HEAD
+      - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Test the tools module
+        if: needs.scope.outputs.full == 'true'
+        working-directory: tools
+        run: go tool nsgo test ./...
 
   wire-ts:
     name: Test (TypeScript wire codecs & golden vectors)
@@ -483,53 +534,11 @@ jobs:
           cd "$clone"
           go tool nsgo test ./...
 
-  # Generates a real project with game new, validates its .github/workflows/ci.yml with actionlint on Linux, and runs the workflow's check and test steps on Linux, macOS and Windows.
-  template-ci:
-    name: Test generated project CI workflow (${{ matrix.os }})
-    needs: scope
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [depot-ubuntu-24.04-4, depot-macos-15, depot-windows-2025-4]
-        # The macOS leg runs on main and on manual runs only, like the macOS test job above.
-        exclude:
-          - os: ${{ github.event_name == 'pull_request' && 'depot-macos-15' || 'none' }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    steps:
-      - name: Check out
-        if: needs.scope.outputs.full == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Go
-        if: needs.scope.outputs.full == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            go.sum
-            template/platformer2d/template/go.sum
-      - name: Install pinned actionlint
-        if: runner.os == 'Linux' && needs.scope.outputs.full == 'true'
-        env:
-          ACTIONLINT_VERSION: v1.7.12
-        run: |
-          go install "github.com/rhysd/actionlint/cmd/actionlint@$ACTIONLINT_VERSION"
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - name: Lint and execute generated project CI workflow
-        if: needs.scope.outputs.full == 'true'
-        shell: bash
-        env:
-          REQUIRE_ACTIONLINT: ${{ runner.os == 'Linux' && '1' || '0' }}
-        run: go tool nsgo test ./internal/gamecli -- -v -run '^(TestTemplateCIWorkflow|TestGeneratedProjectCIWorkflowRuns)$'
-
   # The one check to require for this workflow: it fails unless the classifier and every lane above passed, so branch protection needs only this check. A superseded run must stay cancelled instead of turning its required check into a misleading failure.
   required:
     name: Test Required CI
     if: ${{ always() && !cancelled() }}
-    needs: [scope, race-linux, test, wire-ts, postgres, template-list, templates, coop2d-builds, templates-windows, template-ci]
+    needs: [scope, race-linux, test, wire-ts, postgres, template-list, templates, coop2d-builds, templates-windows, tools]
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     steps:
