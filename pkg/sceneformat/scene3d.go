@@ -322,12 +322,15 @@ func (c *Camera3DDoc) EffectiveFar() float32 {
 	return *c.Far
 }
 
+// EffectiveShiftX returns the horizontal lens shift, defaulting to zero.
 func (c *Camera3DDoc) EffectiveShiftX() float32 {
 	if c == nil || c.ShiftX == nil {
 		return 0
 	}
 	return *c.ShiftX
 }
+
+// EffectiveShiftY returns the vertical lens shift, defaulting to zero.
 func (c *Camera3DDoc) EffectiveShiftY() float32 {
 	if c == nil || c.ShiftY == nil {
 		return 0
