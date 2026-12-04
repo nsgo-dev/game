@@ -971,7 +971,7 @@ func TestFallbackOrderPCPRefusedToUPnP(t *testing.T) {
 		pcpPort:         pcp.port,
 		natpmpPort:      uint16(blackhole.LocalAddr().(*net.UDPAddr).Port),
 		igdURLs:         []*url.URL{igd.url},
-		defaultTimeout:  600 * time.Millisecond,
+		// The production DefaultTimeout, not a shorter one: the silent NAT-PMP step waits out its share, and UPnP's three HTTP round trips need the rest. A 600ms budget left UPnP about 480ms, which a loaded race-enabled run could miss.
 	})
 
 	m, err := p.Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour})
@@ -1171,7 +1171,9 @@ func TestFallbackOrderPCPToNATPMPShortV0Error(t *testing.T) {
 		pcpPort:         natpmp.port,
 		natpmpPort:      natpmp.port,
 		disableUPnP:     true,
-		defaultTimeout:  2 * time.Second,
+		// A client that ignored the v0 reply would wait out the whole PCP step, so make that step a minute: a fast fallback then finishes far below it however loaded the machine is.
+		udpStepTimeout: time.Minute,
+		defaultTimeout: 2 * time.Minute,
 	})
 	start := time.Now()
 	m, err := p.Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour})
@@ -1185,8 +1187,8 @@ func TestFallbackOrderPCPToNATPMPShortV0Error(t *testing.T) {
 		t.Fatalf("External() = %v, want %v", got, want)
 	}
 	// Must fail fast instead of waiting out the PCP step timeout.
-	if elapsed > 400*time.Millisecond {
-		t.Fatalf("fallback from 8-byte v0 response took %v, want fast fallback", elapsed)
+	if elapsed >= 30*time.Second {
+		t.Fatalf("fallback from 8-byte v0 response took %v, want it before the 1m PCP step timeout", elapsed)
 	}
 }
 
@@ -1203,13 +1205,10 @@ func TestNATPMPShortErrorResponses(t *testing.T) {
 			disablePCP:      true,
 			disableUPnP:     true,
 		})
-		start := time.Now()
+		// ErrRefused can only come from parsing the 8-byte reply: a client that ignored it would retransmit until the deadline and return ErrNoGateway.
 		_, err := p.Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour})
 		if !errors.Is(err, ErrRefused) {
 			t.Fatalf("Open err = %v, want ErrRefused", err)
-		}
-		if time.Since(start) > 400*time.Millisecond {
-			t.Fatalf("short error response timed out instead of failing fast")
 		}
 	})
 
@@ -1225,13 +1224,9 @@ func TestNATPMPShortErrorResponses(t *testing.T) {
 			disablePCP:      true,
 			disableUPnP:     true,
 		})
-		start := time.Now()
 		_, err := p.Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour})
 		if !errors.Is(err, ErrRefused) {
 			t.Fatalf("Open err = %v, want ErrRefused", err)
-		}
-		if time.Since(start) > 400*time.Millisecond {
-			t.Fatalf("short map error response timed out instead of failing fast")
 		}
 	})
 }
@@ -1342,22 +1337,29 @@ func TestUDPExchangeImmediateCancel(t *testing.T) {
 	defer blackhole.Close()
 	bhPort := uint16(blackhole.LocalAddr().(*net.UDPAddr).Port)
 
+	// With an hour between retransmissions, only cancellation closing the socket can end the read, so the result does not depend on how fast the machine is.
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
 	go func() {
-		time.Sleep(40 * time.Millisecond)
-		cancel()
+		done <- udpExchangeRetry(ctx, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), bhPort), []byte{0, 0}, time.Hour, func([]byte) (bool, error) {
+			return false, nil
+		})
 	}()
 
-	start := time.Now()
-	err = udpExchange(ctx, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), bhPort), []byte{0, 0}, func([]byte) (bool, error) {
-		return false, nil
-	})
-	elapsed := time.Since(start)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("udpExchange err = %v, want context.Canceled", err)
+	// Cancel once the request is on the wire, while the exchange waits for a reply.
+	if _, _, err := blackhole.ReadFromUDP(make([]byte, 16)); err != nil {
+		t.Fatalf("read request: %v", err)
 	}
-	if elapsed > 200*time.Millisecond {
-		t.Fatalf("udpExchange took %v to cancel, want immediate unblock", elapsed)
+	cancel()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("udpExchange err = %v, want context.Canceled", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("udpExchange did not unblock on cancel")
 	}
 }
 

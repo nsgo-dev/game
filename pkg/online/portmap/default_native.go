@@ -37,6 +37,8 @@ type nativeConfig struct {
 	defaultTimeout        time.Duration
 	renewIntervalOverride time.Duration
 	closeTimeout          time.Duration
+	// udpStepTimeout caps each PCP and NAT-PMP step; zero means maxStepUDPTimeout.
+	udpStepTimeout time.Duration
 }
 
 type nativeProvider struct {
@@ -61,6 +63,9 @@ func newNativeProvider(cfg nativeConfig) *nativeProvider {
 	}
 	if cfg.closeTimeout <= 0 {
 		cfg.closeTimeout = defaultCloseTimeout
+	}
+	if cfg.udpStepTimeout <= 0 {
+		cfg.udpStepTimeout = maxStepUDPTimeout
 	}
 	return &nativeProvider{cfg: cfg}
 }
@@ -107,7 +112,7 @@ func (p *nativeProvider) Open(ctx context.Context, req Request) (Mapping, error)
 
 	// 1. Try PCP (RFC 6887).
 	if !p.cfg.disablePCP && gatewayErr == nil && gateway.IsValid() && ctx.Err() == nil {
-		stepCtx, stepCancel := stepTimeout(ctx, remainingSteps(p.cfg, true, true), maxStepUDPTimeout)
+		stepCtx, stepCancel := stepTimeout(ctx, remainingSteps(p.cfg, true, true), p.cfg.udpStepTimeout)
 		m, err := p.openPCP(stepCtx, gateway, req)
 		stepCancel()
 		if err == nil {
@@ -120,7 +125,7 @@ func (p *nativeProvider) Open(ctx context.Context, req Request) (Mapping, error)
 
 	// 2. Try NAT-PMP (RFC 6886).
 	if !p.cfg.disableNATPMP && gatewayErr == nil && gateway.IsValid() && ctx.Err() == nil {
-		stepCtx, stepCancel := stepTimeout(ctx, remainingSteps(p.cfg, false, true), maxStepUDPTimeout)
+		stepCtx, stepCancel := stepTimeout(ctx, remainingSteps(p.cfg, false, true), p.cfg.udpStepTimeout)
 		m, err := p.openNATPMP(stepCtx, gateway, req)
 		stepCancel()
 		if err == nil {

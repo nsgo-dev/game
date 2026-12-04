@@ -258,6 +258,13 @@ func pcpMapExchange(ctx context.Context, dst netip.AddrPort, localIP netip.Addr,
 }
 
 func udpExchange(ctx context.Context, dst netip.AddrPort, payload []byte, handle func([]byte) (bool, error)) error {
+	return udpExchangeRetry(ctx, dst, payload, udpInitialRetryWait, handle)
+}
+
+// udpInitialRetryWait is the first retransmission interval of a PCP or NAT-PMP exchange, NAT-PMP's 250ms (RFC 6886 §3.1); it doubles up to 2s.
+const udpInitialRetryWait = 250 * time.Millisecond
+
+func udpExchangeRetry(ctx context.Context, dst netip.AddrPort, payload []byte, retryWait time.Duration, handle func([]byte) (bool, error)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -283,7 +290,6 @@ func udpExchange(ctx context.Context, dst netip.AddrPort, payload []byte, handle
 	defer stopCancel()
 
 	buf := make([]byte, 1280)
-	retryWait := 250 * time.Millisecond
 
 	for {
 		if err := ctx.Err(); err != nil {
