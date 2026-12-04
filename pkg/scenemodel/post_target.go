@@ -3,6 +3,7 @@ package scenemodel
 import (
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/nsgo/core"
@@ -47,8 +48,9 @@ func NewPostTarget(cx *core.Scope, dev *gpu.Device, built *Built, opts PostTarge
 	if built == nil {
 		return nil, errors.New("scenemodel: post target: nil scene")
 	}
-	if opts.Width <= 0 || opts.Height <= 0 {
-		return nil, fmt.Errorf("scenemodel: post target: size %dx%d is not positive", opts.Width, opts.Height)
+	w, h, err := postTargetSize(opts.Width, opts.Height)
+	if err != nil {
+		return nil, err
 	}
 	label := opts.Label
 	if label == "" {
@@ -59,11 +61,10 @@ func NewPostTarget(cx *core.Scope, dev *gpu.Device, built *Built, opts PostTarge
 		depthFormat = gpu.FormatDepth24Plus
 	}
 	p := &PostTarget{dev: dev, opts: built.Environment.ToneMap}
-	var err error
 	if p.hdr, err = render3d.NewHDRTarget(cx, dev, render3d.HDRTargetDesc{
 		Label:       label + ".hdr",
-		Width:       uint32(opts.Width),
-		Height:      uint32(opts.Height),
+		Width:       w,
+		Height:      h,
 		DepthFormat: depthFormat,
 		SampleCount: opts.SampleCount,
 		Retained:    opts.Retained,
@@ -129,10 +130,19 @@ func (p *PostTarget) Resolve(pass *gpu.RenderPass) error {
 
 // Resize recreates the HDR target at width x height when the size changed.
 func (p *PostTarget) Resize(width, height int) error {
-	if width <= 0 || height <= 0 {
-		return fmt.Errorf("scenemodel: post target: size %dx%d is not positive", width, height)
+	w, h, err := postTargetSize(width, height)
+	if err != nil {
+		return err
 	}
-	return p.hdr.Resize(nil, uint32(width), uint32(height))
+	return p.hdr.Resize(nil, w, h)
+}
+
+// postTargetSize checks that width and height are positive and fit a texture dimension.
+func postTargetSize(width, height int) (uint32, uint32, error) {
+	if width <= 0 || height <= 0 || int64(width) > math.MaxUint32 || int64(height) > math.MaxUint32 {
+		return 0, 0, fmt.Errorf("scenemodel: post target: size %dx%d is out of range", width, height)
+	}
+	return uint32(width), uint32(height), nil
 }
 
 // Close releases the target's GPU resources. It is safe to call on nil or more than once.
