@@ -18,8 +18,14 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-// netConfig is a two-player room ticking at 50 Hz, with a two-second grace period, a five-tick revive and a ten-tick respawn.
-var netConfig = CoopConfig{Version: 1, TickRate: 50, MaxPlayers: 2, RejoinGrace: 2 * time.Second, ReviveTicks: 5, RespawnTicks: 10}
+// netConfig is a two-player room ticking at 50 Hz, with a two-second grace period, a five-tick revive within 15 units and a ten-tick respawn. Players move two units a tick in testConfig's arena, from spawn points within reach of each other, and the objective clears after five ticks held.
+var netConfig = CoopConfig{
+	Version: 1, TickRate: 50, MaxPlayers: 2, RejoinGrace: 2 * time.Second,
+	ReviveTicks: 5, ReviveRadius: 15, RespawnTicks: 10, MoveSpeed: 100,
+	Arena:     testConfig.Arena,
+	Spawns:    testConfig.Spawns,
+	Objective: Objective{At: Point{X: 50, Y: 50}, Radius: 5, HoldTicks: 5},
+}
 
 // testServer is a SessionServer on a real WebSocket listener, with the membership changes it reported.
 type testServer struct {
@@ -61,6 +67,18 @@ func (ts *testServer) saw(m Membership) bool {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	return slices.Contains(ts.events, m)
+}
+
+// roomOf returns the code of the room the server first seated a player in, and whether it seated one.
+func (ts *testServer) roomOf() (string, bool) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	for _, m := range ts.events {
+		if m.Kind == MemberJoined {
+			return m.Code, true
+		}
+	}
+	return "", false
 }
 
 // sawKind reports whether the server reported a change of kind.
@@ -175,6 +193,40 @@ func viewOf(s *Session, peer netplay.PeerID) (ViewPlayer, bool) {
 }
 
 func you(s *Session) netplay.PeerID { id, _ := s.Client().Seated(); return id }
+
+// steer sets s's input toward where target stands in s's view, and reports whether s's player is within reach of them.
+func steer(s *Session, target netplay.PeerID, reach float32) bool {
+	me, ok := viewOf(s, you(s))
+	to, found := viewOf(s, target)
+	if !ok || !found {
+		return false
+	}
+	dx, dy := to.X-me.X, to.Y-me.Y
+	var in Input
+	switch {
+	case dx > 1:
+		in |= MoveRight
+	case dx < -1:
+		in |= MoveLeft
+	}
+	switch {
+	case dy > 1:
+		in |= MoveDown
+	case dy < -1:
+		in |= MoveUp
+	}
+	s.Client().SetInput(in)
+	return dx*dx+dy*dy <= reach*reach
+}
+
+// rulesPlayer returns how the server's rules hold the player with peer in the room with code.
+func rulesPlayer(srv *testServer, code string, peer netplay.PeerID) (Player, bool) {
+	st, ok := srv.Rules().Room(code)
+	if !ok {
+		return Player{}, false
+	}
+	return st.Player(PlayerID(peer))
+}
 
 func TestTwoClientsJoinOneRoomByCode(t *testing.T) {
 	srv := startServer(t, netConfig)
@@ -300,11 +352,63 @@ func TestClientReconnectsOnItsOwnAndRejoins(t *testing.T) {
 	a := open(t, viaProxy, "", memStore{})
 	until(t, "a is seated", seated(a), a)
 	code, id := a.Client().Code(), you(a)
+	// a holds a direction: the server lets go of it when a drops, and a sends it again once it is seated again.
+	a.Client().SetInput(MoveDown)
+	until(t, "the server has a's input", func() bool { p, _ := rulesPlayer(srv, code, id); return p.Input == MoveDown }, a)
 	px.cut()
 	until(t, "the session reconnects and rejoins", func() bool { return srv.saw(Membership{MemberRejoined, code, id}) }, a)
+	until(t, "the server has a's input again", func() bool { p, _ := rulesPlayer(srv, code, id); return p.Connected && p.Input == MoveDown }, a)
 	until(t, "a sees itself connected again", func() bool { p, ok := viewOf(a, id); return ok && p.Connected }, a)
 	if you(a) != id {
 		t.Fatalf("reconnected as %d, want %d", you(a), id)
+	}
+}
+
+func TestPlayersMoveReviveAndClearTheObjectiveOverTheNetwork(t *testing.T) {
+	srv := startServer(t, netConfig)
+	a := open(t, srv.url, "", memStore{})
+	until(t, "a is seated", seated(a), a)
+	code, idA := a.Client().Code(), you(a)
+	b := open(t, srv.url, code, memStore{})
+	until(t, "b is seated", seated(b), a, b)
+	idB := you(b)
+	if pa, ok := viewOf(b, idA); ok && (pa.X != 10 || pa.Y != 50) {
+		t.Fatalf("b sees a at %g, %g, want a's spawn point", pa.X, pa.Y)
+	}
+
+	// b walks down, out of a's reach, and a walks right through the objective, which both see charged and cleared.
+	b.Client().SetInput(MoveDown)
+	until(t, "a sees b out of reach", func() bool { p, ok := viewOf(a, idB); return ok && p.Y >= 80 }, a, b)
+	b.Client().SetInput(0)
+	a.Client().SetInput(MoveRight)
+	until(t, "a charges the objective", func() bool { v, ok := a.Client().View(); return ok && v.Charge > 0 }, a, b)
+	until(t, "both views show the objective cleared", func() bool {
+		va, oka := a.Client().View()
+		vb, okb := b.Client().View()
+		return oka && okb && va.Cleared && vb.Cleared && va.Charge == netConfig.Objective.HoldTicks
+	}, a, b)
+	a.Client().SetInput(0)
+
+	// a goes down with b standing out of reach: a neither gets up alone nor is revived, however long it waits.
+	if err := srv.Rules().Down(code, PlayerID(idA)); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "b sees a downed", func() bool { p, _ := viewOf(b, idA); return p.Downed }, a, b)
+	downedAt, _ := b.Client().View()
+	until(t, "a respawn's worth of ticks passes", func() bool {
+		v, _ := b.Client().View()
+		return v.Tick > downedAt.Tick+uint64(2*netConfig.RespawnTicks)
+	}, a, b)
+	if p, _ := viewOf(b, idA); !p.Downed || p.ReviveProgress != 0 || p.RespawnProgress != 0 {
+		t.Fatalf("a downed with b out of reach: %+v, want waiting", p)
+	}
+
+	// b walks over to a and revives them where they fell.
+	until(t, "b reaches a", func() bool { return steer(b, idA, float32(netConfig.ReviveRadius)-2) }, a, b)
+	b.Client().SetInput(0)
+	until(t, "b revives a", func() bool { p, ok := viewOf(b, idA); return ok && !p.Downed }, a, b)
+	if p, _ := viewOf(b, idA); p.X < 40 {
+		t.Fatalf("a got up at %g, %g, want where it fell", p.X, p.Y)
 	}
 }
 
@@ -347,6 +451,29 @@ func TestRoomScreenCreatesARoomAndLeavesIt(t *testing.T) {
 	app.Press("leave")
 	app.WaitFor("create", 5*time.Second)
 	until(t, "the server frees the seat", func() bool { return srv.sawKind(MemberLeft) })
+}
+
+func TestRoomScreenMovesThePlayerWithTheKeys(t *testing.T) {
+	srv := startServer(t, netConfig)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return roomScreen(cx, Launch{Server: srv.url}) })
+	app.Press("create")
+	app.WaitFor("arena", 5*time.Second)
+	app.WaitFor("text:/^Objective \\d+\\/\\d+$/", 5*time.Second)
+	code, ok := srv.roomOf()
+	if !ok {
+		t.Fatal("the server seated no one")
+	}
+	start := netConfig.Spawns[0]
+	app.KeyDown("right")
+	app.WaitUntil(5*time.Second, func() bool {
+		st, ok := srv.Rules().Room(code)
+		return ok && len(st.Players) == 1 && st.Players[0].Pos.X > start.X && st.Players[0].Pos.Y == start.Y
+	})
+	app.KeyUp("right")
+	app.WaitUntil(5*time.Second, func() bool {
+		st, ok := srv.Rules().Room(code)
+		return ok && len(st.Players) == 1 && st.Players[0].Input == 0
+	})
 }
 
 func TestRoomScreenJoinsTheInviteLinksRoomOnStart(t *testing.T) {

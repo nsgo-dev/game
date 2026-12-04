@@ -2,11 +2,14 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/input"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -17,12 +20,34 @@ const firstFrameBackground = 0x0f172a
 
 // The colors of the room screens.
 const (
-	colorText  = 0xe2e8f0
-	colorMuted = 0x94a3b8
-	colorAlert = 0xf87171
+	colorText      = 0xe2e8f0
+	colorMuted     = 0x94a3b8
+	colorAlert     = 0xf87171
+	colorArena     = 0x1e293b
+	colorObjective = 0xa78bfa
 )
 
-// Root is the game's root NSGo component: the lobby, then the room the player is in. It joins the room an invite link names on start, as the page's address on the web, otherwise the room -room names, and otherwise the room of the session it saved for the same server, as after a reload or a restart. Replace the room screen with the game's play screen, which draws each player from the View the server sends.
+// playerColors tell the players in the arena apart, in the order the view lists them.
+var playerColors = [...]uint32{0x38bdf8, 0xfbbf24, 0x34d399, 0xf472b6}
+
+// playerRadius is the size a player is drawn at, in arena units.
+const playerRadius = 6
+
+// The names of the actions game.yaml's input map binds, which move the player.
+const (
+	actionLeft  = "left"
+	actionRight = "right"
+	actionUp    = "up"
+	actionDown  = "down"
+)
+
+// moveActions pairs each movement action with the direction it holds.
+var moveActions = [...]struct {
+	action string
+	dir    Input
+}{{actionLeft, MoveLeft}, {actionRight, MoveRight}, {actionUp, MoveUp}, {actionDown, MoveDown}}
+
+// Root is the game's root NSGo component: the lobby, then the room the player is in, with the arena every player moves in. It joins the room an invite link names on start, as the page's address on the web, otherwise the room -room names, and otherwise the room of the session it saved for the same server, as after a reload or a restart. Replace the arena's drawing with the game's own, which draws each player from the View the server sends.
 func Root(cx *core.Scope) core.Node {
 	return roomScreen(cx, launch.withLink(cx.AppURL()))
 }
@@ -32,6 +57,7 @@ type roomClient struct {
 	cx      *core.Scope
 	launch  Launch
 	session *Session
+	actions *input.Actions
 	// frame changes on every step, so the screens read the session again.
 	frame   *core.Signal[uint64]
 	joined  *core.Signal[bool]
@@ -55,6 +81,11 @@ func roomScreen(cx *core.Scope, l Launch) core.Node {
 		status: core.NewSignal(cx, ""),
 		code:   core.NewSignal(cx, ""),
 	}
+	c.actions = input.NewActions()
+	Project.BindInput(c.actions)
+	// Keys count wherever the keyboard focus is, and every connected controller plays.
+	c.actions.WatchKeys(cx)
+	c.actions.WatchGamepads(cx)
 	room := l.Room
 	if saved, ok := LoadResume(cx.Storage()); room == "" && ok && saved.Server == l.Server {
 		room = saved.Room
@@ -122,6 +153,15 @@ func (c *roomClient) room(*core.Scope) core.Node {
 			return link
 		}, Style: core.Style{Color: core.RGB(colorMuted)}})
 	}
+	rows = append(rows,
+		core.Canvas{
+			TestID: "arena",
+			Label:  "Arena",
+			Style:  core.Style{Width: core.Pt(core.Points(Coop.Arena.Width)), Height: core.Pt(core.Points(Coop.Arena.Height)), Background: core.RGB(colorArena), CornerRadius: 4},
+			Draw:   c.drawArena,
+		},
+		core.Text{TestID: "objective", ContentFunc: func() string { _ = c.frame.Get(); return c.objectiveLine() }, Style: core.Style{Color: core.RGB(colorMuted)}},
+	)
 	for i := range Coop.MaxPlayers {
 		rows = append(rows, core.Text{TestID: fmt.Sprintf("player-%d", i), ContentFunc: func() string { _ = c.frame.Get(); return c.playerLine(i) }, Style: core.Style{Color: core.RGB(colorText)}})
 	}
@@ -145,10 +185,85 @@ func (c *roomClient) playerLine(i int) string {
 		return name + ": reconnecting"
 	case p.Downed && p.ReviveProgress > 0:
 		return fmt.Sprintf("%s: downed, reviving %d/%d", name, p.ReviveProgress, Coop.ReviveTicks)
+	case p.Downed && p.RespawnProgress == 0 && teammateStanding(v, p.ID):
+		return name + ": downed, waiting for a teammate"
 	case p.Downed:
 		return fmt.Sprintf("%s: downed, respawning %d/%d", name, p.RespawnProgress, Coop.RespawnTicks)
 	}
 	return name + ": standing"
+}
+
+// teammateStanding reports whether a connected player other than id stands in v, so a downed id waits for them to come near rather than getting up alone.
+func teammateStanding(v View, id netplay.PeerID) bool {
+	for _, p := range v.Players {
+		if p.ID != id && p.Connected && !p.Downed {
+			return true
+		}
+	}
+	return false
+}
+
+// objectiveLine says how far the room has charged its shared objective.
+func (c *roomClient) objectiveLine() string {
+	v, ok := c.client().View()
+	switch {
+	case !ok:
+		return ""
+	case v.Cleared:
+		return "Objective cleared"
+	}
+	return fmt.Sprintf("Objective %d/%d", v.Charge, Coop.Objective.HoldTicks)
+}
+
+// drawArena draws the arena scaled to the canvas: the objective with its charge, a reach ring around each downed player that a teammate stands in to revive them, and every player, the viewer ringed, a downed player hollow and a reconnecting one faded.
+func (c *roomClient) drawArena(d *core.Drawing, size core.Size) {
+	_ = c.frame.Get()
+	sx, sy := float32(size.Width)/float32(Coop.Arena.Width), float32(size.Height)/float32(Coop.Arena.Height)
+	scale := min(sx, sy)
+	o := Coop.Objective
+	ox, oy, rad := float32(o.At.X)*sx, float32(o.At.Y)*sy, float32(o.Radius)*scale
+	d.SetFillColor(core.RGBA(colorObjective, 0.2)).BeginPath().Ellipse(ox, oy, rad, rad).Fill()
+	v, ok := c.client().View()
+	if !ok {
+		return
+	}
+	if v.Charge > 0 {
+		end := -math.Pi/2 + 2*math.Pi*float32(min(v.Charge, o.HoldTicks))/float32(o.HoldTicks)
+		d.SetStrokeColor(core.RGB(colorObjective)).SetLineWidth(3).BeginPath().Arc(ox, oy, rad, -math.Pi/2, end, false).Stroke()
+	}
+	for _, p := range v.Players {
+		if p.Downed && p.Connected {
+			r := float32(Coop.ReviveRadius) * scale
+			d.SetStrokeColor(core.RGBA(colorMuted, 0.5)).SetLineWidth(1).BeginPath().Ellipse(p.X*sx, p.Y*sy, r, r).Stroke()
+		}
+	}
+	for i, p := range v.Players {
+		x, y, r := p.X*sx, p.Y*sy, playerRadius*scale
+		alpha := float32(1)
+		if !p.Connected {
+			alpha = 0.35
+		}
+		color := core.RGBA(playerColors[i%len(playerColors)], alpha)
+		if p.Downed {
+			d.SetStrokeColor(color).SetLineWidth(2).BeginPath().Ellipse(x, y, r-1, r-1).Stroke()
+		} else {
+			d.SetFillColor(color).BeginPath().Ellipse(x, y, r, r).Fill()
+		}
+		if p.ID == v.You {
+			d.SetStrokeColor(core.RGB(colorText)).SetLineWidth(1.5).BeginPath().Ellipse(x, y, r+3, r+3).Stroke()
+		}
+	}
+}
+
+// heldInput is the directions the player holds on this step.
+func (c *roomClient) heldInput() Input {
+	var in Input
+	for _, m := range moveActions {
+		if c.actions.Pressed(m.action) {
+			in |= m.dir
+		}
+	}
+	return in
 }
 
 // invite is the base of the room's invite link: the page's address on the web, with no room in it yet, or "" where the game was not opened from a web link.
@@ -241,11 +356,13 @@ func (c *roomClient) dispose() {
 	}
 }
 
-// step steps the session once a tick and moves the screens between the lobby and the room.
+// step steps the session once a tick with the directions the player holds, and moves the screens between the lobby and the room.
 func (c *roomClient) step() {
+	c.actions.Step()
 	if c.session == nil {
 		return
 	}
+	c.client().SetInput(c.heldInput())
 	err := c.session.Step()
 	c.frame.Update(func(n uint64) uint64 { return n + 1 })
 	if refused := c.client().Refused(); refused != nil {

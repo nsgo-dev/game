@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"math"
 	"reflect"
 	"testing"
 )
@@ -20,10 +21,15 @@ func TestWireMessagesRoundTrip(t *testing.T) {
 	if got, err := decodeRefused(encodeRefused(RefusedRoomFull)); err != nil || got != RefusedRoomFull {
 		t.Errorf("refused: got %v, %v", got, err)
 	}
-	v := View{Tick: 1 << 40, You: 3, Players: []ViewPlayer{
-		{ID: 2, Connected: true},
-		{ID: 3, Connected: true, Downed: true, ReviveProgress: 12},
-		{ID: 9, Downed: true, RespawnProgress: 70000},
+	for _, in := range []Input{0, MoveLeft | MoveUp, MoveRight | MoveDown} {
+		if got, err := decodeInput(encodeInput(in)); err != nil || got != in {
+			t.Errorf("input %v: got %v, %v", in, got, err)
+		}
+	}
+	v := View{Tick: 1 << 40, You: 3, Charge: 150, Cleared: true, Players: []ViewPlayer{
+		{ID: 2, Connected: true, X: 12.5, Y: 180},
+		{ID: 3, Connected: true, Downed: true, ReviveProgress: 12, X: 0, Y: 0.25},
+		{ID: 9, Downed: true, RespawnProgress: 70000, X: 319, Y: 90},
 	}}
 	got, err := decodeView(encodeView(v))
 	if err != nil {
@@ -62,6 +68,11 @@ func TestWireRefusesMalformedMessages(t *testing.T) {
 	if _, err := decodeRefused([]byte{msgRefused, 0}); !errors.Is(err, errMalformed) {
 		t.Errorf("refusal without a reason: %v", err)
 	}
+	for _, b := range [][]byte{{msgInput}, {msgInput, byte(MoveLeft), 0}, {msgInput, 1 << 4}, {msgView, 1}} {
+		if _, err := decodeInput(b); !errors.Is(err, errMalformed) {
+			t.Errorf("decodeInput(%v) = %v, want errMalformed", b, err)
+		}
+	}
 	view := encodeView(View{Tick: 1, You: 1, Players: []ViewPlayer{{ID: 1, Connected: true}}})
 	if _, err := decodeView(view[:len(view)-1]); !errors.Is(err, errMalformed) {
 		t.Errorf("truncated view: %v", err)
@@ -70,6 +81,15 @@ func TestWireRefusesMalformedMessages(t *testing.T) {
 	bad[viewHeader+4] = 0x80
 	if _, err := decodeView(bad); !errors.Is(err, errMalformed) {
 		t.Errorf("view with unknown flags: %v", err)
+	}
+	bad = append([]byte(nil), view...)
+	bad[viewHeader-2] = 0x80
+	if _, err := decodeView(bad); !errors.Is(err, errMalformed) {
+		t.Errorf("view with unknown room flags: %v", err)
+	}
+	bad = encodeView(View{Tick: 1, You: 1, Players: []ViewPlayer{{ID: 1, Connected: true, X: float32(math.NaN())}}})
+	if _, err := decodeView(bad); !errors.Is(err, errMalformed) {
+		t.Errorf("view with a position that is not a number: %v", err)
 	}
 }
 

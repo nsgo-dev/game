@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,7 +19,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// coopYAML is the room rules and tuning: the tick rate, the room size, the rejoin grace period, and the revive and respawn times.
+// coopYAML is the room rules and tuning: the tick rate, the room size, the rejoin grace period, the revive and respawn times, the arena with its spawn points, and the shared objective.
 //
 //go:embed coop.yaml
 var coopYAML []byte
@@ -28,7 +30,7 @@ var Coop = mustParseCoopConfig(coopYAML)
 // coopConfigVersion is the only version of coop.yaml this template reads.
 const coopConfigVersion = 1
 
-// CoopConfig is the schema of coop.yaml.
+// CoopConfig is the schema of coop.yaml. Distances are in arena units, the same units as the arena's size.
 type CoopConfig struct {
 	// Version is the schema version, coopConfigVersion.
 	Version int `yaml:"version"`
@@ -38,10 +40,61 @@ type CoopConfig struct {
 	MaxPlayers int `yaml:"maxPlayers"`
 	// RejoinGrace is how long a player who left keeps their place and state in the room.
 	RejoinGrace time.Duration `yaml:"rejoinGrace"`
-	// ReviveTicks is how many consecutive ticks a standing, connected teammate takes to revive a downed player.
+	// ReviveTicks is how many consecutive ticks a standing, connected teammate within ReviveRadius takes to revive a downed player.
 	ReviveTicks int `yaml:"reviveTicks"`
-	// RespawnTicks is how many consecutive ticks a downed player with no standing, connected teammate waits to get up alone.
+	// ReviveRadius is how near a standing teammate must be to revive a downed player.
+	ReviveRadius float64 `yaml:"reviveRadius"`
+	// RespawnTicks is how many consecutive ticks a downed player with no standing, connected teammate waits to get up alone at their spawn point.
 	RespawnTicks int `yaml:"respawnTicks"`
+	// MoveSpeed is how far a standing player moves in a second.
+	MoveSpeed float64 `yaml:"moveSpeed"`
+	// Arena is the size of the room's playing field, whose top left corner is at 0, 0.
+	Arena Size `yaml:"arena"`
+	// Spawns are where players start and get up alone, one for each seat: at least MaxPlayers of them, inside the arena.
+	Spawns []Point `yaml:"spawns"`
+	// Objective is the room's shared objective.
+	Objective Objective `yaml:"objective"`
+}
+
+// Point is a position in the arena, written [x, y] in coop.yaml.
+type Point struct {
+	X, Y float64
+}
+
+// MarshalYAML writes p as [x, y].
+func (p Point) MarshalYAML() (any, error) {
+	num := func(f float64) *yaml.Node {
+		return &yaml.Node{Kind: yaml.ScalarNode, Value: strconv.FormatFloat(f, 'g', -1, 64)}
+	}
+	return &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle, Content: []*yaml.Node{num(p.X), num(p.Y)}}, nil
+}
+
+// UnmarshalYAML reads p from [x, y], refusing any other number of values.
+func (p *Point) UnmarshalYAML(n *yaml.Node) error {
+	var xy []float64
+	if err := n.Decode(&xy); err != nil {
+		return err
+	}
+	if len(xy) != 2 {
+		return fmt.Errorf("line %d: a point is [x, y], not %d numbers", n.Line, len(xy))
+	}
+	p.X, p.Y = xy[0], xy[1]
+	return nil
+}
+
+// Size is the width and height of the arena.
+type Size struct {
+	Width  float64 `yaml:"width"`
+	Height float64 `yaml:"height"`
+}
+
+// Objective is a circle in the arena that the room clears together: every tick with a standing, connected player inside it charges it by one, and it is cleared once charged HoldTicks times. Ticks with no one inside keep the charge.
+type Objective struct {
+	// At is the circle's center.
+	At     Point   `yaml:"at"`
+	Radius float64 `yaml:"radius"`
+	// HoldTicks is the charge that clears the objective.
+	HoldTicks int `yaml:"holdTicks"`
 }
 
 // Validate reports the first value of c that is out of range.
@@ -57,10 +110,34 @@ func (c CoopConfig) Validate() error {
 		return fmt.Errorf("coop: rejoinGrace %s is shorter than one tick", c.RejoinGrace)
 	case c.ReviveTicks <= 0:
 		return fmt.Errorf("coop: reviveTicks %d is not positive", c.ReviveTicks)
+	case !(c.ReviveRadius > 0):
+		return fmt.Errorf("coop: reviveRadius %g is not positive", c.ReviveRadius)
 	case c.RespawnTicks <= 0:
 		return fmt.Errorf("coop: respawnTicks %d is not positive", c.RespawnTicks)
+	case !(c.MoveSpeed > 0):
+		return fmt.Errorf("coop: moveSpeed %g is not positive", c.MoveSpeed)
+	case !(c.Arena.Width > 0) || !(c.Arena.Height > 0) || math.IsInf(c.Arena.Width, 0) || math.IsInf(c.Arena.Height, 0):
+		return fmt.Errorf("coop: arena %gx%g is not a positive size", c.Arena.Width, c.Arena.Height)
+	case len(c.Spawns) < c.MaxPlayers:
+		return fmt.Errorf("coop: %d spawns for %d players", len(c.Spawns), c.MaxPlayers)
+	case !(c.Objective.Radius > 0):
+		return fmt.Errorf("coop: objective radius %g is not positive", c.Objective.Radius)
+	case c.Objective.HoldTicks <= 0:
+		return fmt.Errorf("coop: objective holdTicks %d is not positive", c.Objective.HoldTicks)
+	case !c.inArena(c.Objective.At):
+		return fmt.Errorf("coop: objective at %g, %g is outside the arena", c.Objective.At.X, c.Objective.At.Y)
+	}
+	for i, p := range c.Spawns {
+		if !c.inArena(p) {
+			return fmt.Errorf("coop: spawn %d at %g, %g is outside the arena", i, p.X, p.Y)
+		}
 	}
 	return nil
+}
+
+// inArena reports whether p is inside the arena, its edges included.
+func (c CoopConfig) inArena(p Point) bool {
+	return p.X >= 0 && p.X <= c.Arena.Width && p.Y >= 0 && p.Y <= c.Arena.Height
 }
 
 // GraceTicks is RejoinGrace in whole ticks.
@@ -89,12 +166,21 @@ func ParseCoopConfig(data []byte) (CoopConfig, error) {
 	return c, nil
 }
 
-// EncodeCoopConfig writes c as coop.yaml, with its fields in schema order, so that parsing and encoding the file changes nothing.
+// EncodeCoopConfig writes c as coop.yaml, with its fields in schema order and two-space indents, so that parsing and encoding the file changes nothing.
 func EncodeCoopConfig(c CoopConfig) ([]byte, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
-	return yaml.Marshal(c)
+	var b bytes.Buffer
+	enc := yaml.NewEncoder(&b)
+	enc.SetIndent(2)
+	if err := enc.Encode(c); err != nil {
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
 }
 
 func mustParseCoopConfig(data []byte) CoopConfig {
@@ -135,13 +221,28 @@ func RoomFromInvite(link string) (string, bool) {
 
 // Errors the Server returns.
 var (
-	ErrRoomExists  = errors.New("coop: room exists")
-	ErrUnknownRoom = errors.New("coop: no room with that code")
-	ErrRoomFull    = errors.New("coop: room full")
-	ErrInRoom      = errors.New("coop: player already in the room")
-	ErrNotInRoom   = errors.New("coop: player not in the room")
-	ErrConnected   = errors.New("coop: player is connected")
-	ErrGraceOver   = errors.New("coop: rejoin grace period over")
+	ErrRoomExists   = errors.New("coop: room exists")
+	ErrUnknownRoom  = errors.New("coop: no room with that code")
+	ErrRoomFull     = errors.New("coop: room full")
+	ErrInRoom       = errors.New("coop: player already in the room")
+	ErrNotInRoom    = errors.New("coop: player not in the room")
+	ErrConnected    = errors.New("coop: player is connected")
+	ErrNotConnected = errors.New("coop: player is not connected")
+	ErrGraceOver    = errors.New("coop: rejoin grace period over")
+)
+
+// Input is the directions a player holds, which the server moves them by on every tick while they stand. Opposite directions cancel out.
+type Input uint8
+
+// The directions of an Input.
+const (
+	MoveLeft Input = 1 << iota
+	MoveRight
+	MoveUp
+	MoveDown
+
+	// inputMask is every direction an Input has.
+	inputMask = MoveLeft | MoveRight | MoveUp | MoveDown
 )
 
 // Player is one player's state in a room.
@@ -149,6 +250,12 @@ type Player struct {
 	ID        string
 	Connected bool
 	Downed    bool
+	// Spawn is the index in CoopConfig.Spawns of the player's spawn point, the lowest one free when they joined.
+	Spawn int
+	// Pos is where the player is in the arena.
+	Pos Point
+	// Input is the directions the player last sent; it is cleared when they leave.
+	Input Input
 	// LeftAt is the room tick at which the player left, while not Connected.
 	LeftAt          uint64
 	ReviveProgress  int
@@ -160,6 +267,10 @@ type RoomState struct {
 	Code    string
 	Tick    uint64
 	Players []Player
+	// Charge is the shared objective's charge, up to its HoldTicks.
+	Charge int
+	// Cleared is whether the room has cleared its objective.
+	Cleared bool
 }
 
 // Player returns the player id of the room, and whether it is in the room.
@@ -175,6 +286,8 @@ type room struct {
 	code    string
 	tick    uint64
 	players map[string]*Player
+	charge  int
+	cleared bool
 }
 
 // Server is the authoritative co-op rules for any number of rooms, advanced one fixed tick at a time. It is safe for concurrent use.
@@ -206,7 +319,7 @@ func (s *Server) CreateRoom(code string) error {
 	return nil
 }
 
-// Join adds the new player id to the room with code. A player who left and is still in the grace period uses Rejoin instead.
+// Join adds the new player id to the room with code, at the lowest spawn point no other player in the room has. A player who left and is still in the grace period uses Rejoin instead.
 func (s *Server) Join(code, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -219,11 +332,17 @@ func (s *Server) Join(code, id string) error {
 	case len(r.players) >= s.cfg.MaxPlayers:
 		return ErrRoomFull
 	}
-	r.players[id] = &Player{ID: id, Connected: true}
+	// The room has fewer players than seats, and at least as many spawn points as seats, so one is free.
+	used := make([]bool, len(s.cfg.Spawns))
+	for _, p := range r.players {
+		used[p.Spawn] = true
+	}
+	spawn := slices.Index(used, false)
+	r.players[id] = &Player{ID: id, Connected: true, Spawn: spawn, Pos: s.cfg.Spawns[spawn]}
 	return nil
 }
 
-// Leave disconnects player id, who keeps their place and state for the grace period.
+// Leave disconnects player id, who keeps their place and state for the grace period, and lets go of their input.
 func (s *Server) Leave(code, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -234,6 +353,7 @@ func (s *Server) Leave(code, id string) error {
 	if p.Connected {
 		p.Connected, p.LeftAt = false, s.rooms[code].tick
 		p.ReviveProgress, p.RespawnProgress = 0, 0
+		p.Input = 0
 	}
 	return nil
 }
@@ -270,6 +390,21 @@ func (s *Server) Rejoin(code, id string) error {
 	return nil
 }
 
+// SetInput sets the directions connected player id holds, which move them from the next tick on.
+func (s *Server) SetInput(code, id string, in Input) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := s.player(code, id)
+	switch {
+	case err != nil:
+		return err
+	case !p.Connected:
+		return ErrNotConnected
+	}
+	p.Input = in & inputMask
+	return nil
+}
+
 // Down marks player id as downed, as the game's rules do when the player's health runs out.
 func (s *Server) Down(code, id string) error {
 	s.mu.Lock()
@@ -284,7 +419,9 @@ func (s *Server) Down(code, id string) error {
 	return nil
 }
 
-// Tick advances the room with code by one fixed step: it removes the players whose grace period ran out, returning their IDs in order, and advances the revive or solo respawn of every connected, downed player. A room with no players left is closed.
+// Tick advances the room with code by one fixed step and returns the IDs of the players whose grace period ran out, in order. In turn, it removes those players, closing a room no one is left in; moves every connected, standing player by their input, within the arena; advances every connected, downed player toward a revive while a standing teammate is within reviveRadius, or toward getting up alone at their spawn point while no teammate is standing, and holds them while teammates stand but none is near; and charges the objective while a standing player is inside it.
+//
+// Who stands where is decided once, after moving and before anyone gets up this tick, so that the result does not depend on the order players are visited in.
 func (s *Server) Tick(code string) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -308,32 +445,76 @@ func (s *Server) Tick(code string) ([]string, error) {
 		return expired, nil
 	}
 
-	// Who is standing is decided once, before any player gets up this tick, so that the result does not depend on the order players are visited in.
-	standing := 0
+	step := s.cfg.MoveSpeed / float64(s.cfg.TickRate)
+	var standing []Point
 	for _, p := range r.players {
-		if p.Connected && !p.Downed {
-			standing++
+		if !p.Connected || p.Downed {
+			continue
 		}
+		p.Pos = s.move(p.Pos, p.Input, step)
+		standing = append(standing, p.Pos)
 	}
+
 	for _, p := range r.players {
 		if !p.Connected || !p.Downed {
 			continue
 		}
-		if standing > 0 {
+		near := slices.ContainsFunc(standing, func(q Point) bool { return within(p.Pos, q, s.cfg.ReviveRadius) })
+		switch {
+		case near:
 			p.RespawnProgress = 0
 			p.ReviveProgress++
 			if p.ReviveProgress >= s.cfg.ReviveTicks {
 				p.Downed, p.ReviveProgress = false, 0
 			}
-		} else {
+		case len(standing) == 0:
 			p.ReviveProgress = 0
 			p.RespawnProgress++
 			if p.RespawnProgress >= s.cfg.RespawnTicks {
 				p.Downed, p.RespawnProgress = false, 0
+				p.Pos = s.cfg.Spawns[p.Spawn]
 			}
+		default:
+			p.ReviveProgress, p.RespawnProgress = 0, 0
 		}
 	}
+
+	o := s.cfg.Objective
+	if !r.cleared && slices.ContainsFunc(standing, func(q Point) bool { return within(o.At, q, o.Radius) }) {
+		r.charge++
+		r.cleared = r.charge >= o.HoldTicks
+	}
 	return expired, nil
+}
+
+// move returns p moved step along the directions in, at the same speed diagonally, and kept inside the arena.
+func (s *Server) move(p Point, in Input, step float64) Point {
+	var dx, dy float64
+	if in&MoveLeft != 0 {
+		dx--
+	}
+	if in&MoveRight != 0 {
+		dx++
+	}
+	if in&MoveUp != 0 {
+		dy--
+	}
+	if in&MoveDown != 0 {
+		dy++
+	}
+	if dx != 0 && dy != 0 {
+		dx, dy = dx*math.Sqrt2/2, dy*math.Sqrt2/2
+	}
+	return Point{
+		X: min(max(p.X+dx*step, 0), s.cfg.Arena.Width),
+		Y: min(max(p.Y+dy*step, 0), s.cfg.Arena.Height),
+	}
+}
+
+// within reports whether a and b are at most r apart.
+func within(a, b Point, r float64) bool {
+	dx, dy := a.X-b.X, a.Y-b.Y
+	return dx*dx+dy*dy <= r*r
 }
 
 // Room returns a copy of the state of the room with code, and whether it is open.
@@ -344,7 +525,7 @@ func (s *Server) Room(code string) (RoomState, bool) {
 	if r == nil {
 		return RoomState{}, false
 	}
-	st := RoomState{Code: r.code, Tick: r.tick, Players: make([]Player, 0, len(r.players))}
+	st := RoomState{Code: r.code, Tick: r.tick, Players: make([]Player, 0, len(r.players)), Charge: r.charge, Cleared: r.cleared}
 	for _, p := range r.players {
 		st.Players = append(st.Players, *p)
 	}

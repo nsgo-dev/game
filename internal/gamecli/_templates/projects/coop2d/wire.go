@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
@@ -20,6 +21,8 @@ const (
 	msgRefused byte = 4
 	// msgView is one player's view of their room after a tick.
 	msgView byte = 5
+	// msgInput is the directions a seated client's player holds.
+	msgInput byte = 6
 )
 
 // maxCodeLen is the longest room code the wire carries.
@@ -112,20 +115,34 @@ func decodeRefused(b []byte) (Refusal, error) {
 	return Refusal(b[1]), nil
 }
 
+func encodeInput(in Input) []byte { return []byte{msgInput, byte(in)} }
+
+func decodeInput(b []byte) (Input, error) {
+	if len(b) != 2 || b[0] != msgInput || Input(b[1])&^inputMask != 0 {
+		return 0, errMalformed
+	}
+	return Input(b[1]), nil
+}
+
 // ViewPlayer is one player of a room as a client sees them.
 type ViewPlayer struct {
 	ID        netplay.PeerID
 	Connected bool
 	Downed    bool
+	// X and Y are where the player is in the arena.
+	X, Y float32
 	// ReviveProgress and RespawnProgress count the consecutive ticks toward getting up, as Player's do.
 	ReviveProgress  int
 	RespawnProgress int
 }
 
-// View is one player's view of their room after a tick: the room's tick, who the viewer is, and every player sorted by ID.
+// View is one player's view of their room after a tick: the room's tick, who the viewer is, the shared objective's charge, and every player sorted by ID.
 type View struct {
-	Tick    uint64
-	You     netplay.PeerID
+	Tick uint64
+	You  netplay.PeerID
+	// Charge and Cleared are the room's RoomState.Charge and RoomState.Cleared.
+	Charge  int
+	Cleared bool
 	Players []ViewPlayer
 }
 
@@ -140,8 +157,10 @@ func (v View) Me() (ViewPlayer, bool) {
 }
 
 const (
-	viewHeader = 1 + 8 + 4 + 1
-	viewPlayer = 4 + 1 + 2 + 2
+	viewHeader = 1 + 8 + 4 + 2 + 1 + 1
+	viewPlayer = 4 + 1 + 2 + 2 + 4 + 4
+	// The flags of a View on the wire.
+	flagCleared = 1 << 0
 	// The flags of a ViewPlayer on the wire.
 	flagConnected = 1 << 0
 	flagDowned    = 1 << 1
@@ -152,7 +171,12 @@ func encodeView(v View) []byte {
 	b = append(b, msgView)
 	b = binary.BigEndian.AppendUint64(b, v.Tick)
 	b = binary.BigEndian.AppendUint32(b, uint32(v.You))
-	b = append(b, byte(len(v.Players)))
+	b = binary.BigEndian.AppendUint16(b, clampUint16(v.Charge))
+	var roomFlags byte
+	if v.Cleared {
+		roomFlags |= flagCleared
+	}
+	b = append(b, roomFlags, byte(len(v.Players)))
 	for _, p := range v.Players {
 		var flags byte
 		if p.Connected {
@@ -165,6 +189,8 @@ func encodeView(v View) []byte {
 		b = append(b, flags)
 		b = binary.BigEndian.AppendUint16(b, clampUint16(p.ReviveProgress))
 		b = binary.BigEndian.AppendUint16(b, clampUint16(p.RespawnProgress))
+		b = binary.BigEndian.AppendUint32(b, math.Float32bits(p.X))
+		b = binary.BigEndian.AppendUint32(b, math.Float32bits(p.Y))
 	}
 	return b
 }
@@ -173,16 +199,18 @@ func decodeView(b []byte) (View, error) {
 	if len(b) < viewHeader || b[0] != msgView {
 		return View{}, errMalformed
 	}
-	v := View{Tick: binary.BigEndian.Uint64(b[1:]), You: netplay.PeerID(binary.BigEndian.Uint32(b[9:]))}
-	n := int(b[13])
-	if len(b) != viewHeader+n*viewPlayer {
+	v := View{Tick: binary.BigEndian.Uint64(b[1:]), You: netplay.PeerID(binary.BigEndian.Uint32(b[9:])), Charge: int(binary.BigEndian.Uint16(b[13:]))}
+	roomFlags, n := b[15], int(b[16])
+	if roomFlags&^flagCleared != 0 || len(b) != viewHeader+n*viewPlayer {
 		return View{}, errMalformed
 	}
+	v.Cleared = roomFlags&flagCleared != 0
 	v.Players = make([]ViewPlayer, n)
 	for i := range v.Players {
 		p := b[viewHeader+i*viewPlayer:]
 		flags := p[4]
-		if flags&^(flagConnected|flagDowned) != 0 {
+		x, y := math.Float32frombits(binary.BigEndian.Uint32(p[9:])), math.Float32frombits(binary.BigEndian.Uint32(p[13:]))
+		if flags&^(flagConnected|flagDowned) != 0 || !finite(x) || !finite(y) {
 			return View{}, errMalformed
 		}
 		v.Players[i] = ViewPlayer{
@@ -191,10 +219,14 @@ func decodeView(b []byte) (View, error) {
 			Downed:          flags&flagDowned != 0,
 			ReviveProgress:  int(binary.BigEndian.Uint16(p[5:])),
 			RespawnProgress: int(binary.BigEndian.Uint16(p[7:])),
+			X:               x,
+			Y:               y,
 		}
 	}
 	return v, nil
 }
+
+func finite(f float32) bool { return !math.IsNaN(float64(f)) && !math.IsInf(float64(f), 0) }
 
 func clampUint16(n int) uint16 {
 	return uint16(min(max(n, 0), 1<<16-1))

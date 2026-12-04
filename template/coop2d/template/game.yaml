@@ -9,6 +9,40 @@ display:
   width: 320
   height: 180
   mode: fit
+input:
+  actions:
+    - name: left
+      bindings:
+        - kind: key
+          key: left
+        - kind: keyCode
+          code: KeyA
+        - kind: gamepadButton
+          button: dpadLeft
+    - name: right
+      bindings:
+        - kind: key
+          key: right
+        - kind: keyCode
+          code: KeyD
+        - kind: gamepadButton
+          button: dpadRight
+    - name: up
+      bindings:
+        - kind: key
+          key: up
+        - kind: keyCode
+          code: KeyW
+        - kind: gamepadButton
+          button: dpadUp
+    - name: down
+      bindings:
+        - kind: key
+          key: down
+        - kind: keyCode
+          code: KeyS
+        - kind: gamepadButton
+          button: dpadDown
 export:
   output: dist
   presets:

@@ -15,8 +15,7 @@
 | `starter` | 一个点击得分的 2D 游戏：固定步长循环上的动画精灵、原生 HUD 和无头测试，是最小的起步项目。默认模板。 | `github.com/nsgo-dev/game/template` |
 | `action3d` | 第三人称 3D 动作冒险：环绕相机、由状态机混合的奔跑、跳跃和攻击动画、近战敌人，以及打开通往目标的大门的钥匙（[说明](template-action3d.md)）。 | `github.com/nsgo-dev/game/template/action3d` |
 | `cards2d` | [Suit Ladders](template-cards2d.md)，一款支持拖放卡牌的单人纸牌游戏。牌组和牌桌写在 YAML 中，牌局有编号，遇到新版存档或写入失败时会显示本地化提示。 | `github.com/nsgo-dev/game/template/cards2d` |
-| `coop2d` | 1 到 4 人的联网 2D 协作房间：房间码和邀请链接、WebSocket 服务器上的权威固定 tick、按玩家区分的视图、宽限期内刷新后重新加入、队友救起倒地玩家和单人重生，调优写在 YAML 里，带专用服务器模式和基于真实连接的无头测试（[说明](template-coop2d.md)）。 | `github.com/nsgo-dev/game/template/coop2d` |
-| `farm2d` | [蓟花农场](template-farm2d.md)，农场与生活模拟：28 天一季的昼夜时钟和强制结束的一天、浇水一天才长一阶段且过季枯萎的三种作物、锄头、水壶和镰刀、夜间结算并显示当天收入的出货箱、按营业时间开门的商店、按日程行动并有礼物偏好的村民、工作台的两个配方和每天早上的存档，日历、作物、物品、配方和日程都写在 YAML 里。 | `github.com/nsgo-dev/game/template/farm2d` |
+| `coop2d` | 1 到 4 人的联网 2D 协作房间：房间码和邀请链接、WebSocket 服务器上的权威固定 tick、玩家在场地里移动且每人有自己的视图、共同目标、宽限期内刷新后重新加入、队友站到附近救起倒地玩家和单人重生，调优写在 YAML 里，带专用服务器模式和基于真实连接的无头测试（[说明](template-coop2d.md)）。 | `github.com/nsgo-dev/game/template/coop2d` |
 | `fighting2d` | 一对一的 2D 格斗游戏：两名原创角色，有搓招触发的必杀技、连段、上下段防御、回合和计时，可对战电脑或第二名玩家，用键盘、手柄或触屏操作。详见[格斗游戏模板](template-fighting2d.md)。 | `github.com/nsgo-dev/game/template/fighting2d` |
 | `fps3d` | 一个 3D 第一人称射击竞技场：即时命中和弹体两种武器，用 `ai` 和 `physics3d` 实现会巡逻、搜寻和射击的敌人，生命和弹药拾取物，以及三波要清除的敌人，可用键盘鼠标、游戏手柄或触屏游玩。详见 [fps3d 模板](template-fps3d.md)。 | `github.com/nsgo-dev/game/template/fps3d` |
 | `idle` | 一个放置游戏：生产器、升级、大数、回来时结算离线进度和转生，有胜有负。模板包含中英文 HUD 和提示卡片字符串表；详见[放置游戏模板](template-idle.md)。 | `github.com/nsgo-dev/game/template/idle` |
@@ -132,7 +131,7 @@ internal/gamecli/
 | `version` | `1` |
 | `id` | 模板名称，即 `game new -template` 接受的值 |
 | `title`、`summary` | 显示标题和一行简介，以语言代码为键；`en` 必填 |
-| `genre` | `action`、`arcade`、`card`、`co-op`、`farming`、`fighting`、`fps`、`idle`、`platformer`、`puzzle`、`racing`、`rhythm`、`roguelike`、`rpg`、`rts`、`shmup`、`starter`、`tower-defense`、`visual-novel` 之一 |
+| `genre` | `action`、`arcade`、`card`、`co-op`、`fighting`、`fps`、`idle`、`platformer`、`puzzle`、`racing`、`rhythm`、`roguelike`、`rpg`、`rts`、`shmup`、`starter`、`tower-defense`、`visual-novel` 之一 |
 | `dimension` | `2d` 或 `3d` |
 | `orientation` | `landscape`、`portrait` 或 `any` |
 | `players` | `min` 和 `max`（至少为 1，`max` 不小于 `min`），以及 `local` 和 `online` |

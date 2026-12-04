@@ -113,8 +113,12 @@ func (s *SessionServer) Run(ctx context.Context) error { return s.Host.Run(ctx) 
 // PlayerID is the rules' ID of the player a client with peer ID is.
 func PlayerID(peer netplay.PeerID) string { return strconv.FormatUint(uint64(peer), 10) }
 
-// route handles a client's request, which is all a client sends, and delivers nothing to a room's match.
+// route handles what a client sends, a request for a seat or its player's input, and delivers nothing to a room's match.
 func (s *SessionServer) route(_ *gameserver.Room, p netplay.Packet) *gameserver.Room {
+	if len(p.Payload) > 0 && p.Payload[0] == msgInput {
+		s.input(p.From, p.Payload)
+		return nil
+	}
 	h, err := decodeHello(p.Payload)
 	if err != nil {
 		return nil
@@ -126,6 +130,20 @@ func (s *SessionServer) route(_ *gameserver.Room, p netplay.Packet) *gameserver.
 	}
 	s.send(p.From, encodeWelcome(welcome{code: code, you: p.From}))
 	return nil
+}
+
+// input sets the directions a seated peer's player holds, and ignores a malformed message or one from a peer with no seat.
+func (s *SessionServer) input(peer netplay.PeerID, payload []byte) {
+	in, err := decodeInput(payload)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	code, ok := s.seats[peer]
+	s.mu.Unlock()
+	if ok {
+		_ = s.rules.SetInput(code, PlayerID(peer), in)
+	}
 }
 
 // seat gives peer a seat in the room h asks for and returns the room's code, or why it gave none.
@@ -290,9 +308,9 @@ func (s *SessionServer) newMatch(room *gameserver.Room) *gameserver.Match {
 			if !ok {
 				return
 			}
-			v := View{Tick: st.Tick, Players: make([]ViewPlayer, len(st.Players))}
+			v := View{Tick: st.Tick, Charge: st.Charge, Cleared: st.Cleared, Players: make([]ViewPlayer, len(st.Players))}
 			for i, p := range st.Players {
-				v.Players[i] = ViewPlayer{ID: peerOf(p.ID), Connected: p.Connected, Downed: p.Downed, ReviveProgress: p.ReviveProgress, RespawnProgress: p.RespawnProgress}
+				v.Players[i] = ViewPlayer{ID: peerOf(p.ID), Connected: p.Connected, Downed: p.Downed, ReviveProgress: p.ReviveProgress, RespawnProgress: p.RespawnProgress, X: float32(p.Pos.X), Y: float32(p.Pos.Y)}
 			}
 			for _, m := range room.Members() {
 				v.You = m

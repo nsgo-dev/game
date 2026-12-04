@@ -9,7 +9,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
-// SessionClient is one player's side of a room over any netplay.Transport: it asks the server for a seat, then keeps the latest View the server sends. Step it from the game's fixed update.
+// SessionClient is one player's side of a room over any netplay.Transport: it asks the server for a seat, sends its player's input, and keeps the latest View the server sends. Step it from the game's fixed update.
 type SessionClient struct {
 	tr     netplay.Transport
 	server netplay.PeerID
@@ -22,6 +22,9 @@ type SessionClient struct {
 	view    View
 	hasView bool
 	refused Refusal
+	// input is the directions the player holds; inputSent is whether the server has them since the client was last seated.
+	input     Input
+	inputSent bool
 }
 
 // NewSessionClient returns a client that joins the room with code over tr, or opens a room when code is empty. server is the server's peer ID: 0 for a WebSocket or UDP client transport, which sends only to its server.
@@ -29,17 +32,12 @@ func NewSessionClient(tr netplay.Transport, server netplay.PeerID, code string) 
 	return &SessionClient{tr: tr, server: server, code: code}
 }
 
-// Step asks for a seat once the transport has its ID, and takes what the server sent since the last step.
+// Step asks for a seat once the transport has its ID, takes what the server sent since the last step, and sends the player's input when it changed or the client was seated again.
 func (c *SessionClient) Step() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.asked && c.refused == 0 && c.tr.LocalID() != 0 {
-		h := hello{create: c.code == "", code: c.code}
-		err := c.tr.Send(c.server, netplay.ChannelReliableOrdered, encodeHello(h))
-		if errors.Is(err, netplay.ErrUnsupportedChannel) {
-			err = c.tr.Send(c.server, netplay.ChannelUnreliable, encodeHello(h))
-		}
-		if err != nil {
+		if err := c.send(encodeHello(hello{create: c.code == "", code: c.code})); err != nil {
 			return err
 		}
 		c.asked = true
@@ -52,6 +50,8 @@ func (c *SessionClient) Step() error {
 		case msgWelcome:
 			if w, err := decodeWelcome(p.Payload); err == nil {
 				c.code, c.you, c.seated = w.code, w.you, true
+				// The server let go of the input when the player dropped, so a seat given back needs it again.
+				c.inputSent = false
 			}
 		case msgRefused:
 			if r, err := decodeRefused(p.Payload); err == nil {
@@ -63,7 +63,32 @@ func (c *SessionClient) Step() error {
 			}
 		}
 	}
+	if c.seated && !c.inputSent {
+		if err := c.send(encodeInput(c.input)); err != nil {
+			return err
+		}
+		c.inputSent = true
+	}
 	return nil
+}
+
+// send sends a message to the server on the reliable channel where the transport has one; c.mu is held.
+func (c *SessionClient) send(payload []byte) error {
+	err := c.tr.Send(c.server, netplay.ChannelReliableOrdered, payload)
+	if errors.Is(err, netplay.ErrUnsupportedChannel) {
+		err = c.tr.Send(c.server, netplay.ChannelUnreliable, payload)
+	}
+	return err
+}
+
+// SetInput sets the directions the player holds, which the next Step sends when they changed. The server moves the player by them on every tick until they change, and lets go of them when the player drops.
+func (c *SessionClient) SetInput(in Input) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	in &= inputMask
+	if in != c.input {
+		c.input, c.inputSent = in, false
+	}
 }
 
 // Reseat asks for the seat again on the next Step, as after the transport reconnected: the server gives a resumed session its seat back on its own, and the request seats a client that reconnected as a new player or confirms the seat it has.

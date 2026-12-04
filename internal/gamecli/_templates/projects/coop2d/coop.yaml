@@ -3,4 +3,18 @@ tickRate: 20
 maxPlayers: 4
 rejoinGrace: 30s
 reviveTicks: 40
+reviveRadius: 24
 respawnTicks: 100
+moveSpeed: 80
+arena:
+  width: 320
+  height: 180
+spawns:
+  - [40, 70]
+  - [40, 110]
+  - [70, 70]
+  - [70, 110]
+objective:
+  at: [260, 90]
+  radius: 24
+  holdTicks: 200
