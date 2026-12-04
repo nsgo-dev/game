@@ -109,6 +109,7 @@
 | `game/pkg/editor/editorcmd` | 实验性 | [editor](editor.md) |
 | `game/pkg/editor/editormcp` | 实验性 | [mcp](mcp.md) |
 | `game/pkg/editor/keychain` | 实验性 | [editor](editor.md) |
+| `game/pkg/editor/scriptplugin` | 实验性 | [editor](editor.md) |
 | `game/pkg/editor/theme` | 实验性 | [editor](editor.md) |
 | `game/pkg/entities` | 实验性 | [entities](entities.md) |
 | `game/pkg/expr` | 稳定 | [expr](expr.md) |

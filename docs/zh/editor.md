@@ -1052,7 +1052,7 @@ return editorcmd.Options{Components: Components, Plugins: editorPlugins, DataTab
 | 何时加载 | 编译进编辑器程序 | 运行时加载，支持热重载（`Manager.Reload`） | 安装进项目 |
 | 信任级别 | 完全信任 | 沙箱隔离，按能力授权 | 不含代码 |
 | 平台 | 全部，包括 iOS 和 Web | 原生平台；Web 仅在设置 `ManagerOptions.WebUnisolated` 后可用 | 全部 |
-| 扩展编辑器 | 可以 | 不能（目前） | 只能启用内置插件 |
+| 扩展编辑器 | 可以 | 以脚本插件（`target: editor`）形式：面板、命令、上下文操作与场景编辑 | 只能启用内置插件 |
 
 编辑器插件是编辑器程序用 `Editor.RegisterPlugin` 注册、项目再在 `game.yaml` 顶层的 `plugins:` 下启用的 `editor.Plugin`，下一节详细说明。脚本模组是一份 `mod.yaml` 清单加一个 TSX 入口脚本，由 `modding.Manager` 在沙箱中运行，能做什么仅限于清单申请、宿主授予的能力；见 [modding](modding.md)。库包是 `library.Install` 写入项目并记录在 `game.yaml` 中的一组文件；见[资源与插件库](library.md)。包不得包含 Go 源码或模块文件（`.go`、`go.mod` 等都会被拒绝），所以插件包只引用 `game.yaml` 的 `plugins:` 中已列出的插件（由 `game plugin add` 添加），从不携带它们的代码。
 
@@ -1152,6 +1152,51 @@ editor.Plugin{
 - **可以写什么**：只能通过 `BuildInfo.WriteFile` 写文件。它拒绝项目目录和输出目录之外的路径，包括经由符号链接指向外部的路径（`ErrBuildHookPath`），也拒绝既不是不含 NUL 字节的 UTF-8 文本、扩展名又不属于媒体文件（如 `.png`、`.ogg`、`.ttf`）的数据（`ErrBuildHookBinary`）。演练（dry run）时它照常检查，但不写入任何内容。
 - **失败**：钩子返回错误时，该预设的构建在这一步失败，其后的钩子不再运行；错误是一个注明插件和阶段的 `*BuildHookError`（`plugin levels: build hook before: …`）。
 - **无窗口运行**：基于 `editorcmd` 的编辑器命令可通过 `-build-hook before|after -build-info <file.json>` 在不打开窗口的情况下运行它们，其中 JSON 文件（`editorcmd.MarshalBuildInfo`、`ParseBuildInfo`，`version: 1`，拒绝未知字段）描述这次构建。它会打开项目，在标准输出上列出要运行的钩子（`build hooks before: levels`，没有时为 `none`），对已列出但未启用的插件给出警告，并在设置了 `RequirePlugins` 时拒绝运行。
+
+### 脚本插件（#1288）
+
+脚本插件是用沙箱化 TSX 脚本编写的编辑器插件：不需要 Go 模块，不需要重新生成 `editor.go`，也不需要重新构建编辑器。它是一个模组（[modding](modding.md)），其版本 2 的 `mod.yaml` 设置了 `target: editor`，放在项目 `editor/plugins/` 下自己的目录中，目录名就是插件名，遵循其他插件名的规则（1 到 64 个小写字母、数字和 `-`）：
+
+```yaml
+# editor/plugins/tidy/mod.yaml
+manifestVersion: 2
+id: dev.example.tidy
+name: Tidy
+version: 1.0.0
+target: editor
+entry: plugin.ts
+capabilities: [editor.command, editor.contextAction, scene.edit, scene.read]
+```
+
+```ts
+// editor/plugins/tidy/plugin.ts
+import { registerCommand, registerContextAction, selection, object, moveObject } from "editor";
+
+registerCommand("snap", "Snap to grid", () => {
+  for (const id of selection()) {
+    const o = object(id);
+    moveObject(id, Math.round(o.x / 8) * 8, Math.round(o.y / 8) * 8);
+  }
+});
+
+registerContextAction("object", "home", "Move home", (ref) => moveObject(ref.objectId, 0, 0));
+```
+
+`pkg/editor/scriptplugin` 包负责运行它们：`scriptplugin.New(cx, ed, scriptplugin.Options{})` 返回一个 `Host`，其 `LoadProject(projectDir)` 加载 `editor/plugins/` 下的每个插件，并用 `Editor.RegisterPlugin` 把每个插件注册为普通的 `editor.Plugin`，因此 `game.yaml` 的 `plugins:` 决定它的启停，`PluginProblems` 会报告它，它的生命周期钩子也和 Go 插件一样运行。`game.yaml` 中的插件条目仍要写模块；脚本插件使用项目自身的模块路径，`SetPluginEnabled` 写入的就是它，`game plugin sync` 会跳过它。`Host.Reload(name)` 重新读取插件的 `mod.yaml` 与脚本，并用 `Editor.ReplacePlugin` 替换它的贡献：面板挂载新的视图，命令和上下文操作重新注册，撤销历史保留；不再通过校验的 `mod.yaml` 会被报告，正在运行的版本保持不变。
+
+脚本导入 `"editor"` 模块（`scriptplugin.Module`），其中每个函数都需要插件在 `mod.yaml` 中申请的一项能力：
+
+| 能力 | 函数 |
+| --- | --- |
+| `editor.panel` | `registerPanel(id, title, dock, view)`：`dock` 为 `"left"`、`"right"` 或 `"bottom"`，`view` 返回面板的 TSX，编辑器状态每次变化都会重新构建 |
+| `editor.command` | `registerCommand(id, label, run)`：命令面板和菜单栏中的 `PluginCommand` `plugin.<plugin>.<id>`，以及对应的代理工具 |
+| `editor.contextAction` | `registerContextAction(target, id, label, run)`：`target` 为 `"object"`、`"component"`、`"file"` 或 `"layer"`，`run` 收到 `{objectId, layer, component, file}`，其中只填写该目标对应的字段 |
+| `scene.read` | `selection()`、`object(id)`（`{id, name, prefab, layer, x, y, components}` 或 `null`）与 `component(id, name)`（其字段或 `null`） |
+| `scene.edit` | `setComponentField(id, component, field, value)`、`moveObject(id, x, y)` 与 `deleteObject(id)`，即同名的 `Editor` 方法 |
+
+`register` 系列函数要在脚本加载时于顶层调用，因为编辑器在注册插件时就取走它的贡献；ID 遵循插件名规则，命令与上下文操作不能共用同一个 ID。脚本加载期间的场景编辑会被拒绝。每次编辑都是一条可撤销的历史记录，一个命令或上下文操作所做的编辑合并为一条记录（`History.Group`），一次撤销即可还原。插件拥有 `scene.edit` 时，命令或上下文操作的代理工具为 `AgentEdit`，否则为 `AgentRead`。脚本抛出未捕获的错误，或调用了缺少能力的函数时，只有它自己的插件失败：该回调所做的编辑被撤销，编辑器在本次会话中关闭该插件（`Editor.SuspendPlugin`），不改动 `game.yaml`，并在状态栏显示错误；`Reload` 会再次尝试。`mod.yaml` 或脚本加载失败的插件仍会注册，只是没有任何贡献，在应当启用时报告失败原因。`scriptplugin.WriteDTS(dir)` 为作者的编辑器写出 `game.d.ts` 与 `editor.d.ts`。
+
+检查器、字段绘制器、视口工具、Gizmo、覆盖层、导入器和构建钩子仍只能用 Go 编写：需要这些能力的脚本插件应改为 Go 插件。
 
 ## 库面板（#493）
 

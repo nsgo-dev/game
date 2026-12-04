@@ -478,9 +478,117 @@ func (e *Editor) RegisterPlugin(p Plugin) error {
 	if e.plugin(p.Name) != nil {
 		return fmt.Errorf("editor: plugin %q is already registered", p.Name)
 	}
+	engineSkipNote, err := e.preparePlugin(&p)
+	if err != nil {
+		return err
+	}
+	delete(e.pluginRegProblems, p.Name)
+	e.plugins = append(e.plugins, &p)
+	e.settlePlugin(p.Name, engineSkipNote, false)
+	return nil
+}
+
+// ReplacePlugin swaps the contributions of the registered plugin p.Name for p's, as a script plugin does when its script reloads (pkg/editor/scriptplugin). p is checked as RegisterPlugin checks a new plugin, with the old version's panels, commands, shortcuts and tools no longer counted as taken; when p is refused, the old version stays as it was and the error is returned. Otherwise the plugin keeps its place among the registered plugins and game.yaml is not touched: an old version that was on turns off (its OnDisable runs) and p turns on in its place (its OnEnable runs), a plugin SuspendPlugin turned off for the session is tried again, and the undo history is kept.
+func (e *Editor) ReplacePlugin(p Plugin) error {
+	i := slices.IndexFunc(e.plugins, func(q *Plugin) bool { return q.Name == p.Name })
+	if i < 0 {
+		return fmt.Errorf("editor: plugin %q is not registered", p.Name)
+	}
+	old := e.plugins[i]
+	prevProblem, hadProblem := e.pluginRegProblems[p.Name]
+	e.plugins = slices.Delete(e.plugins, i, i+1)
+	engineSkipNote, err := e.preparePlugin(&p)
+	if err != nil {
+		e.plugins = slices.Insert(e.plugins, i, old)
+		if hadProblem {
+			e.pluginRegProblems[p.Name] = prevProblem
+		} else {
+			delete(e.pluginRegProblems, p.Name)
+		}
+		return err
+	}
+	e.turnPluginOff(old)
+	delete(e.sessionDisabledPlugins, p.Name)
+	delete(e.pluginRegProblems, p.Name)
+	e.plugins = slices.Insert(e.plugins, i, &p)
+	e.settlePlugin(p.Name, engineSkipNote, true)
+	return nil
+}
+
+// SuspendPlugin turns the registered plugin name off for the rest of the session because of err, as an OnEnable that fails does: game.yaml keeps listing it, PluginEnabled reports false, its OnDisable runs when it was on, and the status bar shows err. A script plugin whose script faults is suspended this way (pkg/editor/scriptplugin). ReplacePlugin, or turning the plugin off and on again in game.yaml, tries it again. A nil err or an unregistered name does nothing.
+func (e *Editor) SuspendPlugin(name string, err error) {
+	p := e.plugin(name)
+	if p == nil || err == nil {
+		return
+	}
+	if e.sessionDisabledPlugins == nil {
+		e.sessionDisabledPlugins = make(map[string]error)
+	}
+	e.sessionDisabledPlugins[name] = err
+	e.turnPluginOff(p)
+	e.dropStalePluginTool()
+	e.dropStaleFocusedPluginPanel()
+	e.resyncPluginDocks()
+	e.Status = fmt.Sprintf("plugin %s: %v", name, err)
+	e.notify()
+}
+
+// turnPluginOff turns p off when it is on, as syncPluginLifecycle does for a plugin leaving the project's list: listeners hear of it, then its OnDisable runs.
+func (e *Editor) turnPluginOff(p *Plugin) {
+	if _, on := e.enabledPluginSet[p.Name]; !on {
+		return
+	}
+	delete(e.enabledPluginSet, p.Name)
+	e.enabledPlugins = slices.DeleteFunc(e.enabledPlugins, func(name string) bool { return name == p.Name })
+	e.notifyPluginLifecycle(p.Name, false)
+	if p.OnDisable != nil {
+		p.OnDisable(e)
+	}
+}
+
+// resyncPluginDocks lays the docks out again after the plugins' panels changed.
+func (e *Editor) resyncPluginDocks() {
+	if e.dock.initialized {
+		e.dock.lastSyncKey = ""
+		e.dock.rev++
+		e.syncDockLayout(true)
+	}
+}
+
+// settlePlugin turns the plugins on that the open project lists after the plugin name was registered or replaced, lays the docks out again and reports the outcome in the status bar.
+func (e *Editor) settlePlugin(name, engineSkipNote string, replaced bool) {
+	enableErrs := e.syncPluginLifecycle()
+	if len(enableErrs) > 0 || replaced {
+		e.dropStalePluginTool()
+		e.dropStaleFocusedPluginPanel()
+	}
+	e.resyncPluginDocks()
+	switch {
+	case len(enableErrs) > 0:
+		msg := strings.Join(enableErrs, "; ")
+		if engineSkipNote != "" {
+			msg = engineSkipNote + "; " + msg
+		}
+		e.Status = msg
+	case e.PluginEnabled(name):
+		e.Status = "Plugin " + name + " is on"
+		if replaced {
+			e.Status = "Plugin " + name + " reloaded"
+		}
+		if engineSkipNote != "" {
+			e.Status += "; " + engineSkipNote
+		}
+	case engineSkipNote != "":
+		e.Status = engineSkipNote
+	}
+	e.notify()
+}
+
+// preparePlugin checks p as RegisterPlugin describes, against the plugins registered other than itself, and clones its lists and builds its catalog. It returns the status note of an engine check a (devel) build skipped.
+func (e *Editor) preparePlugin(p *Plugin) (string, error) {
 	if p.Module != "" {
 		if err := manifest.ValidateModulePath(p.Module); err != nil {
-			return fmt.Errorf("editor: plugin %s: %w", p.Name, err)
+			return "", fmt.Errorf("editor: plugin %s: %w", p.Name, err)
 		}
 	}
 	var engineConstraint semver.Constraint
@@ -488,7 +596,7 @@ func (e *Editor) RegisterPlugin(p Plugin) error {
 		var err error
 		engineConstraint, err = semver.ParseConstraint(p.Engine)
 		if err != nil {
-			return fmt.Errorf("editor: plugin %s: invalid engine constraint %q: %w", p.Name, p.Engine, err)
+			return "", fmt.Errorf("editor: plugin %s: invalid engine constraint %q: %w", p.Name, p.Engine, err)
 		}
 	}
 	if p.API != gameplugin.APIVersion {
@@ -501,7 +609,7 @@ func (e *Editor) RegisterPlugin(p Plugin) error {
 			GotAPI:  p.API,
 			WantAPI: gameplugin.APIVersion,
 		})
-		return fmt.Errorf("editor: plugin %q: %w: got %d, want %d", p.Name, ErrPluginAPIMismatch, p.API, gameplugin.APIVersion)
+		return "", fmt.Errorf("editor: plugin %q: %w: got %d, want %d", p.Name, ErrPluginAPIMismatch, p.API, gameplugin.APIVersion)
 	}
 	var engineSkipNote string
 	if p.Engine != "" {
@@ -520,12 +628,12 @@ func (e *Editor) RegisterPlugin(p Plugin) error {
 					EngineConstraint: p.Engine,
 					EngineVersion:    engineVer,
 				})
-				return fmt.Errorf("editor: plugin %q: %w: %s", p.Name, ErrPluginEngineUnsatisfied, detail)
+				return "", fmt.Errorf("editor: plugin %q: %w: %s", p.Name, ErrPluginEngineUnsatisfied, detail)
 			}
 		}
 	}
-	if err := validatePlugin(&p); err != nil {
-		return err
+	if err := validatePlugin(p); err != nil {
+		return "", err
 	}
 	ownersAll := e.registeredShortcutOwners()
 	localAll := make(map[string]string)
@@ -534,11 +642,11 @@ func (e *Editor) RegisterPlugin(p Plugin) error {
 	for i, c := range p.Commands {
 		fullID := pluginCommandID(p.Name, c.ID)
 		if e.hasRegisteredCommandID(fullID) {
-			return fmt.Errorf("editor: plugin %s: command %q is already registered", p.Name, fullID)
+			return "", fmt.Errorf("editor: plugin %s: command %q is already registered", p.Name, fullID)
 		}
 		norm, err := NormalizeShortcut(c.Shortcut)
 		if err != nil {
-			return fmt.Errorf("editor: plugin %s: command %q: %w", p.Name, c.ID, err)
+			return "", fmt.Errorf("editor: plugin %s: command %q: %w", p.Name, c.ID, err)
 		}
 		explicitScope := strings.TrimSpace(c.Scope) != ""
 		scope := normalizeCommandScope(c.Scope)
@@ -551,14 +659,14 @@ func (e *Editor) RegisterPlugin(p Plugin) error {
 		}
 		for _, ck := range shortcutCollisionKeys(norm) {
 			if existing, clash := owners[ck]; clash {
-				return fmt.Errorf("editor: plugin %s: command %q shortcut %q clashes with command %q", p.Name, c.ID, norm, existing)
+				return "", fmt.Errorf("editor: plugin %s: command %q shortcut %q clashes with command %q", p.Name, c.ID, norm, existing)
 			}
 			if explicitScope {
 				if prev, clash := localByScope[scope][ck]; clash {
-					return fmt.Errorf("editor: plugin %s: command %q shortcut %q clashes with command %q", p.Name, c.ID, norm, prev)
+					return "", fmt.Errorf("editor: plugin %s: command %q shortcut %q clashes with command %q", p.Name, c.ID, norm, prev)
 				}
 			} else if prev, clash := localAll[ck]; clash {
-				return fmt.Errorf("editor: plugin %s: command %q shortcut %q clashes with command %q", p.Name, c.ID, norm, prev)
+				return "", fmt.Errorf("editor: plugin %s: command %q shortcut %q clashes with command %q", p.Name, c.ID, norm, prev)
 			}
 			localAll[ck] = fullID
 			localByScope[scope][ck] = fullID
@@ -572,7 +680,7 @@ func (e *Editor) RegisterPlugin(p Plugin) error {
 	p.Inspectors = slices.Clone(p.Inspectors)
 	for _, fd := range p.FieldDrawers {
 		if e.hasRegisteredFieldDrawerName(fd.Name) {
-			return fmt.Errorf("editor: plugin %s: field drawer %q is already registered", p.Name, fd.Name)
+			return "", fmt.Errorf("editor: plugin %s: field drawer %q is already registered", p.Name, fd.Name)
 		}
 	}
 	clonedDrawers := make([]FieldDrawer, len(p.FieldDrawers))
@@ -586,7 +694,7 @@ func (e *Editor) RegisterPlugin(p Plugin) error {
 	e.initBuiltinOverlays()
 	for _, o := range p.Overlays {
 		if e.hasRegisteredOverlayID(o.ID) {
-			return fmt.Errorf("editor: plugin %s: overlay %q is already registered", p.Name, o.ID)
+			return "", fmt.Errorf("editor: plugin %s: overlay %q is already registered", p.Name, o.ID)
 		}
 	}
 	p.Overlays = slices.Clone(p.Overlays)
@@ -595,7 +703,7 @@ func (e *Editor) RegisterPlugin(p Plugin) error {
 		if c.Action != "" {
 			full := pluginCommandID(p.Name, c.ID)
 			if e.hasRegisteredPluginAgentTool(full) {
-				return fmt.Errorf("editor: plugin %s: agent tool %q is already registered", p.Name, full)
+				return "", fmt.Errorf("editor: plugin %s: agent tool %q is already registered", p.Name, full)
 			}
 		}
 	}
@@ -603,7 +711,7 @@ func (e *Editor) RegisterPlugin(p Plugin) error {
 	for i, t := range p.AgentTools {
 		full := pluginAgentToolName(p.Name, t.Name)
 		if e.hasRegisteredPluginAgentTool(full) {
-			return fmt.Errorf("editor: plugin %s: agent tool %q is already registered", p.Name, full)
+			return "", fmt.Errorf("editor: plugin %s: agent tool %q is already registered", p.Name, full)
 		}
 		t.InputSchema = slices.Clone(t.InputSchema)
 		clonedAgentTools[i] = t
@@ -612,55 +720,27 @@ func (e *Editor) RegisterPlugin(p Plugin) error {
 	for _, a := range p.ContextActions {
 		full := pluginAgentToolName(p.Name, a.ID)
 		if e.hasRegisteredPluginAgentTool(full) {
-			return fmt.Errorf("editor: plugin %s: agent tool %q is already registered", p.Name, full)
+			return "", fmt.Errorf("editor: plugin %s: agent tool %q is already registered", p.Name, full)
 		}
 	}
 	p.ContextActions = slices.Clone(p.ContextActions)
 	where := "editor: plugin " + p.Name
-	preparedImporters, err := validateAndPreparePluginImporters(&p, where)
+	preparedImporters, err := validateAndPreparePluginImporters(p, where)
 	if err != nil {
-		return err
+		return "", err
 	}
-	clonedPreviews, err := validateAndClonePluginPreviews(&p, where)
+	clonedPreviews, err := validateAndClonePluginPreviews(p, where)
 	if err != nil {
-		return err
+		return "", err
 	}
 	p.Importers = preparedImporters
 	p.Previews = clonedPreviews
-	cat, err := buildPluginCatalog(&p)
+	cat, err := buildPluginCatalog(p)
 	if err != nil {
-		return err
+		return "", err
 	}
 	p.catalog = cat
-	delete(e.pluginRegProblems, p.Name)
-	e.plugins = append(e.plugins, &p)
-	enableErrs := e.syncPluginLifecycle()
-	if len(enableErrs) > 0 {
-		e.dropStalePluginTool()
-		e.dropStaleFocusedPluginPanel()
-	}
-	if e.dock.initialized {
-		e.dock.lastSyncKey = ""
-		e.dock.rev++
-		e.syncDockLayout(true)
-	}
-	switch {
-	case len(enableErrs) > 0:
-		msg := strings.Join(enableErrs, "; ")
-		if engineSkipNote != "" {
-			msg = engineSkipNote + "; " + msg
-		}
-		e.Status = msg
-	case e.PluginEnabled(p.Name):
-		e.Status = "Plugin " + p.Name + " is on"
-		if engineSkipNote != "" {
-			e.Status += "; " + engineSkipNote
-		}
-	case engineSkipNote != "":
-		e.Status = engineSkipNote
-	}
-	e.notify()
-	return nil
+	return engineSkipNote, nil
 }
 
 func buildPluginCatalog(p *Plugin) (*l10n.Catalog, error) {

@@ -33,8 +33,16 @@
       "description": "Description optionally describes the mod.",
       "type": "string"
     },
+    "target": {
+      "description": "Target is the host the mod runs in (manifestVersion 2): game, the default when omitted, or editor for an editor script plugin, which needs an entry and contributes no content. A [Manager] loads only mods of its [ManagerOptions.Target].",
+      "type": "string",
+      "enum": [
+        "game",
+        "editor"
+      ]
+    },
     "entry": {
-      "description": "Entry is the entry script's slash-separated path relative to the mod's directory. Required in manifestVersion 1; optional in manifestVersion 2 when contributes declares at least one content directory.",
+      "description": "Entry is the entry script's slash-separated path relative to the mod's directory. Required in manifestVersion 1 and for an editor target; otherwise optional in manifestVersion 2 when contributes declares at least one content directory.",
       "type": "string"
     },
     "gameVersion": {

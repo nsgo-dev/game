@@ -34,7 +34,7 @@
       "type": "string"
     },
     "entry": {
-      "description": "Entry is the entry script's slash-separated path relative to the mod's directory. Required in manifestVersion 1; optional in manifestVersion 2 when contributes declares at least one content directory.",
+      "description": "Entry is the entry script's slash-separated path relative to the mod's directory. Required in manifestVersion 1 and for an editor target; otherwise optional in manifestVersion 2 when contributes declares at least one content directory.",
       "type": "string"
     },
     "gameVersion": {

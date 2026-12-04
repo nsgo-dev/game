@@ -238,6 +238,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/statedump` | Experimental | Headless deterministic YAML state dumps and line diffs between runs |
 | `game/pkg/gametest` | Experimental | Testing helpers and fixtures for game-layer tests |
 | `game/pkg/editor` | Experimental | Visual scene and animation clip editor embedded behind `go tool game editor` |
+| `game/pkg/editor/scriptplugin` | Experimental | Sandboxed TSX editor plugins loaded from editor-target mods |
 | `game/pkg/editor/diaglog` | Experimental | The editor's diagnostics logs: size-rotated, redacted JSON-line streams (`diaglog.Writer`, `diaglog.Redactor`) and the diagnostics zip with its versioned `manifest.yaml` (`diaglog.Export`) |
 | `game/pkg/editor/agentdir` | Experimental | Local coding-agent discovery (`Probe`) and the versioned agent cache (`Cache`) without sending prompts |
 | `game/pkg/editor/editorcmd` | Experimental | The scene editor's command line, shared by `go tool game editor` and a game's own editor command from `game generate editor` |

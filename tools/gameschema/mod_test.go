@@ -59,6 +59,15 @@ func TestModSchemasAcceptEncodedManifests(t *testing.T) {
 			Version:         "1.0.0",
 			Contributes:     modding.ModContributes{Assets: "assets", L10n: "locales"},
 		},
+		{
+			ManifestVersion:  modding.ManifestVersion,
+			ID:               "dev.example.tidy",
+			Name:             "Tidy",
+			Version:          "1.0.0",
+			Target:           modding.TargetEditor,
+			Entry:            "plugin.ts",
+			HostCapabilities: []string{"editor.command", "scene.edit"},
+		},
 	}
 	for _, m := range v2Manifests {
 		data, err := modding.EncodeManifest(m)
@@ -78,6 +87,7 @@ func TestModSchemasRefuseInvalidFields(t *testing.T) {
 	v1Cases := map[string]struct{ yaml, want string }{
 		"missing entry":       {"manifestVersion: 1\nid: a\nname: A\nversion: 1.0.0\n", `missing required key "entry"`},
 		"v2 field in v1":      {"manifestVersion: 1\nid: a\nname: A\nversion: 1.0.0\nentry: mod.js\nplatforms: [macos]\n", `unknown key "platforms"`},
+		"target in v1":        {"manifestVersion: 1\nid: a\nname: A\nversion: 1.0.0\nentry: mod.js\ntarget: editor\n", `unknown key "target"`},
 		"wrong version":       {"manifestVersion: 2\nid: a\nname: A\nversion: 1.0.0\nentry: mod.js\n", "/manifestVersion: 2 is not the allowed value 1"},
 		"bad capability type": {"manifestVersion: 1\nid: a\nname: A\nversion: 1.0.0\nentry: mod.js\ncapabilities: [123]\n", "/capabilities/0"},
 	}
@@ -93,6 +103,7 @@ func TestModSchemasRefuseInvalidFields(t *testing.T) {
 
 	v2Cases := map[string]struct{ yaml, want string }{
 		"wrong version":   {"manifestVersion: 1\nid: a\nname: A\nversion: 1.0.0\nentry: mod.js\n", "/manifestVersion: 1 is not the allowed value 2"},
+		"bad target":      {"manifestVersion: 2\nid: a\nname: A\nversion: 1.0.0\nentry: mod.js\ntarget: server\n", `"server" is not one of`},
 		"bad platform":    {"manifestVersion: 2\nid: a\nname: A\nversion: 1.0.0\nentry: mod.js\nplatforms: [freebsd]\n", `"freebsd" is not one of`},
 		"unknown field":   {"manifestVersion: 2\nid: a\nname: A\nversion: 1.0.0\nentry: mod.js\nextra: 1\n", `unknown key "extra"`},
 		"bad contributes": {"manifestVersion: 2\nid: a\nname: A\nversion: 1.0.0\ncontributes:\n  music: bgm\n", `unknown key "music"`},

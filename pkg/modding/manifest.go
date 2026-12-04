@@ -277,6 +277,29 @@ func ValidHostCapability(name string) bool {
 	return true
 }
 
+// Target names the host a mod runs in: the running game or the editor. It is a version 2 manifest's target field.
+type Target string
+
+const (
+	// TargetGame is a mod the running game loads; an omitted target means it.
+	TargetGame Target = "game"
+	// TargetEditor is a script plugin the editor loads from <project>/editor/plugins/<dir>/ and turns into an editor plugin (pkg/editor/scriptplugin).
+	TargetEditor Target = "editor"
+)
+
+// Effective returns t, or TargetGame when t is empty.
+func (t Target) Effective() Target {
+	if t == "" {
+		return TargetGame
+	}
+	return t
+}
+
+// Valid reports whether t is empty, TargetGame or TargetEditor.
+func (t Target) Valid() bool {
+	return t == "" || t == TargetGame || t == TargetEditor
+}
+
 // ModContributes declares read-only content directories that a manifestVersion 2 mod overlays onto the host game via [Manager.ContentFS]. Each non-empty field is a slash-separated directory path relative to the mod's directory.
 type ModContributes struct {
 	// Assets is the mod-relative directory of asset files (images, audio, fonts, models) overlaid under "assets/" in ContentFS.
@@ -308,7 +331,9 @@ type ModManifest struct {
 	Author string `yaml:"author,omitempty" json:"author,omitempty"`
 	// Description optionally describes the mod.
 	Description string `yaml:"description,omitempty" json:"description,omitempty"`
-	// Entry is the entry script's slash-separated path relative to the mod's directory. Required in manifestVersion 1; optional in manifestVersion 2 when contributes declares at least one content directory.
+	// Target is the host the mod runs in (manifestVersion 2): game, the default when omitted, or editor for an editor script plugin, which needs an entry and contributes no content. A [Manager] loads only mods of its [ManagerOptions.Target].
+	Target Target `yaml:"target,omitempty" json:"target,omitempty" schema:"enum=game|editor"`
+	// Entry is the entry script's slash-separated path relative to the mod's directory. Required in manifestVersion 1 and for an editor target; otherwise optional in manifestVersion 2 when contributes declares at least one content directory.
 	Entry string `yaml:"entry,omitempty" json:"entry,omitempty"`
 	// GameVersion optionally constrains the host game versions the mod runs on, such as ">=0.2.0".
 	GameVersion string `yaml:"gameVersion,omitempty" json:"gameVersion,omitempty"`
@@ -397,6 +422,7 @@ type manifestWire struct {
 	Version              string            `yaml:"version"`
 	Author               string            `yaml:"author,omitempty"`
 	Description          string            `yaml:"description,omitempty"`
+	Target               Target            `yaml:"target,omitempty"`
 	Entry                string            `yaml:"entry,omitempty"`
 	GameVersion          string            `yaml:"gameVersion,omitempty"`
 	Capabilities         manifestCaps      `yaml:"capabilities,omitempty"`
@@ -447,6 +473,7 @@ func parseManifest(data []byte) (ModManifest, error) {
 		Version:              wire.Version,
 		Author:               wire.Author,
 		Description:          wire.Description,
+		Target:               wire.Target,
 		Entry:                wire.Entry,
 		GameVersion:          wire.GameVersion,
 		Capabilities:         wire.Capabilities.caps,
@@ -470,7 +497,7 @@ func parseManifest(data []byte) (ModManifest, error) {
 }
 
 // v2ManifestKeys are the top-level keys introduced in manifestVersion 2.
-var v2ManifestKeys = []string{"optionalDependencies", "conflicts", "platforms", "contributes"}
+var v2ManifestKeys = []string{"target", "optionalDependencies", "conflicts", "platforms", "contributes"}
 
 // checkManifestYAML refuses a manifestVersion that decodes to version but is not written as that plain integer (such as 1.0 or 0x2), and refuses any version 2 top-level key in a version 1 file (even when empty, such as platforms: []).
 func checkManifestYAML(data []byte, version int) error {
@@ -520,6 +547,7 @@ func EncodeManifest(m ModManifest) ([]byte, error) {
 		Version:         m.Version,
 		Author:          m.Author,
 		Description:     m.Description,
+		Target:          m.Target,
 		Entry:           m.Entry,
 		GameVersion:     m.GameVersion,
 		Capabilities: manifestCaps{
@@ -585,7 +613,7 @@ func formatManifestNode(doc *yaml.Node) {
 	}
 }
 
-// Validate checks that m has a valid schema version, ID, name, version, entry path (or contributes in v2), capabilities, version constraints, platforms, and content directory paths. ManifestVersion may be 0 for a manifest built in code, or [MinManifestVersion]..[ManifestVersion]; [ParseManifest] additionally requires a file to state [MinManifestVersion] or [ManifestVersion]. Its errors are *loaderr.Error values that name the field at fault and how to fix it, and match ErrInvalidManifest or ErrCyclicDependency with errors.Is.
+// Validate checks that m has a valid schema version, ID, name, version, target, entry path (or contributes in v2, except for an editor target), capabilities, version constraints, platforms, and content directory paths. ManifestVersion may be 0 for a manifest built in code, or [MinManifestVersion]..[ManifestVersion]; [ParseManifest] additionally requires a file to state [MinManifestVersion] or [ManifestVersion]. Its errors are *loaderr.Error values that name the field at fault and how to fix it, and match ErrInvalidManifest or ErrCyclicDependency with errors.Is.
 func (m ModManifest) Validate() error {
 	const (
 		fixID         = "use 1 to 128 letters, digits, '.', '-' and '_', starting with a letter or digit and without \"..\", such as \"com.example.more-enemies\""
@@ -607,6 +635,12 @@ func (m ModManifest) Validate() error {
 		if !m.Contributes.IsEmpty() {
 			return loaderr.Errorf("contributes", fixManifestV2, "%w: contributes requires manifestVersion %d", ErrInvalidManifest, ManifestVersion)
 		}
+		if m.Target != "" {
+			return loaderr.Errorf("target", fixManifestV2, "%w: target requires manifestVersion %d", ErrInvalidManifest, ManifestVersion)
+		}
+	}
+	if !m.Target.Valid() {
+		return loaderr.Errorf("target", "set target to game or editor, or leave it out for a game mod", "%w: mod %q unknown target %q", ErrInvalidManifest, m.ID, m.Target)
 	}
 	if !validModID(m.ID) {
 		return loaderr.Errorf("id", fixID, "%w: invalid mod id %q", ErrInvalidManifest, m.ID)
@@ -627,6 +661,14 @@ func (m ModManifest) Validate() error {
 			fix = "set entry to a script path, or declare at least one directory under contributes for a content-only mod"
 		}
 		return loaderr.Errorf("entry", fix, "%w: mod %q entry %q: entry is empty", ErrInvalidManifest, m.ID, m.Entry)
+	}
+	if m.Target == TargetEditor {
+		if m.Entry == "" {
+			return loaderr.Errorf("entry", "name the plugin's script, such as \"plugin.ts\"; an editor plugin is a script", "%w: mod %q targets the editor without an entry", ErrInvalidManifest, m.ID)
+		}
+		if !m.Contributes.IsEmpty() {
+			return loaderr.Errorf("contributes", "remove contributes; content overlays belong to game mods, not editor plugins", "%w: mod %q targets the editor and contributes content", ErrInvalidManifest, m.ID)
+		}
 	}
 	if m.Capabilities&^CapAll != 0 {
 		return loaderr.Errorf("capabilities", fixCapabilities, "%w: mod %q has undefined capability bits %#x", ErrInvalidManifest, m.ID, uint32(m.Capabilities&^CapAll))

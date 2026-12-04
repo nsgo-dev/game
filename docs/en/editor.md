@@ -1052,7 +1052,7 @@ The engine has three ways to extend a game, and they are not interchangeable:
 | When it loads | compiled into the editor binary | at run time, with hot reload (`Manager.Reload`) | installed into the project |
 | Trust | full | sandboxed, capability-gated | carries no code |
 | Platforms | all, iOS and the web included | native; the web only with `ManagerOptions.WebUnisolated` | all |
-| Extends the editor | yes | no (today) | turns on built-in plugins only |
+| Extends the editor | yes | as a script plugin (`target: editor`): panels, commands, context actions and scene edits | turns on built-in plugins only |
 
 An editor plugin is an `editor.Plugin` the editor binary registers with `Editor.RegisterPlugin` and a project enables under top-level `plugins:` in `game.yaml`, as the next section describes. A script mod is a `mod.yaml` manifest plus a TSX entry script that `modding.Manager` runs in a sandbox limited to the capabilities the manifest asks for and the host grants; see [modding](modding.md). A library pack is a set of files `library.Install` writes into the project and records in `game.yaml`; see [Asset and Plugin Library](library.md). A pack may not hold Go source or module files (`.go`, `go.mod` and the like are refused), so a plugin pack only references plugins already listed under `plugins:` in `game.yaml` (added with `game plugin add`) — it never ships their code.
 
@@ -1152,6 +1152,51 @@ editor.Plugin{
 - **What they may write**: only through `BuildInfo.WriteFile`, which refuses a path outside both the project and the output directory, symbolic links included (`ErrBuildHookPath`), and data that is neither UTF-8 text without NUL bytes nor a media file by its extension, such as `.png`, `.ogg` or `.ttf` (`ErrBuildHookBinary`). In a dry run it checks the same and writes nothing.
 - **Failures**: a hook's error fails the preset's build at its step and stops the hooks after it, as a `*BuildHookError` naming the plugin and phase (`plugin levels: build hook before: …`).
 - **Headless**: an editor command built on `editorcmd` runs them without a window with `-build-hook before|after -build-info <file.json>`, where the JSON file (`editorcmd.MarshalBuildInfo`, `ParseBuildInfo`, `version: 1`, unknown fields refused) describes the build. It opens the project, lists the hooks it runs on standard output (`build hooks before: levels`, or `none`), warns about listed plugins that are not on, and refuses them under `RequirePlugins`.
+
+### Script plugins (#1288)
+
+A script plugin is an editor plugin written as a sandboxed TSX script: no Go module, no regenerated `editor.go` and no rebuilt editor. It is a mod ([modding](modding.md)) whose version 2 `mod.yaml` sets `target: editor`, in a directory of its own under the project's `editor/plugins/`, and the directory's name is its plugin name, which follows the rule of other plugin names (1 to 64 lower-case letters, digits and `-`):
+
+```yaml
+# editor/plugins/tidy/mod.yaml
+manifestVersion: 2
+id: dev.example.tidy
+name: Tidy
+version: 1.0.0
+target: editor
+entry: plugin.ts
+capabilities: [editor.command, editor.contextAction, scene.edit, scene.read]
+```
+
+```ts
+// editor/plugins/tidy/plugin.ts
+import { registerCommand, registerContextAction, selection, object, moveObject } from "editor";
+
+registerCommand("snap", "Snap to grid", () => {
+  for (const id of selection()) {
+    const o = object(id);
+    moveObject(id, Math.round(o.x / 8) * 8, Math.round(o.y / 8) * 8);
+  }
+});
+
+registerContextAction("object", "home", "Move home", (ref) => moveObject(ref.objectId, 0, 0));
+```
+
+Package `pkg/editor/scriptplugin` runs them: `scriptplugin.New(cx, ed, scriptplugin.Options{})` returns a `Host` whose `LoadProject(projectDir)` loads every plugin under `editor/plugins/` and registers each with `Editor.RegisterPlugin` as an ordinary `editor.Plugin`, so `game.yaml`'s `plugins:` turns it on and off, `PluginProblems` reports it and its lifecycle hooks run as a Go plugin's do. A plugin entry in `game.yaml` still names a module, and a script plugin takes the project's own module path, which `SetPluginEnabled` writes and `game plugin sync` skips. `Host.Reload(name)` reads the plugin's `mod.yaml` and script again and swaps its contributions with `Editor.ReplacePlugin`: its panels mount the new views, its commands and context actions are registered anew and the undo history is kept; a `mod.yaml` that no longer validates is reported and the running version stays.
+
+A script imports the `"editor"` module (`scriptplugin.Module`), each of whose functions needs a capability the plugin requests in `mod.yaml`:
+
+| Capability | Functions |
+| --- | --- |
+| `editor.panel` | `registerPanel(id, title, dock, view)`: `dock` is `"left"`, `"right"` or `"bottom"`, and `view` returns the panel's TSX, built again whenever the editor's state changes |
+| `editor.command` | `registerCommand(id, label, run)`: a `PluginCommand` `plugin.<plugin>.<id>` in the command palette and menu bar, and its agent tool |
+| `editor.contextAction` | `registerContextAction(target, id, label, run)`: `target` is `"object"`, `"component"`, `"file"` or `"layer"`, and `run` receives `{objectId, layer, component, file}` with the fields its target sets |
+| `scene.read` | `selection()`, `object(id)` (`{id, name, prefab, layer, x, y, components}` or `null`) and `component(id, name)` (its fields or `null`) |
+| `scene.edit` | `setComponentField(id, component, field, value)`, `moveObject(id, x, y)` and `deleteObject(id)`, the `Editor` methods of the same names |
+
+The `register` functions run while the script loads, at its top level, since the editor takes a plugin's contributions when it registers it; IDs follow the plugin name rule, and a command and a context action may not share one. Scene edits are refused while the script loads. Every edit is one undoable History entry, and the edits one command or context action makes are grouped into one entry (`History.Group`) that one Undo takes back. A command or context action's agent tool is `AgentEdit` when the plugin holds `scene.edit` and `AgentRead` otherwise. A script that throws an error it does not catch, or calls a function it lacks the capability for, fails only its own plugin: the edits of that callback are undone, the editor turns the plugin off for the session (`Editor.SuspendPlugin`) without touching `game.yaml` and shows the error in the status bar, and `Reload` tries it again. A plugin whose `mod.yaml` or script fails to load stays registered without contributions and reports the failure when it would turn on. `scriptplugin.WriteDTS(dir)` writes `game.d.ts` and `editor.d.ts` for an author's editor.
+
+Inspectors, field drawers, viewport tools, gizmos, overlays, importers and build hooks stay Go-only: a script plugin that needs one becomes a Go plugin.
 
 ## Library panel (#493)
 

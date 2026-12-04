@@ -19,7 +19,7 @@ The engine has three ways to extend a game, and they are not interchangeable:
 | When it loads | compiled into the editor binary | at run time, with hot reload (`Manager.Reload`) | installed into the project |
 | Trust | full | sandboxed, capability-gated | carries no code |
 | Platforms | all, iOS and the web included | native; the web only with `ManagerOptions.WebUnisolated` | all |
-| Extends the editor | yes | no (today) | turns on built-in plugins only |
+| Extends the editor | yes | as a script plugin (`target: editor`): panels, commands, context actions and scene edits | turns on built-in plugins only |
 
 An editor plugin is an `editor.Plugin` the editor binary registers with `Editor.RegisterPlugin` and a project enables under top-level `plugins:` in `game.yaml`; see [Editor plugins](editor.md#editor-plugins-492-898). A script mod is a `mod.yaml` manifest plus a TSX entry script that `modding.Manager` runs in a sandbox limited to the capabilities the manifest asks for and the host grants, as this page describes. A library pack is a set of files `library.Install` writes into the project and records in `game.yaml`; see [Asset and Plugin Library](library.md). A pack may not hold Go source or module files (`.go`, `go.mod` and the like are refused), so a plugin pack only references plugins already listed under `plugins:` in `game.yaml` (added with `game plugin add`) — it never ships their code.
 
@@ -66,7 +66,8 @@ contributes:
 | `name` | yes | Human-readable name |
 | `version` | yes | The mod's own semantic version (`MAJOR.MINOR.PATCH[-prerelease][+build]`, optional leading `v`) |
 | `author`, `description` | no | Free text |
-| `entry` | v1: yes; v2: unless `contributes` is set | Entry script relative to the mod directory: `.tsx`, `.ts`, `.jsx`, `.js` or `.mjs` |
+| `target` | no (v2) | `game` (the default) or `editor` for an editor script plugin ([editor](editor.md#script-plugins-1288)), which needs `entry` and takes no `contributes` |
+| `entry` | v1 and `target: editor`: yes; v2: unless `contributes` is set | Entry script relative to the mod directory: `.tsx`, `.ts`, `.jsx`, `.js` or `.mjs` |
 | `gameVersion` | no | Constraint on the host's `ManagerOptions.GameVersion`, such as `'>=0.2.0'` |
 | `capabilities` | no | Capability names the mod requests |
 | `dependencies` | no | Map of required mod IDs to version constraints, such as `com.example.core: ^1.0.0` |
@@ -189,9 +190,11 @@ hudPanels := mgr.PanelsView("hud")
 _ = hudPanels
 ```
 
-Control individual mods at runtime with `Enable`, `Disable`, `Install`, `InstallFS`, `Uninstall`, `Load`, `Unload`, `Reload`, `SetGrant`, `Emit`, `Call`, `List`, `Info`, and `Logs`. A panicking or throwing mod transitions to `StateFailed` while the host game and sibling mods keep running.
+Control individual mods at runtime with `Enable`, `Disable`, `Install`, `InstallFS`, `Uninstall`, `Load`, `Unload`, `Reload`, `SetGrant`, `Emit`, `Call`, `Run`, `List`, `Info`, and `Logs`. A panicking or throwing mod transitions to `StateFailed` while the host game and sibling mods keep running. `Run(id, fn)` calls `fn` in a loaded mod's sandbox scope, as the manager calls its hooks, so a host can call a callback the mod handed to one of its host modules; a panic or uncaught throw fails that mod alone and `Run` returns it.
 
-`Discover` and `DiscoverFS` isolate failures per mod instead of aborting the whole scan: a bad manifest, missing entry or `contributes` directory, incompatible `gameVersion`, unsupported platform (`ErrUnsupportedPlatform`, checked against `ManagerOptions.Platform` or the current runtime platform), duplicate ID (failing both mods with `ErrDuplicateMod`), conflict (failing both mods with `ErrConflictingMods`), unsatisfied dependency, dependent of a failed mod (`ErrModFailed`), or cycle records `StateFailed` with `Error` and `Dir` on `ModInfo` (visible via `List` and `Info`) while healthy mods are registered in load order and returned alongside the joined error.
+A manager loads the mods of one host, `ManagerOptions.Target`: `TargetGame` when empty, or `TargetEditor` for the editor's script plugins, which package `pkg/editor/scriptplugin` runs. A mod whose `target` names the other host fails discovery, `Install` and `Reload` with `ErrWrongTarget`.
+
+`Discover` and `DiscoverFS` isolate failures per mod instead of aborting the whole scan: a bad manifest, missing entry or `contributes` directory, incompatible `gameVersion`, a `target` for another host (`ErrWrongTarget`), unsupported platform (`ErrUnsupportedPlatform`, checked against `ManagerOptions.Platform` or the current runtime platform), duplicate ID (failing both mods with `ErrDuplicateMod`), conflict (failing both mods with `ErrConflictingMods`), unsatisfied dependency, dependent of a failed mod (`ErrModFailed`), or cycle records `StateFailed` with `Error` and `Dir` on `ModInfo` (visible via `List` and `Info`) while healthy mods are registered in load order and returned alongside the joined error.
 
 ### Content overlay (`ContentFS`)
 

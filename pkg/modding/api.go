@@ -48,6 +48,8 @@ var (
 	ErrWebUnisolated = errors.New("modding: the web cannot isolate mods from the page; set ManagerOptions.WebUnisolated to run them with the page's authority")
 	// ErrUnknownCapability is returned when a mod manifest requests a host capability the manager does not define.
 	ErrUnknownCapability = errors.New("modding: unknown host capability")
+	// ErrWrongTarget is returned when a mod's manifest target names another host than the manager's [ManagerOptions.Target], such as an editor plugin found among a game's mods.
+	ErrWrongTarget = errors.New("modding: mod targets another host")
 )
 
 // PermissionError reports a blocked capability check. It unwraps to both [ErrPermission]

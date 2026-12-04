@@ -19,7 +19,7 @@ import "github.com/nsgo-dev/game/pkg/modding"
 | 何时加载 | 编译进编辑器程序 | 运行时加载，支持热重载（`Manager.Reload`） | 安装进项目 |
 | 信任级别 | 完全信任 | 沙箱隔离，按能力授权 | 不含代码 |
 | 平台 | 全部，包括 iOS 和 Web | 原生平台；Web 仅在设置 `ManagerOptions.WebUnisolated` 后可用 | 全部 |
-| 扩展编辑器 | 可以 | 不能（目前） | 只能启用内置插件 |
+| 扩展编辑器 | 可以 | 以脚本插件（`target: editor`）形式：面板、命令、上下文操作与场景编辑 | 只能启用内置插件 |
 
 编辑器插件是编辑器程序用 `Editor.RegisterPlugin` 注册、项目再在 `game.yaml` 顶层的 `plugins:` 下启用的 `editor.Plugin`；见[编辑器插件](editor.md#编辑器插件492898)。脚本模组是一份 `mod.yaml` 清单加一个 TSX 入口脚本，由 `modding.Manager` 在沙箱中运行，能做什么仅限于清单申请、宿主授予的能力，本页详细说明。库包是 `library.Install` 写入项目并记录在 `game.yaml` 中的一组文件；见[资源与插件库](library.md)。包不得包含 Go 源码或模块文件（`.go`、`go.mod` 等都会被拒绝），所以插件包只引用 `game.yaml` 的 `plugins:` 中已列出的插件（由 `game plugin add` 添加），从不携带它们的代码。
 
@@ -66,7 +66,8 @@ contributes:
 | `name` | 是 | 便于阅读的名称 |
 | `version` | 是 | 模组自身的语义化版本（`MAJOR.MINOR.PATCH[-prerelease][+build]`，可带可选前导 `v`） |
 | `author`、`description` | 否 | 自由文本 |
-| `entry` | v1：是；v2：声明了 `contributes` 时可选 | 相对模组目录的入口脚本：`.tsx`、`.ts`、`.jsx`、`.js` 或 `.mjs` |
+| `target` | 否（v2） | `game`（默认）或 `editor`；后者是编辑器脚本插件（[editor](editor.md#脚本插件1288)），必须有 `entry`，不能声明 `contributes` |
+| `entry` | v1 与 `target: editor`：是；v2：声明了 `contributes` 时可选 | 相对模组目录的入口脚本：`.tsx`、`.ts`、`.jsx`、`.js` 或 `.mjs` |
 | `gameVersion` | 否 | 对宿主 `ManagerOptions.GameVersion` 的版本约束，例如 `'>=0.2.0'` |
 | `capabilities` | 否 | 模组申请的权限能力名称 |
 | `dependencies` | 否 | 必填依赖模组 ID 到版本约束的映射，例如 `com.example.core: ^1.0.0` |
@@ -189,9 +190,11 @@ hudPanels := mgr.PanelsView("hud")
 _ = hudPanels
 ```
 
-运行时可通过 `Enable`、`Disable`、`Install`、`InstallFS`、`Uninstall`、`Load`、`Unload`、`Reload`、`SetGrant`、`Emit`、`Call`、`List`、`Info` 和 `Logs` 管理单个模组。异常抛错的模组会被标记为 `StateFailed`，不会影响宿主游戏或其他正常模组。
+运行时可通过 `Enable`、`Disable`、`Install`、`InstallFS`、`Uninstall`、`Load`、`Unload`、`Reload`、`SetGrant`、`Emit`、`Call`、`Run`、`List`、`Info` 和 `Logs` 管理单个模组。异常抛错的模组会被标记为 `StateFailed`，不会影响宿主游戏或其他正常模组。`Run(id, fn)` 像管理器调用模组钩子那样，在已加载模组的沙箱作用域中调用 `fn`，宿主因此可以调用模组交给其宿主模块的回调；panic 或未捕获的抛错只会让该模组失败，`Run` 返回这个错误。
 
-`Discover` 与 `DiscoverFS` 会按模组隔离发现阶段的失败，不会因单个损坏模组中断整个目录扫描：清单损坏、缺少入口脚本或 `contributes` 目录、`gameVersion` 不兼容、平台不受支持（`ErrUnsupportedPlatform`，按 `ManagerOptions.Platform` 或当前运行平台校验）、ID 重复（两侧均以 `ErrDuplicateMod` 失败）、冲突（两侧均以 `ErrConflictingMods` 失败）、依赖缺失或依赖已失败模组（`ErrModFailed`）以及依赖环，都会在对应 `ModInfo` 上记录 `StateFailed`、`Error` 和 `Dir`（可通过 `List` 和 `Info` 查看），而其余健康模组仍按拓扑加载顺序注册，连同合并后的错误一并返回。
+一个管理器只加载一种宿主的模组，即 `ManagerOptions.Target`：为空时是 `TargetGame`，`TargetEditor` 则用于编辑器的脚本插件，由 `pkg/editor/scriptplugin` 包运行。`target` 指向另一种宿主的模组，在发现、`Install` 和 `Reload` 时以 `ErrWrongTarget` 失败。
+
+`Discover` 与 `DiscoverFS` 会按模组隔离发现阶段的失败，不会因单个损坏模组中断整个目录扫描：清单损坏、缺少入口脚本或 `contributes` 目录、`gameVersion` 不兼容、`target` 指向另一种宿主（`ErrWrongTarget`）、平台不受支持（`ErrUnsupportedPlatform`，按 `ManagerOptions.Platform` 或当前运行平台校验）、ID 重复（两侧均以 `ErrDuplicateMod` 失败）、冲突（两侧均以 `ErrConflictingMods` 失败）、依赖缺失或依赖已失败模组（`ErrModFailed`）以及依赖环，都会在对应 `ModInfo` 上记录 `StateFailed`、`Error` 和 `Dir`（可通过 `List` 和 `Info` 查看），而其余健康模组仍按拓扑加载顺序注册，连同合并后的错误一并返回。
 
 ### 内容叠加（`ContentFS`）
 

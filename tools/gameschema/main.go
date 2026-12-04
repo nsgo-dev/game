@@ -205,7 +205,7 @@ func tilesetV1Field(f reflect.StructField) jsonschema.Field {
 }
 
 // modV2Fields names the Go fields of ModManifest that manifestVersion 2 added; the version 1 schema leaves them out, since ParseManifest refuses them in a version 1 manifest.
-var modV2Fields = map[string]bool{"OptionalDependencies": true, "Conflicts": true, "Platforms": true, "Contributes": true}
+var modV2Fields = map[string]bool{"Target": true, "OptionalDependencies": true, "Conflicts": true, "Platforms": true, "Contributes": true}
 
 // modV1Field maps a ModManifest field as jsonschema.YAMLField does, skipping the fields manifestVersion 2 added.
 func modV1Field(f reflect.StructField) jsonschema.Field {

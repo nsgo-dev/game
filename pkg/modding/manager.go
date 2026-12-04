@@ -99,6 +99,8 @@ type ManagerOptions struct {
 	Limits *tsx.Limits
 	// MaxLogs caps the number of retained log entries per mod (256 when <= 0).
 	MaxLogs int
+	// Target is the host this manager loads mods for: TargetGame when empty, or TargetEditor for the editor's script plugins (pkg/editor/scriptplugin). A mod whose manifest names another target fails discovery, installation and reload with [ErrWrongTarget].
+	Target Target
 	// WebUnisolated lets mods run on web targets, where the browser cannot isolate a mod from the page: a mod there can use the page's own APIs (XMLHttpRequest, WebSocket, localStorage) whatever its capabilities say. Without it, loading a mod on the web fails with ErrWebUnisolated. Other targets isolate mods and ignore it. It is forwarded as tsx.Sandbox.WebUnisolated.
 	WebUnisolated bool
 }
@@ -244,6 +246,19 @@ func checkPlatform(host string, manifest ModManifest) error {
 	return loaderr.Errorf("platforms", fmt.Sprintf("add %q to platforms or remove the mod on this platform", host), "%w: mod %q does not support platform %q (supports %s)", ErrUnsupportedPlatform, manifest.ID, host, strings.Join(manifest.Platforms, ", "))
 }
 
+// checkTarget reports, as a *loaderr.Error about the manifest's target, whether a mod of manifest runs in host. A mismatch matches ErrWrongTarget with errors.Is.
+func checkTarget(host Target, manifest ModManifest) error {
+	got := manifest.Target.Effective()
+	if got == host.Effective() {
+		return nil
+	}
+	fix := "move the mod to the game's mods directory, or set target: editor and put it under editor/plugins/ for the editor"
+	if got == TargetEditor {
+		fix = "move the editor plugin under the project's editor/plugins/ directory, or remove target: editor to make it a game mod"
+	}
+	return loaderr.Errorf("target", fix, "%w: mod %q targets %s, this manager loads %s mods", ErrWrongTarget, manifest.ID, got, host.Effective())
+}
+
 // validateModFiles verifies that manifest's entry script (if non-empty) and declared contributes directories exist inside sub, have the right file/directory type, and contain no symlinks escaping sub.
 func validateModFiles(sub fs.FS, manifest ModManifest, manifestPath string, data []byte) error {
 	if manifest.Entry != "" {
@@ -352,6 +367,10 @@ func (m *Manager) DiscoverFS(fsys fs.FS) ([]ModManifest, error) {
 				recordFailed(dirName, manifest, nil, loaderr.Locate(err, manifestPath, data, ""))
 				continue
 			}
+		}
+		if err := checkTarget(m.opts.Target, manifest); err != nil {
+			recordFailed(dirName, manifest, nil, loaderr.Locate(err, manifestPath, data, ""))
+			continue
 		}
 		if err := checkPlatform(hostPlatform, manifest); err != nil {
 			recordFailed(dirName, manifest, nil, loaderr.Locate(err, manifestPath, data, ""))
@@ -666,6 +685,9 @@ func (m *Manager) validateModFS(fsys fs.FS, dirName string) (ModManifest, error)
 		if err := checkGameVersion(m.opts.GameVersion, manifest); err != nil {
 			return ModManifest{}, loaderr.Locate(err, manifestPath, data, "")
 		}
+	}
+	if err := checkTarget(m.opts.Target, manifest); err != nil {
+		return ModManifest{}, loaderr.Locate(err, manifestPath, data, "")
 	}
 	if err := checkPlatform(m.hostPlatform(), manifest); err != nil {
 		return ModManifest{}, loaderr.Locate(err, manifestPath, data, "")
@@ -1103,6 +1125,9 @@ func (m *Manager) Reload(id string) error {
 				return loaderr.Locate(err, manifestPath, data, "")
 			}
 		}
+		if err := checkTarget(m.opts.Target, manifest); err != nil {
+			return loaderr.Locate(err, manifestPath, data, "")
+		}
 		if err := checkPlatform(m.hostPlatform(), manifest); err != nil {
 			return loaderr.Locate(err, manifestPath, data, "")
 		}
@@ -1228,6 +1253,27 @@ func (m *Manager) Call(id, fnName string, args []any, done func(result any, err 
 			}
 		})
 	})
+}
+
+// Run calls fn on the engine's goroutine in the scope of loaded mod id's sandbox, as the manager calls a mod's hooks, so fn may call functions the mod gave a host module, such as a callback it registered. A panic in fn, including an error the mod's code throws and does not catch, fails only that mod as a hook's fault does: the mod unloads and reports [StateFailed], and Run returns the fault. Run returns an error without calling fn when id is unknown or not loaded.
+func (m *Manager) Run(id string, fn func()) error {
+	mod, ok := m.mods[id]
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrNotFound, id)
+	}
+	if mod.state != StateLoaded || mod.api == nil {
+		if mod.state == StateFailed && mod.err != nil {
+			return fmt.Errorf("%w: %w", ErrModFailed, mod.err)
+		}
+		return fmt.Errorf("modding: mod %q is not loaded (state: %s)", id, mod.state)
+	}
+	if !m.runMod(mod, fn) {
+		if mod.err != nil {
+			return mod.err
+		}
+		return fmt.Errorf("%w: %q", ErrModFailed, id)
+	}
+	return nil
 }
 
 // List returns snapshots of all discovered mods in deterministic load order, followed by any
