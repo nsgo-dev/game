@@ -130,7 +130,8 @@ func (m memStore) RemoveItem(k string)             { delete(m, k) }
 
 func open(t *testing.T, url, code string, store ResumeStore) *Session {
 	t.Helper()
-	s, err := OpenSession(url, code, store)
+	saved, _ := LoadResume(store)
+	s, err := OpenSession(url, code, saved, store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,6 +251,34 @@ func TestReloadedClientResumesItsSeatAndStateAndIsRevived(t *testing.T) {
 	until(t, "b revives a", func() bool { p, ok := viewOf(b, idA); return ok && !p.Downed }, a2, b)
 	if st, _ := srv.Rules().Room(code); st.Tick == 0 {
 		t.Fatal("the room did not tick")
+	}
+}
+
+func TestRefusedResumeTokenIsForgottenOnTheFirstStep(t *testing.T) {
+	srv := startServer(t, netConfig)
+	host := open(t, srv.url, "", memStore{})
+	until(t, "host is seated", seated(host), host)
+	code := host.Client().Code()
+	stale := Resume{Server: srv.url, Room: code, Token: "not-a-token"}
+	store := memStore{}
+	if err := saveResume(store, stale); err != nil {
+		t.Fatal(err)
+	}
+
+	// OpenSession runs off the UI goroutine, so it leaves store alone; the session's first Step, on the UI goroutine, forgets the refused token.
+	a := open(t, srv.url, "", store)
+	if saved, _ := LoadResume(store); saved != stale {
+		t.Fatalf("OpenSession changed the saved session to %+v", saved)
+	}
+	if err := a.Step(); err != nil {
+		t.Fatal(err)
+	}
+	if saved, ok := LoadResume(store); ok && saved.Token == stale.Token {
+		t.Fatalf("the refused token is still saved after a step: %+v", saved)
+	}
+	until(t, "a joins the saved room afresh", seated(a), host, a)
+	if a.Resumed() || a.Client().Code() != code {
+		t.Fatalf("resumed=%v code=%s, want false %s", a.Resumed(), a.Client().Code(), code)
 	}
 }
 

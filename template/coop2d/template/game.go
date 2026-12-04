@@ -185,10 +185,12 @@ func (c *roomClient) open(code string) {
 	c.pending = true
 	c.status.Set("Connecting…")
 	c.frame.Update(func(n uint64) uint64 { return n + 1 })
+	// core.Storage may only be used on the UI goroutine, so the saved session is read here and OpenSession, which connects on the goroutine below, gets it rather than reading store itself.
 	store := c.cx.Storage()
+	saved, _ := LoadResume(store)
 	server := c.launch.Server
 	go func() {
-		s, err := OpenSession(server, code, store)
+		s, err := OpenSession(server, code, saved, store)
 		if s != nil && !c.hand(s) {
 			s.Detach()
 			return

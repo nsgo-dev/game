@@ -149,6 +149,8 @@ type Session struct {
 	client *SessionClient
 	store  ResumeStore
 	saved  Resume
+	// forget is set when the saved resume token was invalid, so the next Step removes it from store.
+	forget bool
 
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -157,18 +159,22 @@ type Session struct {
 	failed       error
 }
 
-// OpenSession connects to the server at url and joins the room with code, or opens a room when code is empty. With no code, it rejoins the room saved in store for the same server, as after a restart. When store holds that server and room's resume token, it resumes the saved session, keeping the player's ID and so their seat and state within the server's grace period.
-func OpenSession(url, code string, store ResumeStore) (*Session, error) {
-	saved, ok := LoadResume(store)
-	if ok && saved.Server == url && code == "" {
+// OpenSession connects to the server at url and joins the room with code, or opens a room when code is empty. saved is the session LoadResume read from store. With no code, it rejoins saved's room when saved is for the same server, as after a restart. When saved holds that server and room's resume token, it resumes the saved session, keeping the player's ID and so their seat and state within the server's grace period.
+//
+// OpenSession blocks while it connects, so a game calls it off the UI goroutine, but it never touches store: core.Storage may only be used on the UI goroutine, so load saved there and step and close the session there, which is where the session uses store.
+func OpenSession(url, code string, saved Resume, store ResumeStore) (*Session, error) {
+	ours := saved.Server != "" && saved.Server == url
+	if ours && code == "" {
 		code = saved.Room
 	}
 	var tr *netplay.WebSocketTransport
 	var err error
-	if ok && saved.Server == url && saved.Room == code && saved.Token != "" {
+	forget := false
+	if ours && saved.Room == code && saved.Token != "" {
 		tr, err = netplay.DialWebSocketResume(url, nil, saved.Token)
 		if errors.Is(err, netplay.ErrInvalidResumeToken) {
-			store.RemoveItem(resumeKey)
+			forget = true
+			saved = Resume{}
 			tr, err = netplay.DialWebSocket(url, nil)
 		}
 	} else {
@@ -178,7 +184,7 @@ func OpenSession(url, code string, store ResumeStore) (*Session, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Session{URL: url, tr: tr, client: NewSessionClient(tr, 0, code), store: store, saved: saved, ctx: ctx, cancel: cancel}, nil
+	return &Session{URL: url, tr: tr, client: NewSessionClient(tr, 0, code), store: store, saved: saved, forget: forget, ctx: ctx, cancel: cancel}, nil
 }
 
 // Client returns the session's room client.
@@ -187,8 +193,12 @@ func (s *Session) Client() *SessionClient { return s.client }
 // Resumed reports whether the transport resumed the saved session rather than joining anew.
 func (s *Session) Resumed() bool { return s.tr.Resumed() }
 
-// Step steps the room client, saves the session after a welcome, forgets it after a refusal, and starts a reconnect when the connection dropped.
+// Step steps the room client, saves the session after a welcome, forgets it after a refusal or a refused resume token, and starts a reconnect when the connection dropped.
 func (s *Session) Step() error {
+	if s.forget {
+		s.store.RemoveItem(resumeKey)
+		s.forget = false
+	}
 	if err := s.client.Step(); err != nil && !errors.Is(err, netplay.ErrDisconnected) {
 		return err
 	}
