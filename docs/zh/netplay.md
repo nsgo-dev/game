@@ -905,3 +905,22 @@ if err := mirror.Poll(); err != nil {
 }
 mirror.Interpolate(renderTick)
 ```
+
+## 服务端延迟补偿
+
+服务端可以使用 `LagCompensator` 保存命中检测所需的最近碰撞几何。每次权威模拟步进后记录命中体，在处理动作输入时传入客户端渲染的 tick 和插值比例。查询会限制到保留历史以及每个 peer 的回溯上限，并报告实际使用的时间点，同时排除发起动作的实体。
+
+```go
+history := netplay.NewLagCompensator(netplay.LagCompensationConfig{MaxTicks: 32})
+history.Record(serverTick, twoDHitVolumes, threeDHitVolumes)
+history.SetPeerMaxRewind(peer, 12)
+rewind, hits := history.Raycast2D(peer, action.RenderTick, action.Interpolation, shooter, from, to)
+if rewind.Clamped {
+    // 记录或执行服务端的回溯策略。
+}
+for _, hit := range hits {
+    applyDamage(hit.Entity)
+}
+```
+
+命中体使用定义伤害盒的 `physics.Shape` 或 `physics3d.Shape`。补偿器在相邻 tick 之间平移相同形状，并以确定性顺序返回命中。传入发起者实体 ID 后不会检测该实体。回溯优先保证射击者看到的结果，因此游戏仍应结合回溯上限、动作时间和武器距离进行服务端校验。

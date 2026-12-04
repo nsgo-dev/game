@@ -905,3 +905,22 @@ if err := mirror.Poll(); err != nil {
 }
 mirror.Interpolate(renderTick)
 ```
+
+## Server-side lag compensation
+
+A server can keep the recent collision geometry it uses for hit detection with `LagCompensator`. Record hit volumes after each authoritative step, then pass the rendered tick and interpolation fraction carried by an action input to a query. The query clamps claims to retained history and any per-peer limit, reports the effective point in time, and excludes the acting entity.
+
+```go
+history := netplay.NewLagCompensator(netplay.LagCompensationConfig{MaxTicks: 32})
+history.Record(serverTick, twoDHitVolumes, threeDHitVolumes)
+history.SetPeerMaxRewind(peer, 12)
+rewind, hits := history.Raycast2D(peer, action.RenderTick, action.Interpolation, shooter, from, to)
+if rewind.Clamped {
+    // Record or apply the server's bounded rewind policy.
+}
+for _, hit := range hits {
+    applyDamage(hit.Entity)
+}
+```
+
+Use the same `physics.Shape` or `physics3d.Shape` that defines each hurtbox. The compensator translates matching shapes between adjacent ticks and returns deterministic hit ordering. The shooter is never tested when its entity ID is supplied. Rewinding favors the shooter's view, so games should combine the rewind limit with server-side validation of action timing and weapon range.
