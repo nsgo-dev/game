@@ -212,6 +212,8 @@ go tool game plugin sync
 go tool game plugin remove healthkit
 ```
 
+`go tool game plugin add healthkit`, a name rather than a module path, looks the plugin up in the project's [libraries](library.md#several-libraries) and adds the module at the version the library lists, refusing it when its `plugin.yaml` does not have the SHA-256 the library lists.
+
 `game plugin add` runs `go get`, reads the module's `plugin.yaml` (checking `api`, `engine`, `requires`, and `conflicts`), updates `game.yaml`, registers any `entries.cli` tools via `go get -tool`, and runs `game plugin sync`. `game plugin sync` generates `plugins_gen.go` (`runtimePlugins []gameplugin.Plugin`) and `editor_plugins_gen.go` (`//go:build gameeditor`, `editorPlugins []editor.Plugin`) directly from `game.yaml` and the installed `plugin.yaml` manifests; `game check` reports when either generated file is missing or stale.
 
 ## Writing a plugin

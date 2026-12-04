@@ -212,6 +212,8 @@ go tool game plugin sync
 go tool game plugin remove healthkit
 ```
 
+`go tool game plugin add healthkit` 给出的是名称而非模块路径，会在项目的[库](library.md#多个库)中查找该插件，按库中列出的版本添加模块；若其 `plugin.yaml` 的 SHA-256 与库中列出的不同则拒绝。
+
 `game plugin add` 会运行 `go get`、读取该模块的 `plugin.yaml`（校验 `api`、`engine`、`requires` 与 `conflicts`）、更新 `game.yaml`、通过 `go get -tool` 注册 `entries.cli` 工具并执行 `game plugin sync`。`game plugin sync` 根据 `game.yaml` 与已安装模块的 `plugin.yaml` 生成 `plugins_gen.go`（`runtimePlugins []gameplugin.Plugin`）与 `editor_plugins_gen.go`（`//go:build gameeditor`，`editorPlugins []editor.Plugin`）；当生成文件缺失或过期时，`game check` 会直接报错提示重新同步。
 
 ## 编写插件

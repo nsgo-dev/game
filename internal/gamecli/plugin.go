@@ -2,6 +2,9 @@ package gamecli
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -24,6 +27,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/gameplugin"
 	"github.com/nsgo-dev/game/pkg/gameplugin/manifest"
 	"github.com/nsgo-dev/game/pkg/project"
+	"github.com/nsgo-dev/game/pkg/tooling/library"
+	gosemver "golang.org/x/mod/semver"
 )
 
 const (
@@ -39,12 +44,13 @@ var pluginVerbs = []string{"new", "add", "remove", "list", "sync"}
 // pluginCommand scaffolds Go plugin modules, manages Go plugins declared under plugins: in game.yaml and regenerates plugins_gen.go and editor_plugins_gen.go.
 var pluginCommand = &command{
 	name:        "plugin",
-	args:        "new <name> | add <module>[@version] | remove <name> | list | sync [-check]",
+	args:        "new <name> | add <module>[@version] | add <name> | remove <name> | list | sync [-check]",
 	summary:     "Scaffold a plugin module, or add, remove, list or sync Go plugins declared in game.yaml",
 	define:      definePlugin,
-	prepareArgs: hoistFlags(map[string]bool{"project": true, "check": false, "module": true, "kind": true, "dir": true}),
+	prepareArgs: hoistFlags(map[string]bool{"project": true, "check": false, "module": true, "kind": true, "dir": true, "index": true}),
 	complete: map[string]completion{
 		"project": filePaths,
+		"index":   filePaths,
 		"dir":     filePaths,
 		"kind":    oneOf(pluginKinds...),
 		"":        oneOf(pluginVerbs...),
@@ -57,6 +63,7 @@ func definePlugin(a *app, fs *flag.FlagSet) func() error {
 	module := fs.String("module", "", "for new, the plugin's Go module path (default example.com/<name>)")
 	kind := fs.String("kind", pluginKindBoth, "for new, what to scaffold: "+strings.Join(pluginKinds, ", ")+" (runtime and editor write one half of a Go plugin, mod a script mod)")
 	newDir := fs.String("dir", "", "for new, the directory to write the plugin into, which must be new or empty (default ./<name>)")
+	index := fs.String("index", "", "for add with a plugin name, read only this library's index, an https URL, an index file or a directory holding index.yaml, instead of the shared library and the ones game.yaml lists under libraries")
 
 	return func() error {
 		if fs.NArg() == 0 {
@@ -65,6 +72,9 @@ func definePlugin(a *app, fs *flag.FlagSet) func() error {
 		verb, args := fs.Arg(0), fs.Args()[1:]
 		if *check && verb != "sync" {
 			return usagef("-check is for sync")
+		}
+		if *index != "" && verb != "add" {
+			return usagef("-index is for add")
 		}
 		if verb == "new" {
 			projectSet := false
@@ -91,9 +101,9 @@ func definePlugin(a *app, fs *flag.FlagSet) func() error {
 			return pluginNew(a, pluginNewOptions{name: args[0], module: *module, kind: *kind, dir: *newDir})
 		case "add":
 			if len(args) != 1 {
-				return usagef("add takes <module>[@version]")
+				return usagef("add takes <module>[@version] or the name of a plugin in a library")
 			}
-			return pluginAdd(a, *dir, args[0])
+			return pluginAdd(a, *dir, args[0], *index)
 		case "remove":
 			if len(args) != 1 {
 				return usagef("remove takes one plugin name")
@@ -151,7 +161,56 @@ func restoreSnapshots(snaps []fileSnapshot) error {
 	return err
 }
 
-func pluginAdd(a *app, dir, spec string) error {
+// isLibraryPluginName reports whether what game plugin add is given before any @ names a plugin in a library rather than a module: a plugin name has neither the dot a fetchable module path's first element needs nor a slash.
+func isLibraryPluginName(s string) bool {
+	return !strings.ContainsAny(s, "./")
+}
+
+// resolveLibraryPlugin looks the plugin called name up in the library at index, or in the libraries the project in dir reads (see openLibraries), and refuses it when the project's go.mod already requires a newer version of its module than the library lists, which go get would downgrade.
+func resolveLibraryPlugin(a *app, dir, index, name string) (library.PluginMatch, error) {
+	if err := manifest.ValidateName(name); err != nil {
+		return library.PluginMatch{}, usagef("%q is neither a Go module path nor a plugin name: %v", name, err)
+	}
+	// The project is read first, so that a directory without game.yaml fails before any library is fetched.
+	proj, err := project.ReadFS(os.DirFS(dir))
+	if err != nil {
+		return library.PluginMatch{}, err
+	}
+	libs, err := openLibraries(context.Background(), a, index, dir, proj)
+	if err != nil {
+		return library.PluginMatch{}, err
+	}
+	m, err := libs.FindPlugin(name)
+	if err != nil {
+		return library.PluginMatch{}, pickLibraryHint(err)
+	}
+	required, err := goModRequires(dir)
+	if err != nil {
+		return library.PluginMatch{}, err
+	}
+	if have, ok := required[m.Entry.Module]; ok && gosemver.Compare(have, "v"+m.Entry.Version) > 0 {
+		return library.PluginMatch{}, fmt.Errorf("go.mod requires %s %s, newer than the %s that %s lists; add it by its module path, game plugin add %s", m.Entry.Module, have, m.Entry.Version, m.Library.Location, m.Entry.Module)
+	}
+	return m, nil
+}
+
+// pluginAdd adds the plugin spec names to the project in dir: a module path with an optional @version, which go get fetches, or the name of a plugin a library lists, which adds the module and version its entry names and refuses a fetched plugin.yaml whose SHA-256 is not the entry's manifestSHA256.
+func pluginAdd(a *app, dir, spec, index string) error {
+	var listed *library.PluginMatch
+	if name, ver, hasAt := strings.Cut(spec, "@"); isLibraryPluginName(name) {
+		if hasAt {
+			return usagef("%s names a plugin in a library, which adds the version the library lists; to add version %s, give the plugin's module path with @%s", spec, ver, ver)
+		}
+		m, err := resolveLibraryPlugin(a, dir, index, name)
+		if err != nil {
+			return err
+		}
+		listed = &m
+		spec = m.Entry.Module + "@v" + m.Entry.Version
+		fmt.Fprintf(a.stdout, "%s is %s in %s\n", name, spec, m.Library.Location)
+	} else if index != "" {
+		return usagef("-index is for adding a plugin by its name in a library, not by module path")
+	}
 	modPath, ver, hasAt := strings.Cut(spec, "@")
 	if err := manifest.ValidateModulePath(modPath); err != nil {
 		return usagef("invalid module %q: %v", spec, err)
@@ -209,6 +268,11 @@ func pluginAdd(a *app, dir, spec string) error {
 	}
 	if m.Module != modPath {
 		return rollback(fmt.Errorf("module %s: plugin.yaml declares module %q", modPath, m.Module))
+	}
+	if listed != nil {
+		if err := checkListedManifest(modDir, m, *listed); err != nil {
+			return rollback(err)
+		}
 	}
 
 	// Build candidate project file with the new plugin included, then verify all constraints.
@@ -272,6 +336,22 @@ func pluginAdd(a *app, dir, spec string) error {
 	fmt.Fprintf(a.stdout, "added plugin %s (%s)\n", m.Name, m.Module)
 	for _, w := range written {
 		fmt.Fprintln(a.stdout, filepath.Join(dir, w))
+	}
+	return nil
+}
+
+// checkListedManifest checks the plugin.yaml in modDir, parsed as m, against the library entry that named it: its SHA-256 must be the entry's manifestSHA256 and its name the entry's.
+func checkListedManifest(modDir string, m manifest.Manifest, listed library.PluginMatch) error {
+	e := listed.Entry
+	data, err := os.ReadFile(filepath.Join(modDir, manifest.FileName))
+	if err != nil {
+		return err
+	}
+	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != e.ManifestSHA256 {
+		return fmt.Errorf("%s@v%s: %s has SHA-256 %x, but %s lists manifestSHA256 %s; the module changed after the library listed it, so it is not added", e.Module, e.Version, manifest.FileName, sum, listed.Library.Location, e.ManifestSHA256)
+	}
+	if m.Name != e.Name {
+		return fmt.Errorf("%s@v%s: %s names plugin %q, but %s lists it as %q", e.Module, e.Version, manifest.FileName, m.Name, listed.Library.Location, e.Name)
 	}
 	return nil
 }

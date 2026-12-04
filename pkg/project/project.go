@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"maps"
 	"math"
+	"net"
+	"net/url"
 	"path"
 	goruntime "runtime"
 	rdebug "runtime/debug"
@@ -82,6 +84,8 @@ type File struct {
 	L10n *L10n `yaml:"l10n,omitempty"`
 	// EOS holds Epic Online Services product identifiers and desktop client policy settings (see the online/eos package); nil leaves EOS unconfigured.
 	EOS *EOS `yaml:"eos,omitempty"`
+	// Libraries lists the library indexes, beside the shared one, that game library and game plugin add read: each an https URL of an index file (plain http only to a loopback host), or a slash-separated path, relative to the project's directory, of an index file or a directory holding index.yaml. The shared library is read first unless the list names it, in which case it is read where it is listed; a pack or plugin two libraries list must be picked with -index. nil reads only the shared library.
+	Libraries []string `yaml:"libraries,omitempty"`
 	// Packs records the library packs installed into the project, in the order they were first installed: the files each wrote and the autoload entries and editor plugins each added, so that a later install of the pack can update it and a removal can undo it (see the tooling/library package). nil records none.
 	Packs []Pack `yaml:"packs,omitempty"`
 	// RequireSigned refuses to install a library entry its publisher has not signed (see the tooling/library package). Without it an unsigned entry installs with a warning; a signed entry is verified, and refused when its signature does not verify or its publisher revoked it, either way.
@@ -1550,6 +1554,7 @@ func (f *File) Clone() *File {
 		e := *f.EOS
 		c.EOS = &e
 	}
+	c.Libraries = slices.Clone(f.Libraries)
 	if f.Packs != nil {
 		c.Packs = make([]Pack, len(f.Packs))
 		for i, p := range f.Packs {
@@ -1681,6 +1686,9 @@ func Validate(f *File) error {
 		if err := validateEOS(f.EOS); err != nil {
 			return err
 		}
+	}
+	if err := validateLibraries(f.Libraries); err != nil {
+		return err
 	}
 	if err := validatePacks(f); err != nil {
 		return err
@@ -3101,6 +3109,59 @@ func validatePluginSettingValue(field, plugin string, v any) error {
 	default:
 		return loaderr.Errorf(field, "use a boolean, number, string, list or mapping with string keys", "project: plugin %q: unsupported setting value of type %T", plugin, v)
 	}
+}
+
+// validateLibraries checks the libraries list: each entry an https URL (http only to a loopback host) without credentials or fragment, or a clean, relative, slash-separated path, and none listed twice.
+func validateLibraries(libraries []string) error {
+	seen := make(map[string]struct{}, len(libraries))
+	for i, lib := range libraries {
+		field := fmt.Sprintf("libraries[%d]", i)
+		if err := validateLibraryLocation(lib); err != nil {
+			return loaderr.Errorf(field, "set each library to an https URL of an index file, or a relative slash-separated path of an index file or of a directory holding index.yaml", "project: library %q: %w", lib, err)
+		}
+		if _, dup := seen[lib]; dup {
+			return loaderr.Errorf(field, "remove the duplicate library", "project: library %q is listed twice", lib)
+		}
+		seen[lib] = struct{}{}
+	}
+	return nil
+}
+
+// validateLibraryLocation accepts what library.Open reads that a project shared between machines can name: an https URL, or http to a loopback host, without credentials or fragment, or a clean relative slash-separated path.
+func validateLibraryLocation(lib string) error {
+	if lib == "" {
+		return errors.New("must not be empty")
+	}
+	if strings.IndexFunc(lib, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return errors.New("must not contain spaces or control characters")
+	}
+	if strings.HasPrefix(lib, "https://") || strings.HasPrefix(lib, "http://") {
+		u, err := url.Parse(lib)
+		if err != nil {
+			return err
+		}
+		host := u.Hostname()
+		ip := net.ParseIP(host)
+		loopback := host == "localhost" || (ip != nil && ip.IsLoopback())
+		if host == "" || (u.Scheme == "http" && !loopback) {
+			return errors.New("must be an https URL with a host, or http to a loopback host")
+		}
+		if u.User != nil || u.Fragment != "" {
+			return errors.New("must not hold credentials or a fragment")
+		}
+		return nil
+	}
+	if strings.Contains(lib, `\`) {
+		return errors.New("must use forward slashes")
+	}
+	// A path that is absolute or names a drive, or a URL of another scheme, would only work on the machine it was written on.
+	if path.IsAbs(lib) || strings.Contains(lib, ":") {
+		return errors.New("must be an https URL or a path relative to the project's directory")
+	}
+	if path.Clean(lib) != lib {
+		return fmt.Errorf("must be written in its clean form, %s", path.Clean(lib))
+	}
+	return nil
 }
 
 func validatePacks(f *File) error {

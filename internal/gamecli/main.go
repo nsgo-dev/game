@@ -14,6 +14,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/editor/editorcmd"
 	"github.com/nsgo-dev/game/pkg/tooling/audioconv"
+	"github.com/nsgo-dev/game/pkg/tooling/library"
 )
 
 // app is what the subcommands write to, and the parts a test replaces: the audio encoder and how the editor is shown.
@@ -39,6 +40,8 @@ type app struct {
 	recentProjectsPath string
 	// layoutPath overrides the per-user editor dock layout YAML file path used by `game editor` (tests set it inside t.TempDir()).
 	layoutPath string
+	// sharedLibrary is the shared library's index, which game library and game plugin add read first unless the project's libraries list it; empty means library.DefaultIndex (tests set a local copy).
+	sharedLibrary string
 	// readBuildInfo reads the running binary's build info to warn if the CLI was built from a module other than github.com/nsgo-dev/game.
 	readBuildInfo func() (*debug.BuildInfo, bool)
 }
@@ -96,6 +99,7 @@ func Run(args []string) int {
 		goRun:         runGoIn,
 		goRunEnv:      runGoInEnv,
 		execCmd:       runExecCmd,
+		sharedLibrary: library.DefaultIndex,
 		readBuildInfo: debug.ReadBuildInfo,
 	})
 }

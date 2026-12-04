@@ -54,7 +54,7 @@ PLUGIN     MODULE                 VERSION  INSTALLED  DESCRIPTION
 healthkit  example.com/healthkit  1.2.0    -          Health component, ward panel and admit tool.
 ```
 
-A plugin's code stays in its Go module: `go tool game plugin add example.com/healthkit` adds it (see [Plugins](plugins.md)), and the index only helps you find it.
+A plugin's code stays in its Go module: `go tool game plugin add healthkit` adds the module and version the index lists, refusing it when the module's `plugin.yaml` does not have the SHA-256 the index lists as `manifestSHA256`, and `go tool game plugin add example.com/healthkit` adds a module directly (see [Plugins](plugins.md)).
 
 `install` verifies each pack's signature, fetches it, checks it against the index and installs it into the project; `-dir` puts a pack's files in another directory of the project than the one its manifest names; installing the pack again later, to update it, keeps it in that directory unless `-dir` names another. An animation graph names its model by a path from the project root, so when a pack's `*.animgraph.yaml` names one of the pack's own models and `-dir` moves the pack, the install rewrites that `model:` path to the new directory. `remove` takes an installed pack out again. The library is the shared one in this repository's [`library`](https://github.com/nsgo-dev/game/tree/main/library) directory unless `-index` names another: an https URL of an index file, an index file, or a directory holding `index.yaml`.
 
@@ -249,7 +249,7 @@ A pack's digest is the SHA-256 of the listing `sha256sum` prints for its files, 
 2. From the repository root, run `go run ./cmd/game library digest library/packs/<name>` and add an entry with that `sha256` to `library/index.yaml`.
 3. Open a pull request. The library's tests fetch every pack of the index, so a digest or a manifest that does not match its entry fails CI.
 
-A team can keep a library of its own anywhere it can serve files over https, or in a directory of its repository, and point `-index` at it. Plain http is accepted only for a loopback host, such as a local test server, for the index and for a pack's `source` alike, and every file is limited to 64 MiB. A server that does not connect within 30 seconds or answer within a minute, or a file that takes longer than 10 minutes, is given up on.
+A team can keep a library of its own anywhere it can serve files over https, or in a directory of its repository, and list it under `libraries` in `game.yaml` or point `-index` at it. Plain http is accepted only for a loopback host, such as a local test server, for the index and for a pack's `source` alike, and every file is limited to 64 MiB. A server that does not connect within 30 seconds or answer within a minute, or a file that takes longer than 10 minutes, is given up on.
 
 ## In Go
 

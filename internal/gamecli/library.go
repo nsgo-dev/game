@@ -41,7 +41,7 @@ var libraryCommand = &command{
 }
 
 func defineLibrary(a *app, fs *flag.FlagSet) func() error {
-	index := fs.String("index", library.DefaultIndex, "the library's index: an https URL, an index file, or a directory holding index.yaml")
+	index := fs.String("index", "", "read only this library's index, an https URL, an index file or a directory holding index.yaml, instead of the shared library and the ones the project's game.yaml lists under libraries")
 	dir := fs.String("project", ".", "the project directory holding game.yaml, which install and remove change and list marks installed packs from")
 	kind := fs.String("kind", "", "list only packs of this kind, without Go plugins: "+strings.Join(project.PackKinds, ", "))
 	into := fs.String("dir", "", "install the pack into this directory of the project instead of the one it is installed in or its manifest names (one pack at a time)")
@@ -154,29 +154,69 @@ func defineLibrary(a *app, fs *flag.FlagSet) func() error {
 	}
 }
 
-// libraryList prints the packs of the library at index that are of kind and match query, one per line, with the version installed in the project in dir, or - when it has none installed or there is no project there; then, when kind is empty, the Go plugins that match, with the version the project's go.mod requires of those game.yaml lists.
-func libraryList(ctx context.Context, a *app, index, dir, kind, query string) error {
-	lib, err := library.Open(ctx, index)
-	if err != nil {
-		return err
+// openLibraries opens the library at index, or, when index is empty, the libraries the project proj in dir reads: the shared one first unless its game.yaml lists it, then those it lists under libraries. Without a project, only the shared library is read.
+func openLibraries(ctx context.Context, a *app, index, dir string, proj *project.File) (library.Libraries, error) {
+	if index != "" {
+		return library.OpenAll(ctx, []string{index})
 	}
+	shared := a.sharedLibrary
+	if shared == "" {
+		shared = library.DefaultIndex
+	}
+	var listed []string
+	if proj != nil {
+		listed = proj.Libraries
+	}
+	return library.OpenAll(ctx, library.ProjectLocations(dir, shared, listed))
+}
+
+// pickLibraryHint turns an *library.AmbiguousError into an error that says how to pick one of its libraries with -index.
+func pickLibraryHint(err error) error {
+	var amb *library.AmbiguousError
+	if errors.As(err, &amb) {
+		return fmt.Errorf("%w with -index, such as -index %s", err, amb.Locations[0])
+	}
+	return err
+}
+
+// libraryList prints the packs of the libraries index or the project in dir names (see openLibraries) that are of kind and match query, one per line, with the version installed in the project in dir, or - when it has none installed or there is no project there; then, when kind is empty, the Go plugins that match, with the version the project's go.mod requires of those game.yaml lists. When more than one library is read, a LIBRARY column names the one listing each row.
+func libraryList(ctx context.Context, a *app, index, dir, kind, query string) error {
 	proj, err := readProjectIfAny(dir)
 	if err != nil {
 		return err
 	}
-	entries := lib.Index.Search(kind, query)
-	var plugins []library.PluginEntry
+	libs, err := openLibraries(ctx, a, index, dir, proj)
+	if err != nil {
+		return err
+	}
+	entries := libs.Search(kind, query)
+	var plugins []library.PluginMatch
 	if kind == "" {
-		plugins = lib.Index.SearchPlugins(query)
+		plugins = libs.SearchPlugins(query)
 	}
 	if len(entries) == 0 && len(plugins) == 0 {
 		fmt.Fprintln(a.stderr, "no packs or plugins match")
 		return nil
 	}
+	// where is the LIBRARY cell of a row, empty when only one library is read.
+	where := func(l *library.Library) string {
+		if len(libs) == 1 {
+			return ""
+		}
+		return "\t" + l.Location
+	}
+	header := func(s string) string {
+		if len(libs) == 1 {
+			return s
+		}
+		return s + "\tLIBRARY"
+	}
 	tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
 	if len(entries) > 0 {
-		fmt.Fprintln(tw, "PACK\tKIND\tVERSION\tINSTALLED\tREVIEW\tPUBLISHER\tDESCRIPTION")
-		for _, e := range entries {
+		fmt.Fprintln(tw, header("PACK\tKIND\tVERSION\tINSTALLED\tREVIEW\tPUBLISHER\tDESCRIPTION"))
+		for _, m := range entries {
+			e := m.Entry
+			lib := m.Library
 			v, verr := lib.Verify(e.Name, nil, false)
 			publisher := "-"
 			switch {
@@ -198,12 +238,13 @@ func libraryList(ctx context.Context, a *app, index, dir, kind, query string) er
 					}
 				}
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.Name, e.Kind, e.PackVersion, installed, lib.Review(e), publisher, e.Description)
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s%s\n", e.Name, e.Kind, e.PackVersion, installed, lib.Review(e), publisher, e.Description, where(m.Library))
 		}
 		if err := tw.Flush(); err != nil {
 			return err
 		}
 	}
+
 	if len(plugins) == 0 {
 		return nil
 	}
@@ -215,8 +256,9 @@ func libraryList(ctx context.Context, a *app, index, dir, kind, query string) er
 		return err
 	}
 	tw = tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "PLUGIN\tMODULE\tVERSION\tINSTALLED\tDESCRIPTION")
-	for _, e := range plugins {
+	fmt.Fprintln(tw, header("PLUGIN\tMODULE\tVERSION\tINSTALLED\tDESCRIPTION"))
+	for _, m := range plugins {
+		e := m.Entry
 		installed := "-"
 		if proj != nil && slices.ContainsFunc(proj.Plugins, func(p project.Plugin) bool { return p.Module == e.Module }) {
 			installed = "yes"
@@ -224,7 +266,7 @@ func libraryList(ctx context.Context, a *app, index, dir, kind, query string) er
 				installed = strings.TrimPrefix(v, "v")
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.Name, e.Module, e.Version, installed, e.Description)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s%s\n", e.Name, e.Module, e.Version, installed, e.Description, where(m.Library))
 	}
 	return tw.Flush()
 }
@@ -250,9 +292,16 @@ func goModRequires(dir string) (map[string]string, error) {
 	return out, nil
 }
 
-// libraryInstall fetches each named pack from the library at index and installs it into the project in dir, under into when it is set.
+// libraryInstall fetches each named pack from the library at index, or from the one of the project's libraries that lists it (see openLibraries), and installs it into the project in dir, under into when it is set.
 func libraryInstall(ctx context.Context, a *app, index, dir, into string, names []string) error {
-	lib, err := library.Open(ctx, index)
+	proj, err := readProjectIfAny(dir)
+	if err != nil {
+		return err
+	}
+	if proj == nil {
+		return fmt.Errorf("no %s in %s; run game library install in a project, or name one with -project", project.FileName, dir)
+	}
+	libs, err := openLibraries(ctx, a, index, dir, proj)
 	if err != nil {
 		return err
 	}
@@ -264,6 +313,11 @@ func libraryInstall(ctx context.Context, a *app, index, dir, into string, names 
 		if proj == nil {
 			return fmt.Errorf("no %s in %s; run game library install in a project, or name one with -project", project.FileName, dir)
 		}
+		m, err := libs.Find(name)
+		if err != nil {
+			return pickLibraryHint(err)
+		}
+		lib := m.Library
 		var before *project.Pack
 		if p := proj.FindPack(name); p != nil {
 			before = p

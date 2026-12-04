@@ -31,10 +31,11 @@ func newTestApp(t *testing.T) (*app, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	return &app{
-		stdout: &stdout,
-		stderr: &stderr,
-		audio:  &audioconv.Encoder{},
-		launch: func(*editor.Editor) { t.Error("editor launched") },
+		stdout:        &stdout,
+		stderr:        &stderr,
+		audio:         &audioconv.Encoder{},
+		sharedLibrary: repoLibrary,
+		launch:        func(*editor.Editor) { t.Error("editor launched") },
 		nsgo: func(args []string, _, _ io.Writer) error {
 			t.Errorf("go tool nsgo %v ran", args)
 			return nil

@@ -54,7 +54,7 @@ PLUGIN     MODULE                 VERSION  INSTALLED  DESCRIPTION
 healthkit  example.com/healthkit  1.2.0    -          Health component, ward panel and admit tool.
 ```
 
-插件的代码留在它自己的 Go 模块中：用 `go tool game plugin add example.com/healthkit` 添加（见[插件](plugins.md)），索引只负责让人找到它。
+插件的代码留在它自己的 Go 模块中：`go tool game plugin add healthkit` 按索引列出的模块和版本添加它，若模块的 `plugin.yaml` 的 SHA-256 不是索引列出的 `manifestSHA256` 则拒绝；`go tool game plugin add example.com/healthkit` 则直接添加模块（见[插件](plugins.md)）。
 
 `install` 校验每个指定包的签名，获取它，按索引校验后安装到项目中；`-dir` 把包的文件放到项目里另一个目录，而不是包清单指定的目录；之后再次安装该包以更新它时，除非 `-dir` 指定了别的目录，否则仍保留在这个目录中。动画图以项目根目录起的路径指定模型，所以当包里的 `*.animgraph.yaml` 指向包自带的模型、而 `-dir` 把包放到别处时，安装会把这个 `model:` 路径改写到新目录。`remove` 把已安装的包移除。除非 `-index` 指定了其他库，否则使用本仓库 [`library`](https://github.com/nsgo-dev/game/tree/main/library) 目录中的共享库：`-index` 可以是索引文件的 https URL、索引文件，或包含 `index.yaml` 的目录。
 
@@ -249,7 +249,7 @@ autoload:
 2. 在仓库根目录运行 `go run ./cmd/game library digest library/packs/<name>`，并在 `library/index.yaml` 中添加带有该 `sha256` 的条目。
 3. 提交拉取请求。库的测试会获取索引中的每个包，因此摘要或清单与条目不一致会让 CI 失败。
 
-团队也可以在任何能通过 https 提供文件的地方，或在自己仓库的某个目录中维护自己的库，并用 `-index` 指向它。纯 http 只接受回环地址（如本地测试服务器），索引和包的 `source` 都是如此，每个文件限制为 64 MiB。服务器 30 秒内连不上或 1 分钟内没有响应，或某个文件 10 分钟内没有下载完，都会放弃。
+团队也可以在任何能通过 https 提供文件的地方，或在自己仓库的某个目录中维护自己的库，并在 `game.yaml` 的 `libraries` 中列出它，或用 `-index` 指向它。纯 http 只接受回环地址（如本地测试服务器），索引和包的 `source` 都是如此，每个文件限制为 64 MiB。服务器 30 秒内连不上或 1 分钟内没有响应，或某个文件 10 分钟内没有下载完，都会放弃。
 
 ## 在 Go 中使用
 

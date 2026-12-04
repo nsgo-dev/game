@@ -149,6 +149,13 @@
         }
       ]
     },
+    "libraries": {
+      "description": "Libraries lists the library indexes, beside the shared one, that game library and game plugin add read: each an https URL of an index file (plain http only to a loopback host), or a slash-separated path, relative to the project's directory, of an index file or a directory holding index.yaml. The shared library is read first unless the list names it, in which case it is read where it is listed; a pack or plugin two libraries list must be picked with -index. nil reads only the shared library.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "packs": {
       "description": "Packs records the library packs installed into the project, in the order they were first installed: the files each wrote and the autoload entries and editor plugins each added, so that a later install of the pack can update it and a removal can undo it (see the tooling/library package). nil records none.",
       "type": "array",

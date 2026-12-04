@@ -169,6 +169,7 @@ assets:
 | `navigation` | [`game navmesh`](cli.md#navmesh) 烘焙场景[导航网格](navbake3d.md)时使用的设置和代理类型：体素的 `cellSize` 和 `cellHeight`、`minRegionArea`、`maxEdgeLength`、`maxSimplificationError`、`maxVertsPerPoly`（3 到 12）、`detailSampleDistance`（不小于 `cellSize`）和 `detailSampleMaxError`，以及 `agents`，每种代理类型有唯一的 `name` 及其 `radius`、`height`、`maxSlope`（角度，小于 90）和 `maxClimb`。省略的尺寸取 navbake3d 的默认值，没有代理类型时烘焙一种名为 `default` 的代理类型。 |
 | `tags` | 项目的 [Gameplay 标签注册表](tags.md)：`file` 为项目内以斜杠分隔的 1 版 YAML 标签注册表路径（如 `data/tags.yaml`）。省略时若项目根目录存在 `tags.yaml` 则自动使用。`game check` 会据此检查各玩法 YAML 文件中的标签，移动注册表文件时 `game mv` 也会同步更新 `tags.file`。 |
 | `l10n` | 项目的本地化配置：`assetManifests` 为项目内以斜杠分隔且不重复的 1 版 YAML [本地化资源清单](l10n.md#资源清单)路径列表（如 `l10n/assets.yaml`）。`game check` 会校验每份清单、以错误报告缺失的变体文件，并以警告列出 `CheckMissing` 对照项目字符串表语言发现的缺失变体；`game mv` 会同步更新清单路径及清单内的变体路径；`game index` 会在 `game.index.yaml` 中索引它们。 |
+| `libraries` | 除共享库外，`game library` 与 `game plugin add <name>` 还要读取的[库索引](library.md#多个库)：每项是索引文件的 https URL（纯 http 只接受回环地址），或从项目目录出发、指向索引文件或包含 `index.yaml` 的目录的规范、相对、以斜杠分隔的路径，且每项只列一次。共享库最先读取，除非列表写出了它的 URL，那时它在列出的位置读取。 |
 | `packs` | 从[资源与插件库](library.md)安装的包，每项包含 `name`、`kind`（`asset`、`plugin` 或 `template`）、`packVersion`（不带前导 `v` 的严格语义化版本，如 `1.0.0`）、`sha256` 摘要、写入 `files` 的目录 `dir`、安装时新增的自动加载 `scenes` 和 `resources`，以及包所依赖的 `plugins`（引用 `plugins[].name`），这些条目都必须仍在文件中。`game library` 和编辑器的库面板负责写入它；两个包不能占用同一个文件或自动加载条目，若包引用了未在 `plugins:` 中列出的插件，则会拒绝安装并提示运行 `game plugin add`。 |
 | `requireSigned` | 为 `true` 时拒绝安装发布者未签名的库包；不写时未签名的包会带警告安装。带签名的包无论如何都会校验（见[签名条目](library.md#签名条目)）。 |
 
