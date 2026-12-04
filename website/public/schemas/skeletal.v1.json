@@ -170,6 +170,14 @@
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
+        },
+        "mesh": {
+          "description": "Mesh is an optional weighted mesh in attachment space.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/rawMesh"
+            }
+          ]
         }
       },
       "required": [
@@ -295,6 +303,62 @@
         "time",
         "name"
       ],
+      "additionalProperties": false
+    },
+    "rawMesh": {
+      "type": "object",
+      "properties": {
+        "frame": {
+          "type": "string"
+        },
+        "uvs": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "vertices": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "triangles": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        },
+        "weights": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/rawMeshWeight"
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "rawMeshWeight": {
+      "type": "object",
+      "properties": {
+        "bone": {
+          "type": "string"
+        },
+        "w": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
       "additionalProperties": false
     },
     "rawRotateKeyframe": {
