@@ -45,6 +45,7 @@ type objectSnapshot struct {
 	spriteFrame        string
 	hasSprite          bool
 	components         map[string]map[string]any
+	camera             *sceneformat.Camera3DDoc
 	touchedByAnimation bool
 	touchedByActivate  bool
 }
@@ -123,6 +124,9 @@ func snapshotObjectDoc(o *sceneformat.ObjectDoc) *objectSnapshot {
 		alpha:    cloneFloat32PtrCopy(o.Alpha),
 		effAlpha: o.EffectiveAlpha(),
 	}
+	if o.Camera != nil {
+		snap.camera = o.Camera.Clone()
+	}
 	if o.Sprite != nil {
 		snap.hasSprite = true
 		snap.spriteFrame = o.Sprite.Frame
@@ -162,7 +166,18 @@ func (p *TimelinePlayer) snapshotComponentField(id, comp, field string) {
 func (p *TimelinePlayer) restoreObjectSnapshot(id string) {
 	o := p.docObjects[id]
 	snap := p.initObjects[id]
-	if o == nil || snap == nil {
+	if snap == nil {
+		return
+	}
+	if snap.camera != nil {
+		if o != nil && o.Camera != nil {
+			*o.Camera = *snap.camera.Clone()
+		}
+		if c := p.cameras3D[id]; c != nil {
+			c.Doc = *snap.camera.Clone()
+		}
+	}
+	if o == nil {
 		return
 	}
 	o.X = snap.x
@@ -358,6 +373,14 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 					}
 					if snap := p.initObjects[objID]; snap != nil {
 						snap.touchedByAnimation = true
+					}
+					if hasScene && strings.HasPrefix(atr.Property, "camera.") {
+						if err := p.validateCameraAnimation(objID, atr, ti, ci, ai); err != nil {
+							return err
+						}
+						if objID == p.baseCam3DID && oCameraDoc(p, objID) != nil {
+							p.baseCam3DAnimated = true
+						}
 					}
 					if comp, field, isComp := strings.Cut(atr.Property, "."); isComp && atr.Property != "sprite.frame" {
 						p.snapshotComponentField(objID, comp, field)
@@ -678,6 +701,9 @@ func blendFloat32(base float32, target float64, weight float64) float32 {
 
 func (p *TimelinePlayer) applyAnimNumeric(id, property string, val, weight float64) bool {
 	o := p.docObjects[id]
+	if strings.HasPrefix(property, "camera.") && oCameraDoc(p, id) != nil {
+		return p.applyCameraAnimNumeric(id, property, val, weight)
+	}
 	if o == nil {
 		return false
 	}
@@ -756,6 +782,105 @@ func (p *TimelinePlayer) applyAnimNumeric(id, property string, val, weight float
 			return false
 		}
 		return true
+	}
+	return true
+}
+
+// validateCameraAnimation checks a camera.* animation track against the object it keys. An object with a typed 3D camera accepts camera.fov, camera.orthoHeight, camera.near and camera.far within their projection's ranges; an object with only a component map named camera keeps the generic component behavior.
+func (p *TimelinePlayer) validateCameraAnimation(id string, tr *resource.Track, ti, ci, ai int) error {
+	propPath := loaderr.Path("tracks", ti, "clips", ci, "animation", "tracks", ai, "property")
+	cam := oCameraDoc(p, id)
+	if cam == nil {
+		if o := p.docObjects[id]; o != nil {
+			if _, ok := o.Components["camera"].(map[string]any); ok {
+				return nil
+			}
+		}
+		return timelineFieldError(propPath, fmt.Sprintf("cutscene: animation track property %q targets object %q, which has no 3D camera; fix: give %q a camera section or key a property it has", tr.Property, id, id))
+	}
+	field := strings.TrimPrefix(tr.Property, "camera.")
+	if field != "fov" && field != "orthoHeight" && field != "near" && field != "far" {
+		return timelineFieldError(propPath, fmt.Sprintf("cutscene: unsupported camera animation property %q; fix: use camera.fov, camera.orthoHeight, camera.near or camera.far", tr.Property))
+	}
+	ortho := cam.EffectiveProjection() == sceneformat.ProjectionOrthographic
+	if field == "fov" && ortho {
+		return timelineFieldError(propPath, fmt.Sprintf("cutscene: camera.fov keys orthographic camera %q; fix: key camera.orthoHeight or make the camera perspective", id))
+	}
+	if field == "orthoHeight" && !ortho {
+		return timelineFieldError(propPath, fmt.Sprintf("cutscene: camera.orthoHeight keys perspective camera %q; fix: key camera.fov or make the camera orthographic", id))
+	}
+	for ki, key := range tr.Keys {
+		valuePath := loaderr.Path("tracks", ti, "clips", ci, "animation", "tracks", ai, "keys", ki, "value")
+		v := float64(key.Value)
+		switch {
+		case math.IsNaN(v) || math.IsInf(v, 0):
+			return timelineFieldError(valuePath, fmt.Sprintf("cutscene: %s key value %v is not finite; fix: use a finite number", tr.Property, v))
+		case field == "fov" && (v <= 0 || v >= 180):
+			return timelineFieldError(valuePath, fmt.Sprintf("cutscene: camera.fov key value %v is outside (0, 180); fix: use a field of view in degrees between 0 and 180", v))
+		case field == "orthoHeight" && v <= 0:
+			return timelineFieldError(valuePath, fmt.Sprintf("cutscene: camera.orthoHeight key value %v is not positive; fix: use a height above 0", v))
+		case field == "near" && !ortho && v <= 0:
+			return timelineFieldError(valuePath, fmt.Sprintf("cutscene: camera.near key value %v is not positive on a perspective camera; fix: use a near plane above 0", v))
+		}
+	}
+	return nil
+}
+
+func oCameraDoc(p *TimelinePlayer, id string) *sceneformat.Camera3DDoc {
+	if o := p.docObjects[id]; o != nil && o.Camera != nil {
+		return o.Camera
+	}
+	if c := p.cameras3D[id]; c != nil {
+		return &c.Doc
+	}
+	return nil
+}
+
+func (p *TimelinePlayer) applyCameraAnimNumeric(id, property string, val, weight float64) bool {
+	cam := oCameraDoc(p, id)
+	if cam == nil {
+		return false
+	}
+	field := strings.TrimPrefix(property, "camera.")
+	var cur float32
+	switch field {
+	case "fov":
+		cur = cam.EffectiveFOV()
+	case "orthoHeight":
+		cur = cam.EffectiveOrthoHeight()
+	case "near":
+		cur = cam.EffectiveNear()
+	case "far":
+		cur = cam.EffectiveFar()
+	default:
+		return false
+	}
+	v := blendFloat32(cur, val, weight)
+	switch field {
+	case "fov":
+		v = min(max(v, 0.001), 179.999)
+		cam.FOV = &v
+	case "orthoHeight":
+		v = max(v, 0.001)
+		cam.OrthoHeight = &v
+	case "near":
+		if cam.EffectiveProjection() == sceneformat.ProjectionPerspective {
+			v = max(v, 0.001)
+		}
+		cam.Near = &v
+		if cam.EffectiveFar() <= v {
+			far := v + 0.001
+			cam.Far = &far
+		}
+	case "far":
+		near := cam.EffectiveNear()
+		v = max(v, near+0.001)
+		cam.Far = &v
+	}
+	if o := p.docObjects[id]; o != nil && o.Camera != nil {
+		if c := p.cameras3D[id]; c != nil {
+			c.Doc = *o.Camera.Clone()
+		}
 	}
 	return true
 }

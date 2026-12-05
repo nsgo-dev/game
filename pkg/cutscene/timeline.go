@@ -174,6 +174,10 @@ type TimelinePlayer struct {
 	near3D         float32
 	far3D          float32
 	dirVCam        *camera.VirtualCamera
+
+	// baseCam3DID is the scene camera object initCam3D was taken from, empty for GameplayCamera or no scene camera; baseCam3DAnimated reports that a camera.* animation curve keys its lens.
+	baseCam3DID       string
+	baseCam3DAnimated bool
 }
 
 // TimelineFieldError identifies the timeline field that caused a scene-target
