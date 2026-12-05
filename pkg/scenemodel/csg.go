@@ -48,7 +48,7 @@ func locateCSGError(err error, root []string) error {
 	if root == nil {
 		return ce.err
 	}
-	return &sceneformat.FieldError{Path: append(slices.Clone(root), ce.rel...), Err: ce.err}
+	return &sceneformat.FieldError{Path: withMaterialField(append(slices.Clone(root), ce.rel...), ce.err), Err: ce.err}
 }
 
 // objectDocPath returns the document path of target among objs, the sequence at base (such as ["layers", "0", "objects"]), or nil when target is not one of objs or their descendants.

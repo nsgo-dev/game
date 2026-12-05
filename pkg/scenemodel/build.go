@@ -26,8 +26,32 @@ import (
 // AttachmentKey is the scene3d.Node attachment under which Build stores the *Drawable of each node that draws geometry, so code that holds a node, such as an editor's picking, can find what it draws with scene3d.AttachmentAs.
 const AttachmentKey = "scenemodel.drawable"
 
+// MaterialShading is the lighting model a material file's shading field asks for. Renderer does not read it yet: every part draws with the renderer-wide Shading (lit PBR unless SetShading(ShadingUnlit)), whatever its material's MaterialShading is (#3217).
+type MaterialShading uint8
+
+const (
+	// MaterialPBR is metallic-roughness lighting, the zero value and the shading of glTF materials and material files that write pbr or no shading.
+	MaterialPBR MaterialShading = iota
+	// MaterialUnlit is a material file's shading: unlit.
+	MaterialUnlit
+	// MaterialToon is a material file's shading: toon, cel shading whose controls are in Material.Toon.
+	MaterialToon
+)
+
+// ToonShading holds a toon material's cel-shading controls, in render3d.ToonMaterial's terms.
+type ToonShading struct {
+	// Bands is the number of diffuse bands, from render3d.MinToonBands to render3d.MaxToonBands.
+	Bands int
+	// Rim is the rim light amount, from 0 to 1.
+	Rim float32
+}
+
 // Material is the surface a Part draws with, in glTF 2.0's metallic-roughness terms.
 type Material struct {
+	// Shading is the lighting model the material asks for; Renderer does not draw it yet (see MaterialShading).
+	Shading MaterialShading
+	// Toon holds the cel-shading controls when Shading is MaterialToon, and is zero otherwise.
+	Toon ToonShading
 	// BaseColor is the linear RGBA base color, multiplied by BaseColorTexture's texels.
 	BaseColor math3d.Vec4
 	// Metallic and Roughness are the metalness and perceptual roughness, from 0 to 1.
@@ -1356,7 +1380,7 @@ func (b *builder) fileMaterial(path string) (Material, uint32, materialKey, erro
 	return m, b.materialID(key), key, nil
 }
 
-// MaterialFromFile converts a material file into a Material without its texture: the base color and emissive CSS colors converted from sRGB to linear light, the base color's alpha times the opacity, render3d.AlphaBlend when that alpha is below 1, the metalness, roughness and double-sidedness as written, and uv.scale and uv.offset as the UVTransform, an unset scale being [1, 1]. uv.triplanar is not drawn. Its 2D blend mode does not apply in 3D, and a 3D surface is always lit, so Unlit is not used either.
+// MaterialFromFile converts a material file into a Material without its texture: the base color and emissive CSS colors converted from sRGB to linear light, the base color's alpha times the opacity, render3d.AlphaBlend when that alpha is below 1, the metalness, roughness and double-sidedness as written, and uv.scale and uv.offset as the UVTransform, an unset scale being [1, 1]. uv.triplanar is not drawn, and its 2D blend mode does not apply in 3D. Its shading becomes Shading (MaterialPBR when unset), and with shading: toon its toon block becomes Toon, a zero toon.bands being render3d.DefaultToonBands; MaterialFromFile does not check toon.bands, which Build rejects unless it is a whole number from render3d.MinToonBands to render3d.MaxToonBands. Renderer does not draw Shading yet, so unlit and toon materials draw lit like PBR ones (#3217); the material file's unlit flag is not used either.
 func MaterialFromFile(rm *resource.Material) Material {
 	r, g, bl, a := rm.Color().Components()
 	m := Material{
@@ -1366,6 +1390,16 @@ func MaterialFromFile(rm *resource.Material) Material {
 		AlphaMode:   render3d.AlphaOpaque,
 		AlphaCutoff: 0.5,
 		DoubleSided: rm.DoubleSided,
+	}
+	switch rm.Shading {
+	case "unlit":
+		m.Shading = MaterialUnlit
+	case "toon":
+		m.Shading = MaterialToon
+		m.Toon = ToonShading{Bands: render3d.DefaultToonBands, Rim: rm.Toon.Rim}
+		if rm.Toon.Bands > 0 {
+			m.Toon.Bands = int(rm.Toon.Bands)
+		}
 	}
 	if m.BaseColor.W < 1 {
 		m.AlphaMode = render3d.AlphaBlend
@@ -1415,6 +1449,9 @@ func materialSampler(rm *resource.Material) (opts render3d.SamplerOptions, mips,
 func (b *builder) materialFromFile(rm *resource.Material) (Material, error) {
 	if rm == nil {
 		return Material{}, errors.New("the MaterialResolver returned no material")
+	}
+	if b := rm.Toon.Bands; rm.Shading == "toon" && b != 0 && (b != float32(math.Trunc(float64(b))) || b < render3d.MinToonBands || b > render3d.MaxToonBands) {
+		return Material{}, &materialFieldError{path: []string{"toon", "bands"}, err: fmt.Errorf("toon.bands %v must be a whole number from %d to %d", b, render3d.MinToonBands, render3d.MaxToonBands)}
 	}
 	m := MaterialFromFile(rm)
 	opts, mips, explicitFilter := materialSampler(rm)
