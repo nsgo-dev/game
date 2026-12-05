@@ -118,6 +118,7 @@ Scaffold a working, tested game from any of 26 templates with `go run github.com
 | `coop2d` | Networked co-op rooms: room codes, invite links, an authoritative tick over WebSocket, an arena with a shared objective, rejoin after a reload, revive in reach & respawn, and a dedicated server mode | `league2d` | Arcade score-chaser with guest accounts, all-time & weekly self-hosted boards, offline best & a `-serve` mode |
 | `survivors2d` | Survivors-like with a 10-minute horde, auto-firing weapons, evolutions & a 1500-enemy benchmark | | |
 | `physics2d` | Slingshot physics puzzle: breakable wood, stone & glass stacks, snapping ropes & hinges, 12 YAML levels with stars | `metroidvania2d` | Twelve rooms in two areas with ability gates, double jump, dash, save points & a world map |
+| `versus2d` | Online 1v1 duel with rollback netcode, room codes & invite links over a relay the game serves, rematches & local versus | | |
 
 ## Playable Examples
 

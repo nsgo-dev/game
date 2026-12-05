@@ -60,7 +60,7 @@
 
 ## 格斗
 
-从 [fighting2d](template-fighting2d.md) 开始。[`fighting`](fighting.md) 识别动作和连段，[`framedata`](framedata.md) 处理判定框和帧数据，[`replay`](replay.md) 支持确定性输入。模板支持本地对战，没有回滚联网或角色编辑器。
+从 [fighting2d](template-fighting2d.md) 开始。[`fighting`](fighting.md) 识别动作和连段，[`framedata`](framedata.md) 处理判定框和帧数据，[`replay`](replay.md) 支持确定性输入。该模板只支持本地对战；[versus2d](template-versus2d.md) 通过 [`netplay`](netplay.md) 以回滚网络同步进行在线一对一对战。两者都没有角色编辑器。
 
 ## 音游
 
@@ -72,7 +72,7 @@
 
 ## 本地派对游戏
 
-从 [coop2d](template-coop2d.md) 或 [fighting2d](template-fighting2d.md) 开始。[`input`](input.md) 与 [`gameui`](gameui.md) 处理共享控制和菜单，[`rts`](rts.md) 处理选择和编组，[`save`](save.md) 保存本地进度。联网传输和匹配属于 [`netplay`](netplay.md) 的独立范围。
+从 [coop2d](template-coop2d.md) 或 [fighting2d](template-fighting2d.md) 开始。[`input`](input.md) 与 [`gameui`](gameui.md) 处理共享控制和菜单，[`rts`](rts.md) 处理选择和编组，[`save`](save.md) 保存本地进度。[versus2d](template-versus2d.md) 演示了基于 [`netplay`](netplay.md) 的在线房间、邀请链接和中继；不包含匹配。
 
 ## 超休闲
 

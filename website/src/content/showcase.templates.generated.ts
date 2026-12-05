@@ -15,6 +15,7 @@ import cover19 from "../../../template/rts2d/template/store/media/gallery-1280x7
 import cover21 from "../../../template/shmup2d/template/store/media/gallery-720x1280.png"
 import cover23 from "../../../template/tap2d/template/store/media/gallery-720x1280.png"
 import cover24 from "../../../template/towerdefense2d/template/store/media/gallery-1280x720.png"
+import cover25 from "../../../template/versus2d/template/store/media/gallery-1280x720.png"
 
 export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
   {
@@ -852,6 +853,40 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/towerdefense2d/template"),
     cover: cover24,
+    license: "Apache-2.0",
+  },
+  {
+    id: "template-versus2d",
+    title: {
+      en: "Versus Duel",
+      zh: "对战决斗",
+      "zh-tw": "對戰決鬥",
+      ja: "Versus Duel",
+      ko: "Versus Duel",
+      es: "Versus Duel",
+      fr: "Versus Duel",
+      de: "Versus Duel",
+      pt: "Versus Duel",
+      ru: "Versus Duel",
+    },
+    description: {
+      en: "An online 1v1 2D duel with rollback netcode: a deterministic integer simulation, room codes and invite links over a relay the same binary serves, a ready check and rematches, a netcode overlay, and local two-player versus on one device",
+      zh: "带回滚网络同步的在线 1v1 2D 对决：确定性整数模拟、经由同一程序提供的中继的房间码与邀请链接、准备确认与再战、网络同步面板，以及单设备本地双人对战",
+      "zh-tw": "帶回滾網路同步的線上 1v1 2D 對決：確定性整數模擬、經由同一程式提供的中繼的房間碼與邀請連結、準備確認與再戰、網路同步面板，以及單裝置本地雙人對戰",
+      ja: "An online 1v1 2D duel with rollback netcode: a deterministic integer simulation, room codes and invite links over a relay the same binary serves, a ready check and rematches, a netcode overlay, and local two-player versus on one device",
+      ko: "An online 1v1 2D duel with rollback netcode: a deterministic integer simulation, room codes and invite links over a relay the same binary serves, a ready check and rematches, a netcode overlay, and local two-player versus on one device",
+      es: "An online 1v1 2D duel with rollback netcode: a deterministic integer simulation, room codes and invite links over a relay the same binary serves, a ready check and rematches, a netcode overlay, and local two-player versus on one device",
+      fr: "An online 1v1 2D duel with rollback netcode: a deterministic integer simulation, room codes and invite links over a relay the same binary serves, a ready check and rematches, a netcode overlay, and local two-player versus on one device",
+      de: "An online 1v1 2D duel with rollback netcode: a deterministic integer simulation, room codes and invite links over a relay the same binary serves, a ready check and rematches, a netcode overlay, and local two-player versus on one device",
+      pt: "An online 1v1 2D duel with rollback netcode: a deterministic integer simulation, room codes and invite links over a relay the same binary serves, a ready check and rematches, a netcode overlay, and local two-player versus on one device",
+      ru: "An online 1v1 2D duel with rollback netcode: a deterministic integer simulation, room codes and invite links over a relay the same binary serves, a ready check and rematches, a netcode overlay, and local two-player versus on one device",
+    },
+    author: "NSGo",
+    kind: "template",
+    tags: ["Fighting", "Online", "Rollback"],
+    targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
+    sourceUrl: repoTreeUrl("template/versus2d/template"),
+    cover: cover25,
     license: "Apache-2.0",
   },
   {

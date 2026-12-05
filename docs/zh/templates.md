@@ -37,6 +37,7 @@
 | `shmup2d` | 一个纵向卷轴射击游戏：YAML 写的敌机波次和关卡、弹幕、强化道具、炸弹、三个阶段的 Boss、残机和分数，可用键盘、鼠标、手柄或触屏操作（[指南](template-shmup2d.md)）。 | `github.com/nsgo-dev/game/template/shmup2d` |
 | `survivors2d` | 一个割草生存游戏：十分钟的一关、不断壮大的敌群、自动攻击的武器、经验宝石、可进化的升级三选一、精英宝箱和最终 Boss，可用键盘、手柄或触屏摇杆操作（[指南](template-survivors2d.md)）。 | `github.com/nsgo-dev/game/template/survivors2d` |
 | `towerdefense2d` | 一个 2D 塔防游戏：在敌人沿着行进的道路旁建造可升级的防御塔，波次写在 YAML 里，有金钱和生命，可用键盘、手柄或触摸操作；[塔防模板](template-towerdefense2d.md)介绍了它。 | `github.com/nsgo-dev/game/template/towerdefense2d` |
+| `versus2d` | 带回滚网络同步的在线一对一 2D 对决：带快照和校验和的确定性整数模拟、经由同一程序以 `-serve` 提供的中继使用房间码和邀请链接、准备确认、再战、对手断线时判负、网络同步面板，以及单设备本地双人对战，可用键盘、手柄或触屏操作（[指南](template-versus2d.md)）。 | `github.com/nsgo-dev/game/template/versus2d` |
 | `visualnovel` | 一部分支短篇视觉小说：两个角色、代码绘制的背景、改变结局的选项、对话记录、自动与快进模式、存档槽和两种语言（[指南](template-visualnovel.md)）。 | `github.com/nsgo-dev/game/template/visualnovel` |
 
 `go run github.com/nsgo-dev/game/cmd/game@latest new -list` 由命令自身打印同样的列表，默认模板排在最前。
@@ -161,7 +162,7 @@ internal/gamecli/
 UPDATE_GOLDEN=1 go tool nsgo test ./template/<name>/template -- -tags gallery -run '^TestGalleryCover$'
 ```
 
-CI 的模板任务对每个带截图计划的模板不设 `UPDATE_GOLDEN` 运行同一个测试，当游戏画出的画面与封面的差异超过 `capturetest.GalleryTolerance`（像素的 0.1%，用于容纳不同 CPU 架构的浮点差异）时失败，并上传截取结果与差异图。`TestTemplateCoversComeFromTheirCapturePlans` 检查声明的封面就是其 gallery 镜头写出的图片，并且图库测试存在。`starter`、`fighting2d`、`metroidvania2d`、`physics2d`、`platformer2d`、`roguelike2d`、`rpg2d`、`rts2d`、`shmup2d`、`tap2d` 和 `towerdefense2d` 已附带封面；其余模板的封面以及悬停片段由 #1962 跟踪。
+CI 的模板任务对每个带截图计划的模板不设 `UPDATE_GOLDEN` 运行同一个测试，当游戏画出的画面与封面的差异超过 `capturetest.GalleryTolerance`（像素的 0.1%，用于容纳不同 CPU 架构的浮点差异）时失败，并上传截取结果与差异图。`TestTemplateCoversComeFromTheirCapturePlans` 检查声明的封面就是其 gallery 镜头写出的图片，并且图库测试存在。`starter`、`fighting2d`、`metroidvania2d`、`physics2d`、`platformer2d`、`roguelike2d`、`rpg2d`、`rts2d`、`shmup2d`、`tap2d`、`towerdefense2d` 和 `versus2d` 已附带封面；其余模板的封面以及悬停片段由 #1962 跟踪。
 
 ## 模板简报
 

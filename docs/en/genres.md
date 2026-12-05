@@ -60,7 +60,7 @@ Start with [racing3d](template-racing3d.md). [`vehicle3d`](vehicle3d.md) provide
 
 ## Fighting
 
-Start with [fighting2d](template-fighting2d.md). [`fighting`](fighting.md) recognizes motions and combos, [`framedata`](framedata.md) resolves hitboxes and frame data, and [`replay`](replay.md) supports deterministic input. The template is local and does not include rollback netcode or a roster editor.
+Start with [fighting2d](template-fighting2d.md). [`fighting`](fighting.md) recognizes motions and combos, [`framedata`](framedata.md) resolves hitboxes and frame data, and [`replay`](replay.md) supports deterministic input. The template is local; [versus2d](template-versus2d.md) plays online one-on-one with rollback netcode over [`netplay`](netplay.md). Neither includes a roster editor.
 
 ## Rhythm
 
@@ -72,7 +72,7 @@ Start with [visualnovel](template-visualnovel.md) or [Observatory](https://githu
 
 ## Local party games
 
-Start with [coop2d](template-coop2d.md) or [fighting2d](template-fighting2d.md). [`input`](input.md) and [`gameui`](gameui.md) handle shared controls and menus, [`rts`](rts.md) handles selection and groups, and [`save`](save.md) stores local progress. Online transport and matchmaking are separate concerns covered by [`netplay`](netplay.md).
+Start with [coop2d](template-coop2d.md) or [fighting2d](template-fighting2d.md). [`input`](input.md) and [`gameui`](gameui.md) handle shared controls and menus, [`rts`](rts.md) handles selection and groups, and [`save`](save.md) stores local progress. [versus2d](template-versus2d.md) shows online rooms, invite links and a relay over [`netplay`](netplay.md); matchmaking is not included.
 
 ## Hyper-casual
 
