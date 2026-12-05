@@ -5,15 +5,16 @@ import { repoTreeUrl } from '../links.ts'
 import type { ShowcaseEntry } from './showcase.ts'
 import cover0 from "../../../template/template/store/media/gallery-1280x720.png"
 import cover5 from "../../../template/fighting2d/template/store/media/gallery-1280x720.png"
-import cover10 from "../../../template/metroidvania2d/template/store/media/gallery-1280x720.png"
-import cover11 from "../../../template/physics2d/template/store/media/gallery-1280x720.png"
-import cover12 from "../../../template/platformer2d/template/store/media/gallery-1280x720.png"
-import cover16 from "../../../template/roguelike2d/template/store/media/gallery-1280x720.png"
-import cover17 from "../../../template/rpg2d/template/store/media/gallery-1280x720.png"
-import cover18 from "../../../template/rts2d/template/store/media/gallery-1280x720.png"
-import cover20 from "../../../template/shmup2d/template/store/media/gallery-720x1280.png"
-import cover22 from "../../../template/tap2d/template/store/media/gallery-720x1280.png"
-import cover23 from "../../../template/towerdefense2d/template/store/media/gallery-1280x720.png"
+import cover8 from "../../../template/league2d/template/store/media/gallery-720x1280.png"
+import cover11 from "../../../template/metroidvania2d/template/store/media/gallery-1280x720.png"
+import cover12 from "../../../template/physics2d/template/store/media/gallery-1280x720.png"
+import cover13 from "../../../template/platformer2d/template/store/media/gallery-1280x720.png"
+import cover17 from "../../../template/roguelike2d/template/store/media/gallery-1280x720.png"
+import cover18 from "../../../template/rpg2d/template/store/media/gallery-1280x720.png"
+import cover19 from "../../../template/rts2d/template/store/media/gallery-1280x720.png"
+import cover21 from "../../../template/shmup2d/template/store/media/gallery-720x1280.png"
+import cover23 from "../../../template/tap2d/template/store/media/gallery-720x1280.png"
+import cover24 from "../../../template/towerdefense2d/template/store/media/gallery-1280x720.png"
 
 export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
   {
@@ -283,6 +284,40 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     license: "Apache-2.0",
   },
   {
+    id: "template-league2d",
+    title: {
+      en: "Score League",
+      zh: "积分联赛",
+      "zh-tw": "積分聯賽",
+      ja: "Score League",
+      ko: "Score League",
+      es: "Score League",
+      fr: "Score League",
+      de: "Score League",
+      pt: "Score League",
+      ru: "Score League",
+    },
+    description: {
+      en: "A 60-second arcade score-chaser with guest accounts and global and weekly online leaderboards, served by the game's own binary with -serve",
+      zh: "60 秒街机冲分游戏：游客账号、总榜与周榜在线排行榜，由游戏自身的二进制以 -serve 提供服务",
+      "zh-tw": "60 秒街機衝分遊戲：遊客賬號、總榜與周榜線上排行榜，由遊戲自身的二進位制以 -serve 提供服務",
+      ja: "A 60-second arcade score-chaser with guest accounts and global and weekly online leaderboards, served by the game's own binary with -serve",
+      ko: "A 60-second arcade score-chaser with guest accounts and global and weekly online leaderboards, served by the game's own binary with -serve",
+      es: "A 60-second arcade score-chaser with guest accounts and global and weekly online leaderboards, served by the game's own binary with -serve",
+      fr: "A 60-second arcade score-chaser with guest accounts and global and weekly online leaderboards, served by the game's own binary with -serve",
+      de: "A 60-second arcade score-chaser with guest accounts and global and weekly online leaderboards, served by the game's own binary with -serve",
+      pt: "A 60-second arcade score-chaser with guest accounts and global and weekly online leaderboards, served by the game's own binary with -serve",
+      ru: "A 60-second arcade score-chaser with guest accounts and global and weekly online leaderboards, served by the game's own binary with -serve",
+    },
+    author: "NSGo",
+    kind: "template",
+    tags: ["Arcade", "Leaderboard", "Online", "Accounts", "Portrait"],
+    targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
+    sourceUrl: repoTreeUrl("template/league2d/template"),
+    cover: cover8,
+    license: "Apache-2.0",
+  },
+  {
     id: "template-match3",
     title: {
       en: "Match-3",
@@ -379,7 +414,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Platformer", "Metroidvania", "Exploration"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/metroidvania2d/template"),
-    cover: cover10,
+    cover: cover11,
     license: "Apache-2.0",
   },
   {
@@ -413,7 +448,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Puzzle", "Physics", "Casual"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/physics2d/template"),
-    cover: cover11,
+    cover: cover12,
     license: "Apache-2.0",
   },
   {
@@ -447,7 +482,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Platformer"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/platformer2d/template"),
-    cover: cover12,
+    cover: cover13,
     license: "Apache-2.0",
   },
   {
@@ -580,7 +615,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Roguelike"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/roguelike2d/template"),
-    cover: cover16,
+    cover: cover17,
     license: "Apache-2.0",
   },
   {
@@ -614,7 +649,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["RPG"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/rpg2d/template"),
-    cover: cover17,
+    cover: cover18,
     license: "Apache-2.0",
   },
   {
@@ -648,7 +683,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["RTS"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/rts2d/template"),
-    cover: cover18,
+    cover: cover19,
     license: "Apache-2.0",
   },
   {
@@ -715,7 +750,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Shooter", "Portrait"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/shmup2d/template"),
-    cover: cover20,
+    cover: cover21,
     license: "Apache-2.0",
   },
   {
@@ -782,7 +817,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Arcade", "Endless", "One-Touch", "Portrait"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/tap2d/template"),
-    cover: cover22,
+    cover: cover23,
     license: "Apache-2.0",
   },
   {
@@ -816,7 +851,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Tower Defense"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/towerdefense2d/template"),
-    cover: cover23,
+    cover: cover24,
     license: "Apache-2.0",
   },
   {

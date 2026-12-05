@@ -76,7 +76,7 @@ Start with [coop2d](template-coop2d.md) or [fighting2d](template-fighting2d.md).
 
 ## Hyper-casual
 
-Start with [starter](templates.md) or [Slide Gem](https://github.com/nsgo-dev/game/tree/main/examples/slidegem) for a small touch-first loop. [`input`](input.md), [`gameui`](gameui.md), [`tween`](tween.md), [`save`](save.md) and [`screen`](screen.md) cover gestures, feedback, menus, persistence and phone layout. For a one-touch endless game, start with [tap2d](template-tap2d.md).
+Start with [starter](templates.md) or [Slide Gem](https://github.com/nsgo-dev/game/tree/main/examples/slidegem) for a small touch-first loop. [`input`](input.md), [`gameui`](gameui.md), [`tween`](tween.md), [`save`](save.md) and [`screen`](screen.md) cover gestures, feedback, menus, persistence and phone layout. For a one-touch endless game, start with [tap2d](template-tap2d.md). For a score chase with online boards, start with [league2d](template-league2d.md), which adds guest [accounts](accounts.md) and a [self-hosted leaderboard](leaderboard-selfhost.md).
 
 ## A game inside an app
 

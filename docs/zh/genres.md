@@ -76,7 +76,7 @@
 
 ## 超休闲
 
-从 [starter](templates.md) 或触控优先的 [Slide Gem](https://github.com/nsgo-dev/game/tree/main/examples/slidegem) 开始。[`input`](input.md)、[`gameui`](gameui.md)、[`tween`](tween.md)、[`save`](save.md) 和 [`screen`](screen.md) 覆盖手势、反馈、菜单、持久化和手机布局。单触无尽游戏从 [tap2d](template-tap2d.md) 开始。
+从 [starter](templates.md) 或触控优先的 [Slide Gem](https://github.com/nsgo-dev/game/tree/main/examples/slidegem) 开始。[`input`](input.md)、[`gameui`](gameui.md)、[`tween`](tween.md)、[`save`](save.md) 和 [`screen`](screen.md) 覆盖手势、反馈、菜单、持久化和手机布局。单触无尽游戏从 [tap2d](template-tap2d.md) 开始。带在线榜单的冲分玩法从 [league2d](template-league2d.md) 开始，它加上了游客[账号](accounts.md)和[自托管排行榜](leaderboard-selfhost.md)。
 
 ## 应用中的游戏
 

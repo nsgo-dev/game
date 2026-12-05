@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
+version: 1
+basis: assumption
+pitch: A 60-second one-button score chase where every round posts to a global and a weekly online leaderboard as a guest, with no sign-in.
+genre: [2D arcade]
+platforms: [desktop, web, mobile]
+artDirection: Placeholder art that is easy to replace with the game's own.
+toneAndAudio: Clear, readable feedback for every hit and miss, with room for the game's own sound direction.
+feel:
+  basis: assumption
+  summary: Every press answers at once, the marker speeds up and the zone narrows with each hit, and the results show the player's rank on both boards within a moment of the buzzer.

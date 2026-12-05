@@ -20,6 +20,7 @@
 | `fighting2d` | 一对一的 2D 格斗游戏：两名原创角色，有搓招触发的必杀技、连段、上下段防御、回合和计时，可对战电脑或第二名玩家，用键盘、手柄或触屏操作。详见[格斗游戏模板](template-fighting2d.md)。 | `github.com/nsgo-dev/game/template/fighting2d` |
 | `fps3d` | 一个 3D 第一人称射击竞技场：即时命中和弹体两种武器，用 `ai` 和 `physics3d` 实现会巡逻、搜寻和射击的敌人，生命和弹药拾取物，以及三波要清除的敌人，可用键盘鼠标、游戏手柄或触屏游玩。详见 [fps3d 模板](template-fps3d.md)。 | `github.com/nsgo-dev/game/template/fps3d` |
 | `idle` | 一个放置游戏：生产器、升级、大数、回来时结算离线进度和转生，有胜有负。模板包含中英文 HUD 和提示卡片字符串表；详见[放置游戏模板](template-idle.md)。 | `github.com/nsgo-dev/game/template/idle` |
+| `league2d` | [积分联赛](template-league2d.md)，带在线排行榜的竖屏街机冲分游戏：60 秒一局、连击让节奏加快、本机最高分、总榜和周榜的前十名以及玩家自己的名次、首次游玩自动创建游客账号、离线游玩并在下次连上时提交最高分，以及运行账号服务和自托管排行榜的 `-serve` 模式，带针对真实服务器的无头测试。 | `github.com/nsgo-dev/game/template/league2d` |
 | `match3` | Gem Garden，一个三消解谜游戏：关卡地图上两个关卡包共二十关，有分数、收集颜色和清除果冻目标，直线与炸弹宝石及其组合，木箱和冰块，每关三颗星，随时间恢复的五条生命，以及用游戏中赚到的金币购买的道具和步数用完时的续关。可用触屏、鼠标、键盘和手柄游玩（[说明](template-match3.md)）。 | `github.com/nsgo-dev/game/template/match3` |
 | `merge2d` | [Market Garden](template-merge2d.md)，一个 7×9 竖屏棋盘上的合并游戏：三条八级合成链，两个消耗体力并会重新充能的生成器，同时显示三个订单、支付金币和经验的订单栏，逐级开放更多棋盘的等级，可撤销的出售，以及关闭期间也每两分钟恢复一点的体力，全部数据来自带版本号的 YAML。可用触屏、鼠标、键盘和手柄游玩。 | `github.com/nsgo-dev/game/template/merge2d` |
 | `metroidvania2d` | 一个银河恶魔城游戏（[说明](template-metroidvania2d.md)）：两个区域共十二个房间，需要折返探索；`data/abilities.yaml` 中的二段跳和冲刺可以打开封印门和裂墙；存档点把所在房间、能力、物品和地图状态存进同一个存档；HUD 小地图和暂停时的世界地图显示每个区域已探索的房间。可用键盘、手柄或触屏操作。 | `github.com/nsgo-dev/game/template/metroidvania2d` |

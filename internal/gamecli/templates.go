@@ -95,6 +95,7 @@ var projectTemplates = []projectTemplate{
 	newProjectTemplate("fighting2d", templateModuleRoot+"/fighting2d"),
 	newProjectTemplate("fps3d", templateModuleRoot+"/fps3d"),
 	newProjectTemplate("idle", templateModuleRoot+"/idle"),
+	newProjectTemplate("league2d", templateModuleRoot+"/league2d"),
 	newProjectTemplate("match3", templateModuleRoot+"/match3"),
 	newProjectTemplate("merge2d", templateModuleRoot+"/merge2d"),
 	newProjectTemplate("metroidvania2d", templateModuleRoot+"/metroidvania2d"),

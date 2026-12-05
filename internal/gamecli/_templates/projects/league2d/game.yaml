@@ -1,0 +1,36 @@
+version: 2
+name: Score League
+id: dev.nsgo.scoreleague
+appVersion: 0.1.0
+window:
+  width: 420
+  height: 720
+display:
+  width: 360
+  height: 600
+  mode: fit
+  barColor: '#0b1020'
+input:
+  actions:
+    - name: press
+      bindings:
+        - kind: key
+          key: space
+        - kind: key
+          key: enter
+        - kind: gamepadButton
+          button: south
+export:
+  output: dist
+  presets:
+    - platform: macos
+      targets: [macos_arm64]
+    - platform: windows
+      targets: [windows_x64]
+    - platform: linux
+      targets: [linux_x64, linux_arm64]
+    - platform: ios
+      targets: [ios]
+    - platform: android
+      targets: [android_arm64]
+    - platform: web

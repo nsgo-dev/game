@@ -1,0 +1,15 @@
+version: 1
+issuer: league2d
+audience: league2d-servers
+audiences:
+  - leaderboard
+tokenTTL: 15m
+password:
+  minLength: 10
+  argon2id:
+    time: 2
+    memoryKiB: 19456
+    threads: 1
+allowedOrigins:
+  - http://localhost:8080
+  - http://127.0.0.1:8080

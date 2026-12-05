@@ -27,6 +27,7 @@ use (
 	./template/fighting2d
 	./template/fps3d
 	./template/idle
+	./template/league2d
 	./template/match3
 	./template/merge2d
 	./template/metroidvania2d

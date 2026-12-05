@@ -1,0 +1,17 @@
+version: 1
+audience: leaderboard
+boards:
+  - name: global
+    order: descending
+    reset: allTime
+    min: 1
+    max: 1000000
+  - name: weekly
+    order: descending
+    reset: weekly
+    keep: 1
+    min: 1
+    max: 1000000
+allowedOrigins:
+  - http://localhost:8080
+  - http://127.0.0.1:8080

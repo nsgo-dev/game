@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
+version: 1
+locale: en
+strings:
+  board.empty: No scores yet
+  board.global: All time
+  board.guest: Guest {id}
+  board.loading: Loading scores
+  board.offline: The score server is unreachable
+  board.retry: Retry
+  board.weekly: This week
+  board.you: You
+  hud.best: Best {best}
+  hud.hint: Press when the marker is in the green zone
+  hud.score: Score {score}
+  hud.time: '{seconds}s'
+  results.newBest: New best!
+  results.playAgain: Play again
+  results.title: Time!
+  save.failed: Scores are not saved on this device

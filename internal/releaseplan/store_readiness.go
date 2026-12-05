@@ -55,6 +55,7 @@ var defaultTemplateTitles = map[string]bool{
 	"hollowbrook":       true,
 	"thistle acre":      true,
 	"comet catch":       true,
+	"score league":      true,
 	"my game":           true,
 	"untitled game":     true,
 }

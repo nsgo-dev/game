@@ -1,0 +1,13 @@
+version: 1
+seconds: 60
+speed:
+  start: 0.55
+  step: 0.05
+  max: 2.2
+zone:
+  start: 0.26
+  step: 0.012
+  min: 0.08
+points:
+  hit: 10
+  comboCap: 5

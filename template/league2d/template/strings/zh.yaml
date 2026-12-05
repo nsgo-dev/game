@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
+version: 1
+locale: zh
+strings:
+  board.empty: 还没有成绩
+  board.global: 总榜
+  board.guest: 游客 {id}
+  board.loading: 正在加载成绩
+  board.offline: 无法连接成绩服务器
+  board.retry: 重试
+  board.weekly: 本周
+  board.you: 你
+  hud.best: 最高 {best}
+  hud.hint: 标记进入绿色区域时按下
+  hud.score: 得分 {score}
+  hud.time: '{seconds} 秒'
+  results.newBest: 新纪录！
+  results.playAgain: 再来一局
+  results.title: 时间到！
+  save.failed: 无法在此设备上保存成绩
