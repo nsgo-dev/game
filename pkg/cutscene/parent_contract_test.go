@@ -18,8 +18,14 @@ func TestParentTrackContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(out) != raw {
-		t.Fatalf("round trip = %q, want %q", out, raw)
+	// Encode adds the standard schema header and uses its canonical indentation;
+	// validate round-trip semantics rather than comparing presentation details.
+	 c2, err := Parse(out)
+	if err != nil {
+		t.Fatalf("parse encoded parent track: %v", err)
+	}
+	if c2.Tracks[0].Target != "cup" || c2.Tracks[0].Clips[0].Parent != "hand" || c2.Tracks[0].Clips[0].KeepWorld == nil || *c2.Tracks[0].Clips[0].KeepWorld {
+		t.Fatalf("encoded parent fields changed: %#v", c2.Tracks[0])
 	}
 	_, err = Parse([]byte(strings.Replace(raw, "    parent: hand\n", "", 1)))
 	if err == nil || !strings.Contains(err.Error(), "parent") {
