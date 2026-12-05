@@ -294,6 +294,141 @@ func TestHDRImageCodecAndEquirectangular(t *testing.T) {
 	}
 }
 
+// cubePeakDirection returns the direction of the brightest texel of cm's base level.
+func cubePeakDirection(cm *render3d.HDRCubemap) math3d.Vec3 {
+	best := float32(-1)
+	var dir math3d.Vec3
+	for face := range 6 {
+		for py := range cm.Size {
+			for px := range cm.Size {
+				c := cm.Faces[face][py*cm.Size+px]
+				if lum := c[0] + c[1] + c[2]; lum > best {
+					best = lum
+					dir = render3d.CubeFaceDirection(gpu.CubeFace(face), (float32(px)+0.5)/float32(cm.Size), (float32(py)+0.5)/float32(cm.Size)).Norm()
+				}
+			}
+		}
+	}
+	return dir
+}
+
+func assertCubemapsIdentical(t *testing.T, name string, a, b *render3d.HDRCubemap) {
+	t.Helper()
+	for face := range 6 {
+		for i := range a.Faces[face] {
+			if a.Faces[face][i] != b.Faces[face][i] {
+				t.Fatalf("%s: identity rotation changed face %d texel %d: %v, want %v", name, face, i, b.Faces[face][i], a.Faces[face][i])
+			}
+		}
+	}
+}
+
+func TestRotatedHDREquirectangularMovesPeak(t *testing.T) {
+	const size = 32
+	pano, err := render3d.NewHDRImage(128, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for y := range pano.Height {
+		for x := range pano.Width {
+			pano.Set(x, y, [3]float32{0.05, 0.05, 0.05})
+		}
+	}
+	// A small bright spot centered on the texel corner at u = 0.625, v = 0.375: longitude 45 degrees past +X toward +Z, 22.5 degrees above the horizon.
+	for y := 23; y <= 24; y++ {
+		for x := 79; x <= 80; x++ {
+			pano.Set(x, y, [3]float32{50, 50, 50})
+		}
+	}
+	phi, theta := 0.25*math.Pi, 0.375*math.Pi
+	src := math3d.Vec3{X: float32(math.Sin(theta) * math.Cos(phi)), Y: float32(math.Cos(theta)), Z: float32(math.Sin(theta) * math.Sin(phi))}
+	base, err := render3d.CubemapFromHDREquirectangular(pano, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const cosTol = 0.995 // about 6 degrees, two texels of a 32-texel face
+	if got := cubePeakDirection(base); got.Dot(src) < cosTol {
+		t.Fatalf("unrotated peak %v, want %v", got, src)
+	}
+	for name, rotation := range map[string]math3d.Mat4{
+		"x90": math3d.RotateX(math.Pi / 2),
+		"y90": math3d.RotateY(math.Pi / 2),
+		"z90": math3d.RotateZ(math.Pi / 2),
+		"zyx": math3d.RotateZ(-0.6).Mul(math3d.RotateY(2.1)).Mul(math3d.RotateX(0.9)),
+	} {
+		rotated, err := render3d.CubemapFromHDREquirectangularRotated(pano, size, rotation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := rotation.TransformDir(src)
+		if got := cubePeakDirection(rotated); got.Dot(want) < cosTol {
+			t.Errorf("%s: peak %v, want rotation * source %v", name, got, want)
+		}
+	}
+	identity, err := render3d.CubemapFromHDREquirectangularRotated(pano, size, math3d.Mat4Identity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCubemapsIdentical(t, "hdr", base, identity)
+}
+
+func TestRotatedGradientSkyTiltsHorizon(t *testing.T) {
+	const size = 16
+	zenith := [3]float32{1, 0.2, 0.05}
+	horizon := [3]float32{0.5, 0.5, 0.5}
+	ground := [3]float32{0.05, 0.1, 1}
+	base, err := render3d.GradientSkyHDRCubemap(zenith, horizon, ground, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	near := func(got, want [3]float32, tol float32) bool {
+		for ch := range 3 {
+			if !math3d.ApproxEqual(got[ch], want[ch], tol) {
+				return false
+			}
+		}
+		return true
+	}
+	up := math3d.Vec3{Y: 1}
+	for name, rotation := range map[string]math3d.Mat4{
+		"x90": math3d.RotateX(math.Pi / 2),
+		"z90": math3d.RotateZ(math.Pi / 2),
+		"zyx": math3d.RotateZ(-0.6).Mul(math3d.RotateY(2.1)).Mul(math3d.RotateX(0.9)),
+	} {
+		rotated, err := render3d.GradientSkyHDRCubemapRotated(zenith, horizon, ground, size, rotation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The zenith and ground follow the rotated up axis.
+		newUp := rotation.TransformDir(up)
+		if got := rotated.Sample(newUp); !near(got, zenith, 0.05) {
+			t.Errorf("%s: sky at rotated up %v = %v, want zenith %v", name, newUp, got, zenith)
+		}
+		if got := rotated.Sample(newUp.Scale(-1)); !near(got, ground, 0.05) {
+			t.Errorf("%s: sky at rotated down = %v, want ground %v", name, got, ground)
+		}
+		// Every direction samples the unrotated sky at rotation^-1 * d.
+		for _, d := range []math3d.Vec3{{X: 1}, {Z: -1}, math3d.Vec3{X: 0.31, Y: 0.72, Z: -0.61}.Norm()} {
+			if got, want := rotated.Sample(d), base.Sample(rotation.Transpose().TransformDir(d)); !near(got, want, 0.08) {
+				t.Errorf("%s: sky at %v = %v, want %v", name, d, got, want)
+			}
+		}
+	}
+	// A 90-degree tilt about X puts the horizon band where the zenith was. The band is a kink between two steep ramps, so the bilinear sample there sits near, not on, the horizon color.
+	tilted, err := render3d.GradientSkyHDRCubemapRotated(zenith, horizon, ground, size, math3d.RotateX(math.Pi/2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tilted.Sample(up); !near(got, horizon, 0.12) {
+		t.Errorf("tilted sky at +Y = %v, want horizon %v", got, horizon)
+	}
+	identity, err := render3d.GradientSkyHDRCubemapRotated(zenith, horizon, ground, size, math3d.Mat4Identity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCubemapsIdentical(t, "gradient", base, identity)
+}
+
 func TestHDRCubemapValidationAndBaking(t *testing.T) {
 	// Validation edge cases.
 	var nilCM *render3d.HDRCubemap

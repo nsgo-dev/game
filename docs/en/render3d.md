@@ -1604,7 +1604,7 @@ Environment documents (`version: 4`) declare `adjustments` (`brightness`, `contr
 
 ## Procedural and physical skies
 
-Sky documents accept `procedural` and `physical` kinds besides `color`, `gradient` and `hdr`, with `top` (a CSS color, refused on other kinds), `horizonCurve`, `rotation`, `update` (`automatic`, `incremental`, `everyFrame`), `radianceSize` (in `[16, 2048]`) and `sunDiskScale`. Parsing refuses unknown update modes, out-of-range sizes and negative or non-finite values. The scene format records these skies for sky bakers; `scenemodel` draws no sky and no image-based lighting for them yet.
+Sky documents accept `procedural` and `physical` kinds besides `color`, `gradient` and `hdr`, with `top` (a CSS color, refused on other kinds), `horizonCurve`, `rotation`, `update` (`automatic`, `incremental`, `everyFrame`), `radianceSize` (in `[16, 2048]`) and `sunDiskScale`. `rotation` is three radians in fixed X, Y, Z order, composed as `Rz * Ry * Rx`. `scenemodel` applies it while baking gradient and HDR cubemaps by sampling the source through the inverse rotation, so the skybox, irradiance and specular prefilter turn together; `lightbake` turns its analytic gradient sky by the same rotation, so baked lightmaps and probes match. Color skies are direction-invariant. Parsing refuses unknown update modes, out-of-range sizes and negative or non-finite values. The scene format records procedural and physical skies for sky bakers; `scenemodel` draws no sky or image-based lighting for those kinds yet.
 
 ## GPU debug groups, frame capture and live resources
 

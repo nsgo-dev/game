@@ -701,6 +701,7 @@ func buildEnvironment(doc *sceneformat.EnvironmentDoc, resolver ModelResolver) (
 
 	if doc.Sky != nil {
 		env.SkyKind = doc.Sky.Kind
+		skyRotation, hasSkyRotation := SkyRotationMatrix(doc.Sky.Rotation)
 		switch doc.Sky.Kind {
 		case sceneformat.SkyColor:
 			lin := parseCSSLinearRGB(doc.Sky.EffectiveColor())
@@ -723,7 +724,13 @@ func buildEnvironment(doc *sceneformat.EnvironmentDoc, resolver ModelResolver) (
 			z := vec3ToArray(parseCSSLinearRGB(doc.Sky.EffectiveZenith()))
 			h := vec3ToArray(parseCSSLinearRGB(doc.Sky.EffectiveHorizon()))
 			g := vec3ToArray(parseCSSLinearRGB(doc.Sky.EffectiveGround()))
-			cube, err := render3d.GradientSkyHDRCubemap(z, h, g, 16)
+			var cube *render3d.HDRCubemap
+			var err error
+			if hasSkyRotation {
+				cube, err = render3d.GradientSkyHDRCubemapRotated(z, h, g, 16, skyRotation)
+			} else {
+				cube, err = render3d.GradientSkyHDRCubemap(z, h, g, 16)
+			}
 			if err != nil {
 				return Environment{}, fmt.Errorf("scenemodel: environment gradient sky: %w", err)
 			}
@@ -745,7 +752,12 @@ func buildEnvironment(doc *sceneformat.EnvironmentDoc, resolver ModelResolver) (
 			if img == nil {
 				return Environment{}, fmt.Errorf("scenemodel: environment sky hdr %q: HDRResolver returned nil", doc.Sky.HDR)
 			}
-			cube, err := render3d.CubemapFromHDREquirectangular(img, 32)
+			var cube *render3d.HDRCubemap
+			if hasSkyRotation {
+				cube, err = render3d.CubemapFromHDREquirectangularRotated(img, 32, skyRotation)
+			} else {
+				cube, err = render3d.CubemapFromHDREquirectangular(img, 32)
+			}
 			if err != nil {
 				return Environment{}, fmt.Errorf("scenemodel: environment sky hdr %q: %w", doc.Sky.HDR, err)
 			}
@@ -759,6 +771,14 @@ func buildEnvironment(doc *sceneformat.EnvironmentDoc, resolver ModelResolver) (
 	}
 
 	return env, nil
+}
+
+// SkyRotationMatrix returns the matrix for sceneformat.SkyDoc.Rotation, Euler angles in radians composed as Rz * Ry * Rx about fixed axes like an object's rotX, rotY and rotZ. It reports false, with the identity, when all three angles are zero, so callers can keep the unrotated bakers.
+func SkyRotationMatrix(rotation [3]float32) (math3d.Mat4, bool) {
+	if rotation[0] == 0 && rotation[1] == 0 && rotation[2] == 0 {
+		return math3d.Mat4Identity(), false
+	}
+	return math3d.RotateZ(rotation[2]).Mul(math3d.RotateY(rotation[1])).Mul(math3d.RotateX(rotation[0])), true
 }
 
 func resolveEnvironmentLUT(lutPath string, resolver ModelResolver) (*image.NRGBA, error) {
