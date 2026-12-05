@@ -1393,6 +1393,7 @@ func (m *sceneMerger) mergeObjectOverrideFields(st *sideTracker, ctx conflictCtx
 		SoundZone:        mergePtr(m, st, ctx, fn("soundZone"), b.SoundZone, o.SoundZone, t.SoundZone),
 		Lightmap:         mergePtr(m, st, ctx, fn("lightmap"), b.Lightmap, o.Lightmap, t.Lightmap),
 		Decal:            mergeScene3DPtr(m, st, ctx, fn("decal"), b.Decal, o.Decal, t.Decal),
+		Fur:              m.mergeFur(st, ctx, fn("fur"), b.Fur, o.Fur, t.Fur),
 		Particles3D:      mergeScene3DPtr(m, st, ctx, fn("particles3d"), b.Particles3D, o.Particles3D, t.Particles3D),
 		Label3D:          mergeScene3DPtr(m, st, ctx, fn("label3d"), b.Label3D, o.Label3D, t.Label3D),
 		Sprite3D:         mergeScene3DPtr(m, st, ctx, fn("sprite3d"), b.Sprite3D, o.Sprite3D, t.Sprite3D),
@@ -2603,6 +2604,7 @@ func (m *sceneMerger) mergeObjectFields(st *sideTracker, ctx conflictCtx, b, o, 
 		SoundZone:        mergePtr(m, st, ctx, "soundZone", b.SoundZone, o.SoundZone, t.SoundZone),
 		Lightmap:         mergePtr(m, st, ctx, "lightmap", b.Lightmap, o.Lightmap, t.Lightmap),
 		Decal:            mergeScene3DPtr(m, st, ctx, "decal", b.Decal, o.Decal, t.Decal),
+		Fur:              m.mergeFur(st, ctx, "fur", b.Fur, o.Fur, t.Fur),
 		Particles3D:      mergeScene3DPtr(m, st, ctx, "particles3d", b.Particles3D, o.Particles3D, t.Particles3D),
 		Label3D:          mergeScene3DPtr(m, st, ctx, "label3d", b.Label3D, o.Label3D, t.Label3D),
 		Sprite3D:         mergeScene3DPtr(m, st, ctx, "sprite3d", b.Sprite3D, o.Sprite3D, t.Sprite3D),
@@ -3231,6 +3233,7 @@ func objectOverrideEqual(a, b ObjectOverride) bool {
 		ptrEqual(a.SoundZone, b.SoundZone) &&
 		ptrEqual(a.Lightmap, b.Lightmap) &&
 		reflect.DeepEqual(a.Decal, b.Decal) &&
+		reflect.DeepEqual(a.Fur, b.Fur) &&
 		reflect.DeepEqual(a.Particles3D, b.Particles3D) &&
 		reflect.DeepEqual(a.Label3D, b.Label3D) &&
 		reflect.DeepEqual(a.Sprite3D, b.Sprite3D) &&
@@ -3300,6 +3303,7 @@ func objectOwnEqual(a, b *ObjectDoc) bool {
 		ptrEqual(a.SoundZone, b.SoundZone) &&
 		ptrEqual(a.Lightmap, b.Lightmap) &&
 		reflect.DeepEqual(a.Decal, b.Decal) &&
+		reflect.DeepEqual(a.Fur, b.Fur) &&
 		reflect.DeepEqual(a.Particles3D, b.Particles3D) &&
 		reflect.DeepEqual(a.Label3D, b.Label3D) &&
 		reflect.DeepEqual(a.Sprite3D, b.Sprite3D) &&
@@ -3478,6 +3482,7 @@ func cloneObjectOverride(o ObjectOverride) ObjectOverride {
 		SoundZone:        clonePtr(o.SoundZone),
 		Lightmap:         clonePtr(o.Lightmap),
 		Decal:            cloneScene3D(o.Decal),
+		Fur:              cloneScene3D(o.Fur),
 		Particles3D:      cloneScene3D(o.Particles3D),
 		Label3D:          cloneScene3D(o.Label3D),
 		Sprite3D:         cloneScene3D(o.Sprite3D),
@@ -3532,6 +3537,7 @@ func cloneObjectOwn(o *ObjectDoc) *ObjectDoc {
 	cp.SoundZone = clonePtr(o.SoundZone)
 	cp.Lightmap = clonePtr(o.Lightmap)
 	cp.Decal = cloneScene3D(o.Decal)
+	cp.Fur = cloneScene3D(o.Fur)
 	cp.Particles3D = cloneScene3D(o.Particles3D)
 	cp.Label3D = cloneScene3D(o.Label3D)
 	cp.Sprite3D = cloneScene3D(o.Sprite3D)

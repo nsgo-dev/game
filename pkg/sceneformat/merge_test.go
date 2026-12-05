@@ -1231,3 +1231,19 @@ func TestMergeLightMaskFields(t *testing.T) {
 		t.Fatalf("expected 1 lightMask conflict, got %+v", resConflict.Conflicts)
 	}
 }
+
+func TestMergeFurFieldChanges(t *testing.T) {
+	base := &sceneformat.SceneDoc{Version: 4, Layers: []sceneformat.LayerDoc{{Name: "world", Objects: []sceneformat.ObjectDoc{{ID: "pet", Fur: &sceneformat.FurDoc{Version: 2, Count: 10, Length: .2, Segments: 2}}}}}}
+	ours := cloneDoc(t, base)
+	theirs := cloneDoc(t, base)
+	ours.Layers[0].Objects[0].Fur.RootColor = "#884422"
+	theirs.Layers[0].Objects[0].Fur.TipColor = "#221144"
+	res, err := sceneformat.Merge(base, ours, theirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := res.Doc.Layers[0].Objects[0].Fur
+	if got.RootColor != "#884422" || got.TipColor != "#221144" {
+		t.Fatalf("fur merge = %+v", got)
+	}
+}
