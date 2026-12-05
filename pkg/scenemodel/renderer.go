@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image"
+	"image/draw"
 	"math"
 	"slices"
 	"strings"
@@ -583,11 +585,19 @@ type Renderer struct {
 	ptShadowScratch   [render3d.PointShadowUniformSize]byte
 	skyScratch        [skyboxUniformSize]byte
 
-	gpuTimer     *render3d.GPUTimer
-	frameCapture *render3d.FrameCapture
-	shadowTarget timedShadowTarget
-	passColors   []gpu.ColorAttachment
-	fogVols      fogVolumeState
+	gpuTimer      *render3d.GPUTimer
+	frameCapture  *render3d.FrameCapture
+	shadowTarget  timedShadowTarget
+	passColors    []gpu.ColorAttachment
+	fogVols       fogVolumeState
+	decalRenderer *scene3d.GPUDecalRenderer
+	decalGeom     scene3d.DecalGeometry
+	decalRecv     scene3d.DecalReceiverMesh
+	// decalKeys and decalRecvKeys hold what the uploaded decal geometry was projected from, so prepareDecals projects again only when a decal, a receiver or the layer mask changed.
+	decalKeys      []decalKey
+	decalRecvKeys  []decalReceiverKey
+	decalQueueMask uint32
+	decalProjected bool
 
 	visTracker        render3d.VisibilityTracker
 	objNames          []string
@@ -736,6 +746,11 @@ func (r *Renderer) setup(opts RendererOptions) error {
 	if err := r.setupSceneResources(nil, label, opts); err != nil {
 		return err
 	}
+	if len(r.built.Decals) > 0 {
+		if err := r.setupDecals(opts); err != nil {
+			return err
+		}
+	}
 	if r.drawLayout, err = dev.CreateBindGroupLayoutDesc(nil, gpu.BindGroupLayoutDesc{
 		Label: label + ".draw",
 		Entries: []gpu.BindGroupLayoutEntry{
@@ -777,6 +792,151 @@ func (r *Renderer) setup(opts RendererOptions) error {
 	}
 	r.fixedTextureBytes += r.sceneTextureBytes()
 	return nil
+}
+
+// decalKey is the state of one Built.Decals entry that its projection depends on.
+type decalKey struct {
+	value  scene3d.Decal
+	active bool
+}
+
+// decalReceiverKey is the state of one drawn part that decals project onto.
+type decalReceiverKey struct {
+	node   *scene3d.Node
+	part   *Part
+	world  math3d.Mat4
+	layer  uint32
+	active bool
+}
+
+// setupDecals creates the decal pipeline for the renderer's attachments and uploads each Built.Decals texture once, as a straight-alpha RGBA8 texture whose ID is the decal's index plus one.
+func (r *Renderer) setupDecals(opts RendererOptions) error {
+	depth := opts.DepthFormat
+	if depth == gpu.FormatUndefined {
+		depth = gpu.FormatDepth24Plus
+	}
+	decals, err := scene3d.NewGPUDecalRenderer(nil, r.dev, scene3d.GPUDecalOptions{
+		Label: r.label + ".decals", ColorFormat: opts.ColorFormat, DepthFormat: depth, SampleCount: opts.SampleCount,
+		LinearOutput: opts.LinearOutput, CameraLayout: r.cam.Layout(), Retained: opts.Retained,
+	})
+	if err != nil {
+		return fmt.Errorf("scenemodel: decal renderer: %w", err)
+	}
+	r.decalRenderer = decals
+	for i, d := range r.built.Decals {
+		if d.Texture == nil {
+			continue
+		}
+		bounds := d.Texture.Bounds()
+		if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
+			continue
+		}
+		// NRGBA keeps straight alpha, which the decal pipeline's alpha blending expects.
+		rgba := image.NewNRGBA(bounds)
+		draw.Draw(rgba, bounds, d.Texture, bounds.Min, draw.Src)
+		id := uint32(i + 1)
+		if err := decals.UploadTextureRGBA(id, uint32(bounds.Dx()), uint32(bounds.Dy()), rgba.Pix); err != nil {
+			return fmt.Errorf("scenemodel: decal texture %q: %w", d.Doc.Texture, err)
+		}
+		d.Value.TextureID = id
+	}
+	return nil
+}
+
+// prepareDecals projects the base Built's decals onto the parts of every registered Built and uploads the geometry, but only when a decal, a receiver's world matrix, layer or visibility, or the renderer's layer mask changed since the last upload. A receiver takes a decal when it is visible and enabled, its layer matches both the decal's LayerMask and the renderer's layer mask, and its world bounds overlap the decal's box.
+func (r *Renderer) prepareDecals() error {
+	if r.decalRenderer == nil {
+		return nil
+	}
+	changed := !r.decalProjected
+	decals := r.built.Decals
+	if len(r.decalKeys) != len(decals) {
+		r.decalKeys = slices.Grow(r.decalKeys[:0], len(decals))[:len(decals)]
+		changed = true
+	}
+	for i, d := range decals {
+		active := d.Node != nil && d.Node.EffectiveVisible() && d.Node.EffectiveEnabled()
+		if d.Node != nil {
+			d.Value.Transform = d.WorldTransform()
+		}
+		key := decalKey{value: d.Value, active: active}
+		if r.decalKeys[i] != key {
+			r.decalKeys[i] = key
+			changed = true
+		}
+	}
+	queueMask := r.queue.LayerMask
+	if queueMask == 0 {
+		queueMask = scene3d.LayerAll
+	}
+	if queueMask != r.decalQueueMask {
+		r.decalQueueMask = queueMask
+		changed = true
+	}
+	n := 0
+	for _, hSlot := range r.activeHandles {
+		he := &r.handles[hSlot]
+		for pi := range he.parts {
+			pr := &he.parts[pi]
+			node := pr.drawable.Node
+			if node == nil {
+				continue
+			}
+			key := decalReceiverKey{node: node, part: pr.part, world: node.WorldMatrix(), layer: node.Layer, active: node.EffectiveVisible() && node.EffectiveEnabled()}
+			if n == len(r.decalRecvKeys) {
+				r.decalRecvKeys = append(r.decalRecvKeys, key)
+				changed = true
+			} else if r.decalRecvKeys[n] != key {
+				r.decalRecvKeys[n] = key
+				changed = true
+			}
+			n++
+		}
+	}
+	if n != len(r.decalRecvKeys) {
+		r.decalRecvKeys = r.decalRecvKeys[:n]
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	r.decalGeom.Reset()
+	for i, d := range decals {
+		if !r.decalKeys[i].active {
+			continue
+		}
+		box := d.Value.WorldBounds()
+		if box.Empty() {
+			continue
+		}
+		for ri := range r.decalRecvKeys {
+			rk := &r.decalRecvKeys[ri]
+			if !rk.active || rk.node == d.Node || rk.layer&d.Value.LayerMask == 0 || rk.layer&queueMask == 0 || !box.Intersects(rk.node.WorldBounds()) {
+				continue
+			}
+			mesh := &rk.part.Mesh
+			if len(mesh.Positions) < 3 {
+				continue
+			}
+			r.decalRecv = scene3d.DecalReceiverMesh{Positions: mesh.Positions, Normals: mesh.Normals, Indices: mesh.Indices}
+			scene3d.ProjectDecalOntoReceiver(d.Value, &r.decalRecv, rk.world, &r.decalGeom)
+		}
+	}
+	r.decalRecv = scene3d.DecalReceiverMesh{}
+	if err := r.decalRenderer.Upload(&r.decalGeom); err != nil {
+		r.decalProjected = false
+		return fmt.Errorf("scenemodel: decals: %w", err)
+	}
+	r.decalProjected = true
+	return nil
+}
+
+// drawDecals draws the geometry prepareDecals uploaded, with the frame's camera, over the opaque geometry already in pass.
+func (r *Renderer) drawDecals(pass *gpu.RenderPass) {
+	if r.decalRenderer == nil {
+		return
+	}
+	r.decalRenderer.DrawWithCamera(pass, r.cam.BindGroup())
 }
 
 // ensureLightmapPipelines creates the dynamic-only light buffer, material defaults, bind group layout, fallback texture and sampler and the PBR lightmap pipelines (pkg/render3d/pbr_lightmap.go) every Built carrying baked lightmaps draws with, the first time one is registered, and with mirrored their mirroredPipeline variants too. It creates only what an earlier failed call left missing.
@@ -2242,6 +2402,11 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 			return render3d.RenderStats{}, err
 		}
 	}
+	if writeGPU {
+		if err := r.prepareDecals(); err != nil {
+			return render3d.RenderStats{}, err
+		}
+	}
 	if r.gpuTimer != nil {
 		r.gpuTimer.BeginFrame()
 		if last := r.gpuTimer.Last(); len(last) > 0 {
@@ -2597,7 +2762,7 @@ func (r *Renderer) drawList(pass *gpu.RenderPass, draws []render3d.ResolvedDraw)
 	}
 }
 
-// DrawOpaque records the opaque and cutout parts Prepare planned into pass, along with any visible terrain chunks and opaque/cutout foliage.
+// DrawOpaque records the opaque and cutout parts Prepare planned into pass, along with any visible terrain chunks and opaque/cutout foliage, then the scene decals projected onto them.
 func (r *Renderer) DrawOpaque(pass *gpu.RenderPass) {
 	if r == nil || pass == nil || r.cam == nil {
 		return
@@ -2606,6 +2771,7 @@ func (r *Renderer) DrawOpaque(pass *gpu.RenderPass) {
 	defer pass.PopDebugGroup()
 	r.drawList(pass, r.plan.Opaque)
 	r.drawTerrainsOpaque(pass)
+	r.drawDecals(pass)
 }
 
 // DrawTransparent records the alpha-blended parts Prepare planned into pass, back to front, along with any alpha-blended foliage.
@@ -2966,6 +3132,10 @@ func (r *Renderer) Close() error {
 	}
 	if r.lmLightBuf != nil {
 		err = errors.Join(err, r.lmLightBuf.Close())
+	}
+	if r.decalRenderer != nil {
+		err = errors.Join(err, r.decalRenderer.Close())
+		r.decalRenderer = nil
 	}
 	for _, sm := range r.materials {
 		if sm != nil && sm.group != nil {
