@@ -102,6 +102,15 @@ func TestSceneV4RoundTripAndDefaults(t *testing.T) {
 	if hdrEnv.EffectiveIBLIntensity() != 1 {
 		t.Fatalf("HDR sky default IBL intensity = %v, want 1", hdrEnv.EffectiveIBLIntensity())
 	}
+	physicalEnv := &sceneformat.EnvironmentDoc{Sky: &sceneformat.SkyDoc{Kind: sceneformat.SkyPhysical}}
+	if physicalEnv.EffectiveIBLIntensity() != 1 {
+		t.Fatalf("physical sky default IBL intensity = %v, want 1", physicalEnv.EffectiveIBLIntensity())
+	}
+	zero := float32(0)
+	physicalEnv.IBLIntensity = &zero
+	if physicalEnv.EffectiveIBLIntensity() != 0 {
+		t.Fatalf("physical sky explicit iblIntensity 0 = %v, want 0", physicalEnv.EffectiveIBLIntensity())
+	}
 	var nilLight *sceneformat.LightDoc
 	if nilLight.EffectiveIntensity() != 1 || nilLight.EffectiveOuterCone() != 45 || nilLight.EffectiveColor() != "#ffffff" {
 		t.Fatalf("unexpected nil LightDoc defaults")

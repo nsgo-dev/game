@@ -1075,7 +1075,7 @@
           "maximum": 3.4028234663852886e+38
         },
         "iblIntensity": {
-          "description": "IBLIntensity scales diffuse spherical-harmonic and specular prefiltered image-based lighting derived from Sky; nil defaults to 1 for SkyHDR and 0 otherwise. Must be finite and non-negative.",
+          "description": "IBLIntensity scales diffuse spherical-harmonic and specular prefiltered image-based lighting derived from Sky; nil defaults to 1 for SkyHDR and SkyPhysical and 0 otherwise. Must be finite and non-negative.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
@@ -4669,17 +4669,17 @@
           "type": "string"
         },
         "top": {
-          "description": "Top is the CSS color at the top of a procedural or physical sky. The scene format records it for sky bakers; the renderer does not read it yet.",
+          "description": "Top is the CSS color at the top of a procedural or physical sky. The scene format records it for sky bakers; the renderer does not read it yet, and the physical sky bake ignores it.",
           "type": "string"
         },
         "horizonCurve": {
-          "description": "HorizonCurve shapes how a procedural or physical sky blends toward the horizon; must be non-negative. Recorded for sky bakers; the renderer does not read it yet.",
+          "description": "HorizonCurve shapes how a procedural or physical sky blends toward the horizon; must be non-negative. Recorded for sky bakers; the renderer does not read it yet, and the physical sky bake ignores it.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "rotation": {
-          "description": "Rotation rotates the sky about the X, Y and Z axes, for example to turn a day-night cycle. Recorded for sky bakers; the renderer does not read it yet.",
+          "description": "Rotation rotates the sky about the X, Y and Z axes, in radians and in the same order as an object's rotX, rotY and rotZ, for example to turn a day-night cycle. The physical sky bake rotates the whole sky, sun disk included; procedural skies record it for sky bakers.",
           "type": "array",
           "items": {
             "type": "number",
@@ -4697,13 +4697,13 @@
           ]
         },
         "radianceSize": {
-          "description": "RadianceSize is the edge length in pixels of the sky's radiance cubemap, in [16, 2048]; 0 leaves it to the renderer.",
+          "description": "RadianceSize is the edge length in pixels of the sky's radiance cubemap, in [16, 2048]; 0 leaves it to the renderer, which bakes a physical sky at 32.",
           "type": "integer",
           "minimum": 0,
           "maximum": 2048
         },
         "sunDiskScale": {
-          "description": "SunDiskScale scales the sun disk drawn in a procedural or physical sky; must be non-negative.",
+          "description": "SunDiskScale scales the sun disk drawn in a procedural or physical sky: 0 hides it and 1 draws the real disk, about 0.53 degrees across. Must be non-negative.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38

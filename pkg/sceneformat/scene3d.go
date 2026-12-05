@@ -324,7 +324,7 @@ const (
 	SkyHDR SkyKind = "hdr"
 	// SkyProcedural describes an artist-tuned procedural sky (SkyDoc.Top, HorizonCurve, SunDiskScale). The scene format records it for sky bakers; the renderer draws no sky for it yet.
 	SkyProcedural SkyKind = "procedural"
-	// SkyPhysical describes a physically based atmospheric sky. The scene format records it for sky bakers; the renderer draws no sky for it yet.
+	// SkyPhysical describes a physically based atmospheric sky lit by the scene's first directional light. scenemodel bakes it once at build time into the skybox cubemap and image-based lighting (SkyDoc.Rotation, RadianceSize and SunDiskScale); a sun moved after the build does not re-bake it.
 	SkyPhysical SkyKind = "physical"
 )
 
@@ -342,17 +342,17 @@ type SkyDoc struct {
 	Ground string `yaml:"ground,omitempty"`
 	// HDR is the slash-separated path from the project root to an equirectangular Radiance .hdr or .pic panorama for a SkyHDR sky, such as "env/studio.hdr". Required for SkyHDR and refused on other sky kinds.
 	HDR string `yaml:"hdr,omitempty"`
-	// Top is the CSS color at the top of a procedural or physical sky. The scene format records it for sky bakers; the renderer does not read it yet.
+	// Top is the CSS color at the top of a procedural or physical sky. The scene format records it for sky bakers; the renderer does not read it yet, and the physical sky bake ignores it.
 	Top string `yaml:"top,omitempty"`
-	// HorizonCurve shapes how a procedural or physical sky blends toward the horizon; must be non-negative. Recorded for sky bakers; the renderer does not read it yet.
+	// HorizonCurve shapes how a procedural or physical sky blends toward the horizon; must be non-negative. Recorded for sky bakers; the renderer does not read it yet, and the physical sky bake ignores it.
 	HorizonCurve float32 `yaml:"horizonCurve,omitempty" schema:"minimum=0"`
-	// Rotation rotates the sky about the X, Y and Z axes, for example to turn a day-night cycle. Recorded for sky bakers; the renderer does not read it yet.
+	// Rotation rotates the sky about the X, Y and Z axes, in radians and in the same order as an object's rotX, rotY and rotZ, for example to turn a day-night cycle. The physical sky bake rotates the whole sky, sun disk included; procedural skies record it for sky bakers.
 	Rotation [3]float32 `yaml:"rotation,omitempty"`
 	// Update selects when the sky's radiance is recomputed: "automatic", "incremental" or "everyFrame"; empty leaves it to the renderer.
 	Update string `yaml:"update,omitempty" schema:"enum=automatic|incremental|everyFrame"`
-	// RadianceSize is the edge length in pixels of the sky's radiance cubemap, in [16, 2048]; 0 leaves it to the renderer.
+	// RadianceSize is the edge length in pixels of the sky's radiance cubemap, in [16, 2048]; 0 leaves it to the renderer, which bakes a physical sky at 32.
 	RadianceSize uint32 `yaml:"radianceSize,omitempty" schema:"maximum=2048"`
-	// SunDiskScale scales the sun disk drawn in a procedural or physical sky; must be non-negative.
+	// SunDiskScale scales the sun disk drawn in a procedural or physical sky: 0 hides it and 1 draws the real disk, about 0.53 degrees across. Must be non-negative.
 	SunDiskScale float32 `yaml:"sunDiskScale,omitempty" schema:"minimum=0"`
 }
 
@@ -681,7 +681,7 @@ type EnvironmentDoc struct {
 	AmbientColor string `yaml:"ambientColor,omitempty"`
 	// AmbientIntensity scales the uniform ambient fill light; nil defaults to 0.25. Must be finite and non-negative.
 	AmbientIntensity *float32 `yaml:"ambientIntensity,omitempty" schema:"minimum=0"`
-	// IBLIntensity scales diffuse spherical-harmonic and specular prefiltered image-based lighting derived from Sky; nil defaults to 1 for SkyHDR and 0 otherwise. Must be finite and non-negative.
+	// IBLIntensity scales diffuse spherical-harmonic and specular prefiltered image-based lighting derived from Sky; nil defaults to 1 for SkyHDR and SkyPhysical and 0 otherwise. Must be finite and non-negative.
 	IBLIntensity *float32 `yaml:"iblIntensity,omitempty" schema:"minimum=0"`
 	// Fog configures 3D distance and analytical height fog; nil leaves fog disabled.
 	Fog *FogDoc `yaml:"fog,omitempty"`
@@ -719,7 +719,7 @@ func (e *EnvironmentDoc) EffectiveAmbientIntensity() float32 {
 	return *e.AmbientIntensity
 }
 
-// EffectiveIBLIntensity returns e.IBLIntensity when set, 1 when Sky is SkyHDR, and 0 otherwise.
+// EffectiveIBLIntensity returns e.IBLIntensity when set, 1 when Sky is SkyHDR or SkyPhysical, and 0 otherwise.
 func (e *EnvironmentDoc) EffectiveIBLIntensity() float32 {
 	if e == nil {
 		return 0
@@ -727,7 +727,7 @@ func (e *EnvironmentDoc) EffectiveIBLIntensity() float32 {
 	if e.IBLIntensity != nil {
 		return *e.IBLIntensity
 	}
-	if e.Sky != nil && e.Sky.Kind == SkyHDR {
+	if e.Sky != nil && (e.Sky.Kind == SkyHDR || e.Sky.Kind == SkyPhysical) {
 		return 1
 	}
 	return 0

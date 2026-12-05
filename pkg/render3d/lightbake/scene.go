@@ -389,7 +389,7 @@ func buildBakeSky(env *scenemodel.Environment) Sky {
 		s.Zenith = parseCSSLinearRGB(env.Doc.Sky.EffectiveZenith())
 		s.Horizon = parseCSSLinearRGB(env.Doc.Sky.EffectiveHorizon())
 		s.Ground = parseCSSLinearRGB(env.Doc.Sky.EffectiveGround())
-	case sceneformat.SkyHDR:
+	case sceneformat.SkyHDR, sceneformat.SkyPhysical:
 		s.Cubemap = env.SkyCubemap
 		if env.IBLIntensity > 0 {
 			s.Intensity = env.IBLIntensity
