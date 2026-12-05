@@ -115,6 +115,9 @@ type sharedMesh struct {
 	err     error
 	upload  *render3d.UploadHandle
 	waiters []handleRef
+
+	// tangents is the vertex buffer of the mesh's tangents, which the normal-mapped pipelines read at slot 1, or nil when it has none.
+	tangents *gpu.Buffer
 }
 
 type sharedTexture struct {
@@ -143,6 +146,9 @@ type sharedMaterial struct {
 	state   resState
 	err     error
 	waiters []handleRef
+
+	// normal holds the normal map and the normal-mapped bind group, or nil when Renderer does not draw the material's normal map.
+	normal *materialNormalMap
 }
 
 type partRecord struct {
@@ -632,6 +638,10 @@ func (r *Renderer) acquireMesh(obj string, key meshResKey, mesh render3d.Mesh, w
 		slot: slot,
 		refs: 1,
 	}
+	if sm.tangents, err = r.uploadTangents(slot, mesh); err != nil {
+		r.freeMeshSlots = append(r.freeMeshSlots, slot)
+		return 0, false, fmt.Errorf("scenemodel: object %q mesh tangents: %w", obj, err)
+	}
 
 	if !allowAsync || r.uploader == nil {
 		gm, err := render3d.UploadMesh(nil, r.dev, mesh, render3d.MeshUpload{
@@ -639,6 +649,7 @@ func (r *Renderer) acquireMesh(obj string, key meshResKey, mesh render3d.Mesh, w
 			Retained: r.opts.Retained,
 		})
 		if err != nil {
+			r.releaseTangents(sm)
 			r.freeMeshSlots = append(r.freeMeshSlots, slot)
 			return 0, false, fmt.Errorf("scenemodel: object %q mesh: %w", obj, err)
 		}
@@ -651,6 +662,7 @@ func (r *Renderer) acquireMesh(obj string, key meshResKey, mesh render3d.Mesh, w
 	}
 
 	if err := mesh.Validate(); err != nil {
+		r.releaseTangents(sm)
 		r.freeMeshSlots = append(r.freeMeshSlots, slot)
 		return 0, false, fmt.Errorf("scenemodel: object %q mesh: %w", obj, err)
 	}
@@ -719,6 +731,7 @@ func (r *Renderer) releaseMesh(slot uint32) {
 		_ = sm.gpu.Close()
 		sm.gpu = nil
 	}
+	r.releaseTangents(sm)
 }
 
 func (r *Renderer) onMeshUploaded(sm *sharedMesh, gm *render3d.GPUMesh, err error) {
@@ -937,6 +950,11 @@ func (r *Renderer) onTextureUploaded(st *sharedTexture, gt *render3d.GPUTexture,
 			r.failMaterial(sm, bindErr)
 			continue
 		}
+		if bindErr = r.bindNormalMap(sm.normal, st.gpu, samp); bindErr != nil {
+			_ = bg.Close()
+			r.failMaterial(sm, bindErr)
+			continue
+		}
 		sm.group = bg
 		sm.state = resReady
 		mWaiters := sm.waiters
@@ -981,12 +999,24 @@ func (r *Renderer) acquireMaterial(obj string, key materialResKey, mat *Material
 		}
 	}
 
+	nm, err := r.acquireNormalMap(obj, mat)
+	if err != nil {
+		if st != nil {
+			r.releaseTexture(st)
+		}
+		if ss != nil {
+			r.releaseSampler(ss)
+		}
+		return 0, false, err
+	}
+
 	slot = r.allocMatSlot()
 	sm := &sharedMaterial{
 		key:     key,
 		slot:    slot,
 		tex:     st,
 		sampler: ss,
+		normal:  nm,
 		refs:    1,
 	}
 
@@ -1000,7 +1030,13 @@ func (r *Renderer) acquireMaterial(obj string, key materialResKey, mat *Material
 	}
 
 	bg, err := render3d.BindTexture(nil, r.dev, r.texLayout, tex, samp)
+	if err == nil {
+		if err = r.bindNormalMap(nm, tex, samp); err != nil {
+			_ = bg.Close()
+		}
+	}
 	if err != nil {
+		r.releaseNormalMap(nm)
 		r.freeMatSlots = append(r.freeMatSlots, slot)
 		if st != nil {
 			r.releaseTexture(st)
@@ -1047,6 +1083,8 @@ func (r *Renderer) releaseMaterial(slot uint32) {
 		r.releaseSampler(sm.sampler)
 		sm.sampler = nil
 	}
+	r.releaseNormalMap(sm.normal)
+	sm.normal = nil
 }
 
 func (r *Renderer) failMaterial(sm *sharedMaterial, err error) {

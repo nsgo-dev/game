@@ -43,7 +43,7 @@ layers:
 | `modelNode` | 版本 2，需要 `model`。模型中第一个叫这个名字的节点，画在对象的节点上，它的后代作为子节点；对象自己的变换取代该节点的变换。 |
 | `modelMesh` | 版本 2，需要 `model`，不能与 `modelNode` 同时使用。模型中第一个叫这个名字的网格，画在对象原点。 |
 | `gridMap` | 版本 2。模块化 3D [`*.gridmap.yaml` 文件](world3d.md#模块化-3d-gridmap)，用从项目根目录起、以斜杠分隔的路径指定。`Build` 加载网格地图及其 glTF `meshLibrary`，调用 `world3d.GridMap.BuildInstances`，为每个瓦片实例创建共用 `MeshID` 和 `MaterialID` 的子节点，并按 `GridMap.Bounds()` 设置对象节点的 `LocalBounds`。不能与 `mesh` 或 `model` 同时使用。 |
-| `material` | 一个[材质文件](resources.md)。用在基本形体上时它就是表面，没有时为白色、非金属、完全粗糙；用在模型或网格地图上时它替换模型或瓦片库的所有材质。它的基础色和自发光颜色是 sRGB，会转换为线性光；不透明度乘到基础色的 alpha 上，小于 1 时表面按混合绘制；`metallic`、`roughness`、`doubleSided`、`filter`、`repeat` 与贴图（`texture`、`normalMap`、`ormMap`、`emissiveMap`，支持 PNG、JPEG 或 `.ktx2`）按原样使用。`uv.scale` 与 `uv.offset` 会平铺和平移它采样的每张纹理（`uv * scale + offset`，未设置的 scale 视为 `[1, 1]`），按每次绘制叠加在网格自身的 UV 上，因此 `scale: [10, 10]` 的 10 米平面或 CSG 地面会在两个方向上各重复十次纹理；`uv.triplanar` 目前还不会被绘制。它的 2D 混合模式和 `unlit` 在 3D 中不适用。 |
+| `material` | 一个[材质文件](resources.md)。用在基本形体上时它就是表面，没有时为白色、非金属、完全粗糙；用在模型或网格地图上时它替换模型或瓦片库的所有材质。它的基础色和自发光颜色是 sRGB，会转换为线性光；不透明度乘到基础色的 alpha 上，小于 1 时表面按混合绘制；`metallic`、`roughness`、`doubleSided`、`filter`、`repeat` 与贴图（`texture`、`normalMap`、`ormMap`、`emissiveMap`，支持 PNG、JPEG 或 `.ktx2`）按原样加载。`Renderer` 会采样 `texture`，并在光照着色中按 `scale` 采样 `normalMap`（见下文）；尚不采样 `ormMap` 和 `emissiveMap`。`uv.scale` 与 `uv.offset` 会平铺和平移它采样的每张纹理（`uv * scale + offset`，未设置的 scale 视为 `[1, 1]`），按每次绘制叠加在网格自身的 UV 上，因此 `scale: [10, 10]` 的 10 米平面或 CSG 地面会在两个方向上各重复十次纹理；`uv.triplanar` 目前还不会被绘制。它的 2D 混合模式和 `unlit` 在 3D 中不适用。 |
 | `occluder` | 版本 2。将对象标记为 `render3d.OcclusionBuffer` 的 3D 遮挡体：`{ mode: model }` 使用对象自身的 `mesh` 或 `model` 几何体（存在多级 LOD 时取最粗糙的一级）；`{ mode: box, center: [x, y, z], size: [w, h, d] }` 使用对象局部空间中的显式包围盒（默认居中 `[1, 1, 1]`）。可选的 `doubleSided: true` 表示正反两面均光栅化。 |
 | `castShadow` | 版本 4。逐对象阴影投射模式：`on`（省略时的默认值）、`off`（主通道绘制、不投射阴影）、`doubleSided`（阴影通道禁用背面剔除）或 `only`（仅投射阴影、主通道不绘制）。 |
 | `layers` | 版本 4。写入对象 `scene3d.Node.Layer` 及其可绘制节点的 32 位渲染图层位掩码（0 默认为图层 0 / `scene3d.LayerDefault`），用于与 `Renderer.SetLayerMask`、`light.lightMask` 和 `light.shadowMask` 匹配。 |
@@ -91,9 +91,9 @@ if err != nil {
 
 构建出的节点没有 `Collider`，因此 `scene3d` 拾取（`Scene.Raycast`、`RaycastFirst`、`Pick`、`PickAll` 以及 `game3d_raycast` 智能体工具）命中的是绘制节点的 `LocalBounds` 包围盒：圆形或凹形几何体四角的空白处也算命中，法线总是与坐标轴对齐，`TriangleIndex` 为 -1。要拾取实际绘制的三角形，可在 `BuildWith` 中设置 `BuildOptions.PickColliders`，或对 `Build`、`BuildObject`、`BuildPrefab` 的结果调用 `Built.AttachMeshColliders()`。两者都会为每个绘制节点挂载一个 `*scene3d.MeshCollider`，其中是节点空间中各部件的三角形；只有一个部件的 drawable 按 `MeshID` 共用同一个三角形切片。该功能默认关闭，因为三角形是从网格中复制出来的，内存开销与场景中不同几何体的总量成正比。
 
-模型以绑定姿势绘制，并应用网格的默认变形权重。三角形带和三角形扇会展开成三角形列表，没有法线的图元按 glTF 的规定做平直着色，基础色纹理的 UV 集和 `KHR_texture_transform` 会应用到 UV 上。蒙皮、相机、灯光、动画、顶点颜色、点和线不会被使用。
+模型以绑定姿势绘制，并应用网格的默认变形权重。三角形带和三角形扇会展开成三角形列表，没有法线的图元按 glTF 的规定做平直着色，基础色纹理的 UV 集和 `KHR_texture_transform` 会应用到 UV 上。法线贴图（glTF 材质的 `normalTexture` 或材质文件的 `normalMap`）会按其 `scale` 扰动每个带 UV 的部件的光照着色（`0` 等同于没有法线贴图）。切线空间来自顶点数据，从不使用屏幕空间导数，因此在软件 GPU 上同样生效：部件保留未经变换的 `TEXCOORD_0` 时，glTF 图元的 `TANGENT` 按原样使用，其他图元、基本形体、CSG 部件和网格地图瓦片在 `Build` 时根据最终 UV 生成切线（`Part.Mesh.Tangents`）。法线贴图与基础色使用相同的 UV 采样，因此自带 `texCoord` 或变换的 `normalTexture` 也按基础色的 UV 读取。材质文件的 `uv.scale` 和镜像对象会相应翻转切线空间。没有 UV 的部件不做扰动，带烘焙光照贴图的部件则改由 render3d 的光照贴图材质着色。蒙皮、相机、灯光、动画、顶点颜色、点和线不会被使用。
 
-glTF 材质的所有贴图都保留在部件的 `Material` 中：`BaseColorTexture`、`MetallicRoughnessTexture`、带 `NormalScale` 的 `NormalTexture`、带 `OcclusionStrength` 的 `OcclusionTexture` 以及 `EmissiveTexture`，每个都是共享的 `*Texture`（基础色和自发光为 sRGB，其余为线性数据）。`Renderer` 目前只采样基础色贴图；游戏自己的渲染器可以直接上传其余贴图，无需重新解析模型。网格 UV 只应用基础色贴图的 UV 集和变换。
+glTF 材质的所有贴图都保留在部件的 `Material` 中：`BaseColorTexture`、`MetallicRoughnessTexture`、带 `NormalScale` 的 `NormalTexture`、带 `OcclusionStrength` 的 `OcclusionTexture` 以及 `EmissiveTexture`，每个都是共享的 `*Texture`（基础色和自发光为 sRGB，其余为线性数据）。`Renderer` 会采样基础色贴图，并在光照着色中采样法线贴图；尚不采样金属度-粗糙度、环境光遮蔽和自发光贴图，游戏自己的渲染器可以直接上传这些贴图，无需重新解析模型。网格 UV 只应用基础色贴图的 UV 集和变换。
 
 ## 绘制
 

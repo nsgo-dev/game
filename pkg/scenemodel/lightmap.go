@@ -393,6 +393,7 @@ func expandMeshWithCornerUV2(m render3d.Mesh, cornerUV2 []math3d.Vec2) (render3d
 	n := len(idx)
 	hasNormals := len(m.Normals) == len(m.Positions)
 	hasUV0 := len(m.UVs) == len(m.Positions)
+	hasTangents := len(m.Tangents) == len(m.Positions)
 	out := render3d.Mesh{
 		Positions: make([]math3d.Vec3, n),
 		UV2s:      slices.Clone(cornerUV2),
@@ -402,6 +403,9 @@ func expandMeshWithCornerUV2(m render3d.Mesh, cornerUV2 []math3d.Vec2) (render3d
 	}
 	if hasUV0 {
 		out.UVs = make([]math3d.Vec2, n)
+	}
+	if hasTangents {
+		out.Tangents = make([]math3d.Vec4, n)
 	}
 	for i, vi := range idx {
 		if int(vi) >= len(m.Positions) {
@@ -413,6 +417,9 @@ func expandMeshWithCornerUV2(m render3d.Mesh, cornerUV2 []math3d.Vec2) (render3d
 		}
 		if hasUV0 {
 			out.UVs[i] = m.UVs[vi]
+		}
+		if hasTangents {
+			out.Tangents[i] = m.Tangents[vi]
 		}
 	}
 	return out, nil

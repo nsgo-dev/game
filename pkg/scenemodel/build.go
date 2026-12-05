@@ -38,7 +38,7 @@ type Material struct {
 	BaseColorTexture *Texture
 	// MetallicRoughnessTexture is the glTF metallic-roughness image, roughness in green and metalness in blue, multiplied by Roughness and Metallic, or nil for none. Renderer does not sample it yet.
 	MetallicRoughnessTexture *Texture
-	// NormalTexture is the tangent-space normal map, or nil for none. Renderer does not sample it yet.
+	// NormalTexture is the tangent-space normal map, or nil for none. Build gives each part it maps, when the part has UVs, one Mesh.Tangents entry per position, and Renderer's lit shading perturbs the part's normal with it.
 	NormalTexture *Texture
 	// OcclusionTexture is the ambient occlusion image, occlusion in red, or nil for none. Renderer does not sample it yet.
 	OcclusionTexture *Texture
@@ -389,7 +389,9 @@ type meshKey struct {
 	weights string
 	// csgHash identifies a baked CSG submesh by its subtree hash and prim (material ID).
 	csgHash [32]byte
-	valid   bool
+	// tangents marks the geometry with the tangents a normal-mapped material needs (#3213).
+	tangents bool
+	valid    bool
 }
 
 // materialKey identifies a material: a glTF material by model path (or document) and index (-1 for the glTF default), a material file by path, or the primitives' default.
@@ -502,6 +504,9 @@ func (b *builder) object(o, parentObj *sceneformat.ObjectDoc, n *scene3d.Node) e
 			return &objectFieldError{field: "material", err: err}
 		}
 		mk := meshKey{primitive: o.Mesh, uvFrom: -1, valid: true}
+		if mesh, mk.tangents, err = b.shapeTangents(o.Mesh, mesh, &mat); err != nil {
+			return err
+		}
 		b.attach(o.ID, n, []Part{{Mesh: mesh, MeshID: b.meshID(mk), Material: mat, MaterialID: matID, meshKey: mk, materialKey: matKey}})
 	case o.Model != "":
 		if err := b.model(o, n); err != nil {
@@ -579,6 +584,23 @@ func (b *builder) shape(name string) (render3d.Mesh, error) {
 	}
 	b.shapes[name] = m
 	return m, nil
+}
+
+// shapeTangents returns mesh, the geometry of the primitive shape name, with the tangents mat's normal map needs, building them once per shape, and whether it has them.
+func (b *builder) shapeTangents(name string, mesh render3d.Mesh, mat *Material) (render3d.Mesh, bool, error) {
+	if mat.NormalTexture == nil {
+		return mesh, false, nil
+	}
+	key := name + "\x00tangents"
+	if m, ok := b.shapes[key]; ok {
+		return m, true, nil
+	}
+	m, ok, err := withNormalMapTangents(mesh, mat, nil)
+	if err != nil || !ok {
+		return mesh, false, err
+	}
+	b.shapes[key] = m
+	return m, true, nil
 }
 
 // defaultPrimitiveMaterial is the surface of a primitive shape that names no material file: white, non-metallic and fully rough.
@@ -1052,6 +1074,14 @@ func (g *gltfObject) meshParts(mi int, weights []float32) ([]Part, error) {
 		mesh, err := g.primitiveMesh(prim, uvRef, lmRef, weights)
 		if err != nil {
 			return nil, fmt.Errorf("mesh %d (%q) primitive %d: %w", mi, gm.Name, pi, err)
+		}
+		// A written TANGENT follows TEXCOORD_0; once the base color's UV set or transform replaced the UVs, generate tangents that follow the UVs the map is sampled at.
+		written := prim.Tangents
+		if uvFrom != -1 {
+			written = nil
+		}
+		if mesh, key.tangents, err = withNormalMapTangents(mesh, &mat, written); err != nil {
+			return nil, fmt.Errorf("mesh %d (%q) primitive %d tangents: %w", mi, gm.Name, pi, err)
 		}
 		parts = append(parts, Part{Mesh: mesh, MeshID: g.meshID(key), Material: mat, MaterialID: matID, Lightmap: plm, meshKey: key, materialKey: matKey})
 	}
