@@ -15,11 +15,13 @@ import (
 	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/physics3d"
+	"github.com/nsgo-dev/game/pkg/proctex"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/world3d"
+	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
 
@@ -432,9 +434,11 @@ func makeGLTFMaterialKey(modelPath string, doc *gltf.Document, matIdx int) mater
 	return materialKey{doc: doc, index: matIdx, valid: true}
 }
 
-// fileTexKey identifies a material file texture loaded with one sampler setup.
+// fileTexKey identifies a material file texture loaded with one sampler setup: an image by path, or a generated texture by procedural.
 type fileTexKey struct {
-	path           string
+	path string
+	// procedural is the canonical form of the resolved resource.ProceduralTexture the texture is generated from (proceduralKey), or empty for an image file.
+	procedural     string
 	sampler        render3d.SamplerOptions
 	mipmaps        bool
 	explicitFilter bool
@@ -1418,6 +1422,18 @@ func (b *builder) materialFromFile(rm *resource.Material) (Material, error) {
 	}
 	m := MaterialFromFile(rm)
 	opts, mips, explicitFilter := materialSampler(rm)
+	if rm.Procedural != nil {
+		spec, err := proceduralKey(rm.Procedural)
+		if err != nil {
+			return Material{}, fmt.Errorf("procedural: %w", err)
+		}
+		key := fileTexKey{procedural: spec, sampler: opts, mipmaps: mips, explicitFilter: explicitFilter}
+		tex, err := b.materialTexture(key, func() (*Texture, error) { return generateTexture(*rm.Procedural, key) })
+		if err != nil {
+			return Material{}, fmt.Errorf("procedural: %w", err)
+		}
+		m.BaseColorTexture = tex
+	}
 	if rm.Texture != "" {
 		tex, err := b.fileTexture(rm.Texture, opts, mips, explicitFilter)
 		if err != nil {
@@ -1463,18 +1479,49 @@ func (b *builder) materialFromFile(rm *resource.Material) (Material, error) {
 
 func (b *builder) fileTexture(texPath string, baseOpts render3d.SamplerOptions, baseMips, explicitFilter bool) (*Texture, error) {
 	key := fileTexKey{path: texPath, sampler: baseOpts, mipmaps: baseMips, explicitFilter: explicitFilter}
+	return b.materialTexture(key, func() (*Texture, error) { return loadFileTexture(b.models, key) })
+}
+
+// materialTexture returns the material file texture key, calling load for it once per Build, or once across the builds that share b.assets.
+func (b *builder) materialTexture(key fileTexKey, load func() (*Texture, error)) (*Texture, error) {
 	if b.assets != nil {
-		return b.assets.fileTexture(key)
+		return b.assets.fileTexture(key, load)
 	}
 	if tex, ok := b.fileTexts[key]; ok {
 		return tex, nil
 	}
-	tex, err := loadFileTexture(b.models, key)
+	tex, err := load()
 	if err != nil {
 		return nil, err
 	}
 	b.fileTexts[key] = tex
 	return tex, nil
+}
+
+// proceduralKey returns p's canonical form, with its defaults filled in and its colors written as #rrggbbaa, so two specs that generate the same image share one key.
+func proceduralKey(p *resource.ProceduralTexture) (string, error) {
+	if err := p.Validate(); err != nil {
+		return "", err
+	}
+	r := p.Resolved()
+	colors := make([]string, len(r.Colors))
+	for i, s := range r.Colors {
+		c, err := core.ParseColor(s)
+		if err != nil {
+			return "", err
+		}
+		colors[i] = fmt.Sprintf("#%08x", uint32(c))
+	}
+	return fmt.Sprintf("%s size=%d scale=%g seed=%d octaves=%d direction=%s colors=%s", r.Kind, r.Size, r.Scale, r.Seed, r.Octaves, r.Direction, strings.Join(colors, ",")), nil
+}
+
+// generateTexture generates the texture spec describes, with key's sampler setup.
+func generateTexture(spec resource.ProceduralTexture, key fileTexKey) (*Texture, error) {
+	img, err := proctex.Generate(spec)
+	if err != nil {
+		return nil, err
+	}
+	return &Texture{Name: "procedural " + spec.Kind, Image: img, Sampler: key.sampler, Mipmaps: key.mipmaps, key: textureKey{file: key, valid: true}}, nil
 }
 
 // loadFileTexture loads the material file texture key.path through models' ImageResolver or KTX2Resolver with key's sampler setup.

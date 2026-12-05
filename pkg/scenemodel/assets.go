@@ -600,8 +600,8 @@ func (a *Assets) gltfTexture(modelPath string, doc *gltf.Document, ti int) (*Tex
 	return tex, nil
 }
 
-// fileTexture returns the cached Texture for a material file's texture loaded with key's sampler setup, loading it once across Build, BuildObject and BuildPrefab calls sharing a.
-func (a *Assets) fileTexture(key fileTexKey) (*Texture, error) {
+// fileTexture returns the cached Texture for a material file's texture with key's sampler setup, calling load for it once across Build, BuildObject and BuildPrefab calls sharing a.
+func (a *Assets) fileTexture(key fileTexKey, load func() (*Texture, error)) (*Texture, error) {
 	a.mu.Lock()
 	if tex, ok := a.fileTextures[key]; ok {
 		a.mu.Unlock()
@@ -609,7 +609,7 @@ func (a *Assets) fileTexture(key fileTexKey) (*Texture, error) {
 	}
 	a.mu.Unlock()
 
-	tex, err := loadFileTexture(a, key)
+	tex, err := load()
 	if err != nil {
 		return nil, err
 	}
