@@ -104,7 +104,7 @@
           ]
         },
         "action": {
-          "description": "Action selects the operation on a camera track (\"hold\", \"pan\", \"follow\" in 2D; \"shot\", \"move\", \"orbit\", \"dolly\", \"useCamera\" in 3D) or actor track (\"walk\", \"state\", \"drop\", \"patrol\" in 2D; \"move3d\", \"state\" in 3D).",
+          "description": "Action selects the operation on a camera track (\"hold\", \"pan\", \"follow\" in 2D; \"shot\", \"move\", \"orbit\", \"dolly\", \"useCamera\", \"shake\" in 3D) or actor track (\"walk\", \"state\", \"drop\", \"patrol\" in 2D; \"move3d\", \"state\" in 3D).",
           "type": "string",
           "enum": [
             "hold",
@@ -115,6 +115,7 @@
             "orbit",
             "dolly",
             "useCamera",
+            "shake",
             "walk",
             "state",
             "drop",
@@ -258,6 +259,49 @@
             "minimum": -3.4028234663852886e+38,
             "maximum": 3.4028234663852886e+38
           }
+        },
+        "posAmplitude": {
+          "description": "ShakePosAmplitude is the optional per-axis world-space position amplitude [x, y, z] (non-negative) of a 3D camera \"shake\" clip; it defaults to camera.DefaultImpulseProfile's.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "rotAmplitude": {
+          "description": "ShakeRotAmplitude is the optional pitch, yaw and roll amplitude in degrees [x, y, z] (non-negative) of a 3D camera \"shake\" clip; it defaults to camera.DefaultImpulseProfile's.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "frequency": {
+          "description": "ShakeFrequency is the optional noise frequency in cycles per second (positive) of a 3D camera \"shake\" clip; it defaults to 18.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "decay": {
+          "description": "ShakeDecay is the optional strength lost per second (non-negative; 0 keeps the strength constant) of a 3D camera \"shake\" clip; it defaults to 2.5.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "strength": {
+          "description": "ShakeStrength is the optional initial strength (non-negative) of a 3D camera \"shake\" clip; amplitudes scale with its square. It defaults to 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "seed": {
+          "description": "ShakeSeed selects the deterministic noise pattern of a 3D camera \"shake\" clip; 0 uses a fixed default seed.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709552000
         },
         "fov": {
           "description": "FOV is the optional vertical field of view in degrees, in (0, 180), for 3D camera clips (\"shot\", \"move\", \"orbit\", \"dolly\", \"useCamera\").",

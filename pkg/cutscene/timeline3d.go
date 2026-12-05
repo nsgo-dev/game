@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/anim3d"
+	"github.com/nsgo-dev/game/pkg/camera"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
@@ -1061,6 +1062,27 @@ func (p *TimelinePlayer) evalCamera3D(at time.Duration) scene3d.Camera {
 		}
 	}
 
+	// Shake clips layer over the resolved camera pose in a second pass so track order cannot replace them.
+	shakeScale := 1.0
+	if p.target.Director != nil {
+		shakeScale = p.target.Director.ImpulseScale()
+	}
+	for _, tr := range p.camTracks {
+		for i := range tr.Clips {
+			cl := &tr.Clips[i]
+			if cl.Action != ActionShake {
+				continue
+			}
+			start, dur := time.Duration(cl.Start), time.Duration(cl.Duration)
+			if at < start || at >= start+dur {
+				continue
+			}
+			pos, rot := sampleShake(cl, at-start, shakeScale)
+			cam.Pos = cam.Pos.Add(pos)
+			cam.Rot = cam.Rot.Mul(math3d.QuatFromEuler(rot.X, rot.Y, rot.Z)).Norm()
+		}
+	}
+
 	blendOut := time.Duration(p.c.BlendOut)
 	if blendOut > 0 && at > p.length-blendOut {
 		alpha := float32(float64(at-(p.length-blendOut)) / float64(blendOut))
@@ -1081,6 +1103,31 @@ func (p *TimelinePlayer) evalCamera3D(at time.Duration) scene3d.Camera {
 	}
 	cam.Rot = cam.Rot.Norm()
 	return cam
+}
+
+// sampleShake returns the world-space position offset and the local pitch, yaw and roll offset (radians) of shake clip cl at local time into the clip. Strength decays linearly with decay per second, and the clip's easing fades the shake out over its duration (1 - easing(u)), so the offset reaches zero at the clip's end. scale multiplies the amplitude, for example a Director's reduced-motion impulse scale.
+func sampleShake(cl *Clip, local time.Duration, scale float64) (pos, rot math3d.Vec3) {
+	profile := camera.DefaultImpulseProfile()
+	if cl.ShakePosAmplitude != nil {
+		profile.PositionAmplitude = vec3FromArr(*cl.ShakePosAmplitude)
+	}
+	if cl.ShakeRotAmplitude != nil {
+		a := *cl.ShakeRotAmplitude
+		profile.RotationAmplitude = math3d.Vec3{X: math3d.DegToRad(a[0]), Y: math3d.DegToRad(a[1]), Z: math3d.DegToRad(a[2])}
+	}
+	if cl.ShakeFrequency != nil {
+		profile.Frequency = *cl.ShakeFrequency
+	}
+	strength, decay := 1.0, float64(profile.Decay)
+	if cl.ShakeStrength != nil {
+		strength = float64(*cl.ShakeStrength)
+	}
+	if cl.ShakeDecay != nil {
+		decay = float64(*cl.ShakeDecay)
+	}
+	sec := local.Seconds()
+	envelope := 1 - cl.Easing.At(float64(local)/float64(time.Duration(cl.Duration)))
+	return camera.SampleImpulse(profile, cl.ShakeSeed, sec, strength-decay*sec, scale*envelope)
 }
 
 func (p *TimelinePlayer) reset3D() {
