@@ -50,8 +50,54 @@ layers:
 | `visibilityRange` | Version 4. Distance culling and optional screen-door fade (`begin`, `end`, `beginMargin`, `endMargin`, `fade`: `disabled` / `self` / `dependencies`). |
 | `skipOcclusion` | Version 4. When `true`, exempts the object from CPU software occlusion culling. |
 | `extraCullMargin` | Version 4. Expands the world-space AABB by this distance for frustum and occlusion culling (for example, displaced or animated bounds). |
+| `fur` | Version 2, with `mesh` or `model`. Static strands scattered over the object's surface; see [Fur](#fur). The scene format records it; `Build` does not create strands from it yet. |
 
 An override (`overrides`) can replace each of these fields on an object of an instanced or inherited scene. The merged object must still follow the rules above, so an override that turns a primitive into a model or grid map writes `mesh: ""` beside its `model` or `gridMap`, and one that keeps a `modelNode` or `modelMesh` while it changes `model` needs that part in the new model. `scene.v2.json` describes them for editors and AI tools ([schemas](schemas.md)).
+
+### Fur
+
+`fur` scatters static fur, hair or grass-like strands over the object's `mesh` or `model`. The scatter is seeded, so the same file always gives the same strands. The scene format parses, validates, overrides and merges it; `Build` does not create strands from it yet (#3271), so a scene with `fur` loads without error and draws only the object.
+
+```yaml
+version: 2
+name: FurBall
+layers:
+  - name: level
+    objects:
+      - id: floor
+        scaleX: 6
+        scaleZ: 6
+        mesh: plane
+      - id: ball
+        "y": 0.6
+        mesh: sphere
+        fur:
+          count: 20000
+          seed: 7
+          length: 0.12
+          lengthVariation: 0.3
+          rootWidth: 0.004
+          tipWidth: 0
+          rootColor: "#3b2a1a"
+          tipColor: "#c8a070"
+          segments: 4
+          droop: 0.3
+```
+
+| Field | Meaning |
+| --- | --- |
+| `count` | Required. How many strands to scatter, from 1 to 200000. |
+| `seed` | The seed of the scatter, an unsigned 64-bit integer; 0 when omitted. |
+| `length` | Required. A strand's length in meters, greater than 0. |
+| `lengthVariation` | From 0 to 1: the largest fraction by which a strand is randomly shortened. |
+| `rootWidth` | A strand's width at its root in meters, 0 or more. |
+| `tipWidth` | A strand's width at its tip in meters, 0 or more; 0, a pointed tip, when omitted. |
+| `rootColor`, `tipColor` | sRGB colors, `#rrggbb` or `#rrggbbaa`, at the root and at the tip; the color is interpolated linearly along the strand. |
+| `segments` | How many segments make up a strand, from 1 to 16; 4 when omitted. |
+| `droop` | From 0 to 1: bends each strand toward the object's local −Y as a parabola along its length. |
+| `normalJitter` | From 0 to 1: tilts each strand randomly away from the surface normal. |
+
+Validation refuses `fur` in a version 1 scene, on an object without `mesh` or `model`, with an unknown field, or with a value outside these ranges, and the returned `sceneformat.FieldError` carries the path to the field, such as `layers`, `0`, `objects`, `1`, `fur`, `count`. An override replaces an object's `fur` whole.
 
 ## LOD levels and occluders (#904)
 

@@ -50,8 +50,54 @@ layers:
 | `visibilityRange` | 版本 4。按距离剔除及可选的屏幕门抖动淡出（`begin`、`end`、`beginMargin`、`endMargin`、`fade`：`disabled` / `self` / `dependencies`）。 |
 | `skipOcclusion` | 版本 4。设为 `true` 时豁免 CPU 软件遮挡剔除。 |
 | `extraCullMargin` | 版本 4。按该距离向外扩展世界空间 AABB 进行视锥与遮挡剔除（例如顶点偏移或骨骼动画包围盒）。 |
+| `fur` | 版本 2，需要 `mesh` 或 `model`。散布在对象表面上的静态毛发；见[毛发](#毛发)。场景格式会记录它，但 `Build` 目前还不会据此生成毛发。 |
 
 覆盖项（`overrides`）可以在被实例化或被继承的场景的对象上替换上面每个字段。合并后的对象仍要遵守上面的规则，所以把基本形体换成模型或网格地图的覆盖项要在 `model` 或 `gridMap` 旁边写上 `mesh: ""`；只改 `model` 而保留 `modelNode` 或 `modelMesh` 的覆盖项，新模型里也要有那个部分。`scene.v2.json` 为编辑器和 AI 工具描述了这些字段（[schemas](schemas.md)）。
+
+### 毛发
+
+`fur` 在对象的 `mesh` 或 `model` 表面散布静态的毛发、头发或草状细丝。散布由种子决定，同一个文件总是得到同样的毛发。场景格式会解析、校验、覆盖和合并它；`Build` 目前还不会据此生成毛发（#3271），所以带 `fur` 的场景可以正常加载，但只画出对象本身。
+
+```yaml
+version: 2
+name: FurBall
+layers:
+  - name: level
+    objects:
+      - id: floor
+        scaleX: 6
+        scaleZ: 6
+        mesh: plane
+      - id: ball
+        "y": 0.6
+        mesh: sphere
+        fur:
+          count: 20000
+          seed: 7
+          length: 0.12
+          lengthVariation: 0.3
+          rootWidth: 0.004
+          tipWidth: 0
+          rootColor: "#3b2a1a"
+          tipColor: "#c8a070"
+          segments: 4
+          droop: 0.3
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `count` | 必填。散布的毛发数量，1 到 200000。 |
+| `seed` | 散布的种子，无符号 64 位整数；省略时为 0。 |
+| `length` | 必填。每根毛发的长度（米），大于 0。 |
+| `lengthVariation` | 0 到 1：每根毛发被随机缩短的最大比例。 |
+| `rootWidth` | 毛发根部的宽度（米），不小于 0。 |
+| `tipWidth` | 毛发尖端的宽度（米），不小于 0；省略时为 0，即尖头。 |
+| `rootColor`、`tipColor` | 根部和尖端的 sRGB 颜色，`#rrggbb` 或 `#rrggbbaa`；沿毛发线性插值。 |
+| `segments` | 每根毛发的分段数，1 到 16；省略时为 4。 |
+| `droop` | 0 到 1：让每根毛发沿长度以抛物线向对象局部 −Y 方向弯曲。 |
+| `normalJitter` | 0 到 1：让每根毛发随机偏离表面法线。 |
+
+在版本 1 场景中、在没有 `mesh` 或 `model` 的对象上、带有未知字段或取值超出上述范围的 `fur` 都会被校验拒绝，返回的 `sceneformat.FieldError` 带有字段路径，例如 `layers`、`0`、`objects`、`1`、`fur`、`count`。覆盖项会整体替换对象的 `fur`。
 
 ## LOD 级别与遮挡体（#904）
 

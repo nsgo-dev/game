@@ -585,7 +585,7 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 		t.Errorf("ObjectOverride has %d fields, want %d", len(overrideKeys), ot.NumField()-len(notOverridable))
 	}
 
-	// Setting every override field changes every overridable field of a zero object. The 3D look fields exclude each other (a primitive, a model narrowed to a node or to a mesh, or a grid map), so each variant sets one valid combination of them, and together they set them all. CSG excludes the others too, so only the variant whose look names csg sets it.
+	// Setting every override field changes every overridable field of a zero object. The 3D look fields exclude each other (a primitive, a model narrowed to a node or to a mesh, or a grid map), so each variant sets one valid combination of them, and together they set them all. CSG excludes the others too, so only the variant whose look names csg sets it. Fur needs mesh or model, so only the variants that name one set it.
 	variants := []map[string]string{
 		{"mesh": "box", "model": "", "modelNode": "", "modelMesh": "", "gridMap": "", "terrain": "", "grid": ""},
 		{"mesh": "", "model": "m.glb", "modelNode": "n", "modelMesh": "", "gridMap": "", "terrain": "", "grid": ""},
@@ -660,6 +660,11 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 						e.Set(reflect.ValueOf(sceneformat.FogVolumeDoc{Shape: sceneformat.FogVolumeBox, Density: sceneformat.Float32(0.3), Color: "#9aa", Emission: "#000", HeightFalloff: 0.5, EdgeFade: 0.2}))
 					case reflect.TypeFor[sceneformat.DecalDoc]():
 						e.Set(reflect.ValueOf(sceneformat.DecalDoc{Texture: "fx/decal.png", Size: [3]float32{1, 1, 1}}))
+					case reflect.TypeFor[sceneformat.FurDoc]():
+						if look["mesh"] == "" && look["model"] == "" {
+							continue
+						}
+						e.Set(reflect.ValueOf(sceneformat.FurDoc{Count: 3, Length: 0.1}))
 					case reflect.TypeFor[sceneformat.Particles3DRef]():
 						e.Set(reflect.ValueOf(sceneformat.Particles3DRef{File: "fx/smoke.particles3d.yaml"}))
 					case reflect.TypeFor[sceneformat.Label3DDoc]():
