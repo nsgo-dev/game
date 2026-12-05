@@ -41,6 +41,8 @@ const (
 	burstTime = 450 * time.Millisecond
 	// previewDots is the most dots the trajectory preview draws.
 	previewDots = 26
+	// wakeSteps is how many steps the loop keeps stepping after input before it may idle, so each press and release that follows reaches a step of its own rather than waiting a frame for the loop to wake.
+	wakeSteps = 60
 )
 
 // screen is which of the game's two screens shows.
@@ -83,6 +85,9 @@ type toppleGame struct {
 	store    *progressStore
 	progress Progress
 	text     func(key string, args ...l10n.Arg) string
+	loop     *game.Loop
+	// awake counts down the steps left before the loop may idle after the last input.
+	awake int
 
 	level int
 	sim   *Sim
@@ -152,17 +157,48 @@ func newToppleGame(cx *core.Scope) *toppleGame {
 	g.saveNotice.Set(progressNotice(err, true))
 	g.cursor.Set(g.firstUnwon())
 
+	// The loop steps only while something moves or a key is held, and input wakes it, so a resting stage, the result and the level select neither redraw nor keep a phone's screen awake.
+	g.loop = &game.Loop{
+		Rate:     g.tuning.World.StepRate,
+		OnDemand: true,
+		Idle:     g.idle,
+		Update:   g.update,
+		Draw:     func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
+	}
+	g.actions.Wake = g.wake
 	Project.BindInput(g.actions)
 	g.actions.WatchKeys(cx)
 	g.actions.WatchGamepads(cx)
-
-	loop := &game.Loop{
-		Rate:   g.tuning.World.StepRate,
-		Update: g.update,
-		Draw:   func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) },
-	}
-	loop.Run(cx)
+	g.loop.Run(cx)
 	return g
+}
+
+// wake steps the loop on the next frame and keeps it stepping for wakeSteps, after input or a change made outside a step.
+func (g *toppleGame) wake() {
+	g.awake = wakeSteps
+	g.loop.MarkDirty()
+}
+
+// idle reports whether nothing needs a step: no input came for wakeSteps, and the level select shows, or a level whose stage rests with no drag, launch, effect or held aim key under way and its result, if it ends, already showing.
+func (g *toppleGame) idle() bool {
+	if g.awake > 0 {
+		return false
+	}
+	if g.screen.GetUntracked() == screenLevels {
+		return true
+	}
+	if g.sim == nil || !g.sim.Resting() || g.dragging || g.pendingLaunch || g.tweens.Len() > 0 || len(g.bursts) > 0 {
+		return false
+	}
+	if g.ended && g.endSteps < resultDelay {
+		return false
+	}
+	for _, k := range g.keys {
+		if k.held > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // defaultAim is the aim a level starts with.
@@ -180,6 +216,7 @@ func (g *toppleGame) firstUnwon() int {
 
 // update is one fixed step: read the input, act on it, step the world and advance the effects.
 func (g *toppleGame) update(dt time.Duration) {
+	g.awake = max(g.awake-1, 0)
 	g.actions.Step()
 	switch g.screen.Get() {
 	case screenLevels:
@@ -380,6 +417,7 @@ func (g *toppleGame) startLevel(i int) {
 	g.actions.Reset()
 	g.syncHUD()
 	g.screen.Set(screenPlay)
+	g.wake()
 }
 
 // restart plays the current level again from its start.
@@ -401,6 +439,7 @@ func (g *toppleGame) showLevels() {
 	g.cursor.Set(g.level)
 	g.actions.Reset()
 	g.screen.Set(screenLevels)
+	g.wake()
 }
 
 // syncHUD updates what the native controls show from the level, when it changed.
@@ -431,6 +470,7 @@ func (g *toppleGame) onTouch(ev core.TouchEvent) {
 	if g.screen.GetUntracked() != screenPlay || g.sim == nil {
 		return
 	}
+	g.wake()
 	for _, t := range ev.Touches {
 		if !t.Changed {
 			continue

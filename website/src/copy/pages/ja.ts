@@ -79,9 +79,9 @@ export const jaPages: PagesCopy = {
       },
       {
         "tag": "TEMPLATES & AI",
-        "title": "16 種のテンプレートと MCP ツール",
+        "title": "23 種のテンプレートと MCP ツール",
         "body": "game new -template でプラットフォーマー、RPG、ローグライク、3D アクション、FPS、レースを即作成。MCP と Agent Skills で実行中シーンも検査できます。",
-        "link": "全 16 テンプレートを見る"
+        "link": "全 23 テンプレートを見る"
       }
     ],
     "packagesTitle": "{n} のパッケージ、必要な分だけ。",

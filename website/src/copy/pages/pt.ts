@@ -79,9 +79,9 @@ export const ptPages: PagesCopy = {
       },
       {
         "tag": "MODELOS E IA",
-        "title": "16 modelos iniciais e ferramentas MCP",
+        "title": "23 modelos iniciais e ferramentas MCP",
         "body": "Crie jogos de plataforma, RPG, roguelike, ação 3D, FPS ou corrida com game new -template e inspecione cenas em execução via MCP e Agent Skills.",
-        "link": "Ver todos os 16 modelos"
+        "link": "Ver todos os 23 modelos"
       }
     ],
     "packagesTitle": "{n} pacotes. Importe só o que precisar.",

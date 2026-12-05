@@ -1,6 +1,6 @@
 # 2D 刚体与关节架构说明
 
-本文档记录 `github.com/nsgo-dev/game/pkg/physics` 中 2D 刚体动力学的架构决策（[#320](https://github.com/nsgo-dev/game/issues/320)、[#321](https://github.com/nsgo-dev/game/issues/321)、[#322](https://github.com/nsgo-dev/game/issues/322)、[#804](https://github.com/nsgo-dev/game/issues/804)、[#805](https://github.com/nsgo-dev/game/issues/805)、[#1710](https://github.com/nsgo-dev/game/issues/1710)、[#1714](https://github.com/nsgo-dev/game/issues/1714)）。
+本文档记录 `github.com/nsgo-dev/game/pkg/physics` 中 2D 刚体动力学的架构决策（[#320](https://github.com/nsgo-dev/game/issues/320)、[#321](https://github.com/nsgo-dev/game/issues/321)、[#322](https://github.com/nsgo-dev/game/issues/322)、[#804](https://github.com/nsgo-dev/game/issues/804)、[#805](https://github.com/nsgo-dev/game/issues/805)、[#1710](https://github.com/nsgo-dev/game/issues/1710)、[#1714](https://github.com/nsgo-dev/game/issues/1714)）。[physics2d 模板](template-physics2d.md)是基于它的完整物理解谜游戏。
 
 ## 决策
 

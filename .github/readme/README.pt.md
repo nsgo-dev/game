@@ -53,7 +53,7 @@ O jogo desenha em uma única view do NSGo (`Canvas`, buffer de pixels, shader ou
 - **Editor visual de cenas 2D e 3D**: rode `go tool game editor` para ter viewport ao vivo, hierarquia de cena, inspetor, gizmos de transformação, navegador de assets e uma API de plugins em Go ([Guia do editor](../../docs/en/editor.md)).
 - **Tudo em YAML de texto puro**: cenas, prefabs, materiais, animações, tabelas de dados, padrões de projéteis, missões, mapas de entrada e configurações do projeto são YAML versionado e validado por schema, fácil de revisar no Git e de editar tanto por pessoas quanto por agentes de IA ([Formatos de arquivo](../../docs/en/formats.md)).
 - **Feito para agentes de código com IA**: inclui `llms.txt` / `llms-full.txt`, JSON Schemas, inspeção de cenas em tempo de execução via [`game/mcp`](../../docs/en/mcp.md), diffs determinísticos com [`statedump`](../../docs/en/statedump.md) e uma [Agent Skill](../../docs/en/agent-skill.md) instalável.
-- **141 pacotes modulares e 16 templates iniciais**: de sprites, tilemaps e física de corpos rígidos a renderização PBR de glTF, servidores dedicados e placares de líderes auto-hospedados; todo pacote é documentado e marcado como `stable` ou `experimental` ([Estabilidade da API](../../docs/en/stability.md)).
+- **141 pacotes modulares e 23 templates iniciais**: de sprites, tilemaps e física de corpos rígidos a renderização PBR de glTF, servidores dedicados e placares de líderes auto-hospedados; todo pacote é documentado e marcado como `stable` ou `experimental` ([Estabilidade da API](../../docs/en/stability.md)).
 
 ## Início rápido
 
@@ -160,7 +160,7 @@ game/
 │  ├─ online/           serviços online e netplay
 │  ├─ tooling/          ferramentas de build e de desenvolvimento que um build de release não linka
 │  └─ editor/           o editor de cenas (theme/, keychain/, editorcmd/, editormcp/, internal/<feature>/)
-├─ template/            16 templates iniciais em módulos Go para game new / nsgo init
+├─ template/            23 templates iniciais em módulos Go para game new / nsgo init
 ├─ examples/            jogos de exemplo jogáveis, o servidor dedicado, exemplos de visual novel e o tutorial de 9 capítulos
 ├─ library/             índice da biblioteca compartilhada de assets, plugins e templates
 ├─ skills/              pacote de Agent Skills (bunx skills add nsgo-dev/game)

@@ -79,9 +79,9 @@ export const enPages = {
       },
       {
         "tag": "TEMPLATES & AI",
-        "title": "16 starter templates & MCP tools",
+        "title": "23 starter templates & MCP tools",
         "body": "Scaffold platformers, RPGs, roguelikes, 3D action, FPS or racing games with game new -template, and inspect live scenes via MCP and Agent Skills.",
-        "link": "See all 16 templates"
+        "link": "See all 23 templates"
       }
     ],
     "packagesTitle": "{n} packages. Import only what you need.",

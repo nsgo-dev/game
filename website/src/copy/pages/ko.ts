@@ -79,9 +79,9 @@ export const koPages: PagesCopy = {
       },
       {
         "tag": "TEMPLATES & AI",
-        "title": "16개 스타터 템플릿과 MCP 도구",
+        "title": "23개 스타터 템플릿과 MCP 도구",
         "body": "game new -template로 플랫포머, RPG, 로그라이크, 3D 액션, FPS, 레이싱 프로젝트를 만들고 MCP와 Agent Skills로 실행 중인 씬을 검사하세요.",
-        "link": "16개 템플릿 모두 보기"
+        "link": "23개 템플릿 모두 보기"
       }
     ],
     "packagesTitle": "{n}개 패키지, 필요한 것만.",

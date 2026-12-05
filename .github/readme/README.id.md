@@ -53,7 +53,7 @@ Game Anda digambar ke dalam satu view NSGo (`Canvas`, pixel buffer, shader, atau
 - **Editor scene 2D & 3D visual**: Jalankan `go tool game editor` untuk mendapatkan viewport langsung, hierarki scene, inspector, gizmo transformasi, browser aset, dan API plugin Go ([Panduan Editor](../../docs/en/editor.md)).
 - **Semuanya YAML teks biasa**: Scene, prefab, material, animasi, tabel data, pola peluru, quest, input map, dan pengaturan proyek berupa YAML yang berversi dan divalidasi dengan schema, rapi untuk direview di Git dan mudah diedit oleh manusia maupun AI agent ([Format File](../../docs/en/formats.md)).
 - **Dirancang untuk AI coding agent**: Menyertakan `llms.txt` / `llms-full.txt`, JSON Schema, inspeksi scene saat runtime melalui [`game/mcp`](../../docs/en/mcp.md), diff [`statedump`](../../docs/en/statedump.md) yang deterministik, dan [Agent Skill](../../docs/en/agent-skill.md) yang dapat dipasang.
-- **141 package modular & 16 template awal**: Dari sprite, tilemap, dan fisika rigid body hingga rendering glTF PBR, dedicated server, dan leaderboard self-hosted, setiap package terdokumentasi dan ditandai `stable` atau `experimental` ([Stabilitas API](../../docs/en/stability.md)).
+- **141 package modular & 23 template awal**: Dari sprite, tilemap, dan fisika rigid body hingga rendering glTF PBR, dedicated server, dan leaderboard self-hosted, setiap package terdokumentasi dan ditandai `stable` atau `experimental` ([Stabilitas API](../../docs/en/stability.md)).
 
 ## Mulai Cepat
 
@@ -160,7 +160,7 @@ game/
 │  ├─ online/           layanan online dan netplay
 │  ├─ tooling/          tooling build dan saat pengembangan yang tidak di-link ke build rilis
 │  └─ editor/           editor scene (theme/, keychain/, editorcmd/, editormcp/, internal/<feature>/)
-├─ template/            16 template awal berupa Go module untuk game new / nsgo init
+├─ template/            23 template awal berupa Go module untuk game new / nsgo init
 ├─ examples/            game contoh yang bisa dimainkan, contoh dedicated server dan visual novel, serta tutorial 9 bab
 ├─ library/             indeks library aset, plugin, dan template bersama
 ├─ skills/              package Agent Skills (bunx skills add nsgo-dev/game)

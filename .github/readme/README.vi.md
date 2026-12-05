@@ -53,7 +53,7 @@ Game của bạn vẽ vào một view NSGo (`Canvas`, pixel buffer, shader hoặ
 - **Trình chỉnh sửa scene 2D & 3D trực quan**: Chạy `go tool game editor` để có viewport trực tiếp, cây phân cấp scene, inspector, gizmo biến đổi, trình duyệt asset và API plugin bằng Go ([Hướng dẫn Editor](../../docs/en/editor.md)).
 - **Mọi thứ đều là YAML văn bản thuần**: Scene, prefab, material, animation, bảng dữ liệu, mẫu đạn, nhiệm vụ, input map và cài đặt dự án đều là YAML có phiên bản và được kiểm tra theo schema, dễ review trên Git và dễ chỉnh sửa cho cả con người lẫn AI agent ([Định dạng tệp](../../docs/en/formats.md)).
 - **Thiết kế cho AI coding agent**: Đi kèm `llms.txt` / `llms-full.txt`, JSON Schema, kiểm tra scene lúc chạy qua [`game/mcp`](../../docs/en/mcp.md), diff [`statedump`](../../docs/en/statedump.md) tất định và một [Agent Skill](../../docs/en/agent-skill.md) có thể cài đặt.
-- **141 package mô-đun & 16 template khởi đầu**: Từ sprite, tilemap và vật lý vật rắn đến render glTF PBR, dedicated server và bảng xếp hạng tự host, mọi package đều có tài liệu và được đánh dấu `stable` hoặc `experimental` ([Độ ổn định API](../../docs/en/stability.md)).
+- **141 package mô-đun & 23 template khởi đầu**: Từ sprite, tilemap và vật lý vật rắn đến render glTF PBR, dedicated server và bảng xếp hạng tự host, mọi package đều có tài liệu và được đánh dấu `stable` hoặc `experimental` ([Độ ổn định API](../../docs/en/stability.md)).
 
 ## Bắt đầu nhanh
 
@@ -160,7 +160,7 @@ game/
 │  ├─ online/           dịch vụ trực tuyến và netplay
 │  ├─ tooling/          công cụ build và lúc phát triển, không được link vào bản release
 │  └─ editor/           trình chỉnh sửa scene (theme/, keychain/, editorcmd/, editormcp/, internal/<feature>/)
-├─ template/            16 template khởi đầu dạng Go module cho game new / nsgo init
+├─ template/            23 template khởi đầu dạng Go module cho game new / nsgo init
 ├─ examples/            game mẫu chơi được, mẫu dedicated server và visual novel, cùng hướng dẫn 9 chương
 ├─ library/             chỉ mục thư viện asset, plugin và template dùng chung
 ├─ skills/              package Agent Skills (bunx skills add nsgo-dev/game)

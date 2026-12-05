@@ -40,8 +40,19 @@ func TestEveryShotOfTheBotsWinsSettles(t *testing.T) {
 	for i := range Levels.Levels {
 		l := &Levels.Levels[i]
 		aims := solveLevel(t, i)
-		if n := settleAfterLaunches(i, aims); n >= Physics.World.SettleSteps {
+		if n := settleAfterLaunches(i, aims); n > Physics.World.SettleSteps {
 			t.Errorf("%s: a launch of %v took %d steps to rest, the most allowed being %d", l.ID, aims, n, Physics.World.SettleSteps)
+		}
+	}
+}
+
+// TestLaunchDirsMatchTheAngles checks the table of launch directions against math.Sincos, to the last bits it may round differently.
+func TestLaunchDirsMatchTheAngles(t *testing.T) {
+	for i, d := range launchDirs {
+		angle := minAngle + i
+		sin, cos := math.Sincos(float64(angle) * math.Pi / 180)
+		if math.Abs(d[0]-cos) > 1e-15 || math.Abs(d[1]-sin) > 1e-15 {
+			t.Errorf("%d degrees: the table holds cos %v and sin %v, want %v and %v", angle, d[0], d[1], cos, sin)
 		}
 	}
 }
@@ -136,6 +147,46 @@ func TestFullPowerShotDoesNotTunnel(t *testing.T) {
 		}
 		if s.TargetsLeft != 1 {
 			t.Fatalf("at %v px a substep, the target behind the wall was cleared", math.Round(perSubstep))
+		}
+	}
+}
+
+// TestFullPowerShotDoesNotTunnelAPlank launches at full power, with the launch speed raised eightfold, at a thin stone plank standing free on the ground, which a bullet is swept against apart from static bodies, and checks that the projectile first strikes it before passing its far edge.
+func TestFullPowerShotDoesNotTunnelAPlank(t *testing.T) {
+	const plankX, halfWidth = 600, 2
+	l := &Level{
+		ID: "plank", Name: "Plank", Pack: "test", Launches: 1, Stars: Stars{Three: 1, Two: 1},
+		Bodies: []Body{
+			{Shape: shapeBox, At: []int{plankX, 720}, Size: []int{2 * halfWidth, 200}, Material: "stone"},
+			{Shape: shapeBall, At: []int{900, 798}, Size: []int{44, 44}, Material: "target", Target: true},
+		},
+	}
+	for _, speedUp := range []float64{1, 8} {
+		tt := *Physics
+		tt.Slingshot.LaunchSpeed *= speedUp
+		perSubstep := tt.Slingshot.LaunchSpeed / float64(tt.World.StepRate*tt.World.Substeps)
+		s := NewSim(l, &tt)
+		if !s.Resting() {
+			t.Fatal("the plank does not stand at rest")
+		}
+		if !s.Launch(Aim{Angle: 0, Power: maxPower}) {
+			t.Fatal("the launch did not go")
+		}
+		for range Physics.World.SettleSteps {
+			s.Step()
+			if s.struck {
+				break
+			}
+			b := s.Projectile()
+			if b == nil {
+				t.Fatalf("at %v px a substep, the projectile left the stage before striking anything", math.Round(perSubstep))
+			}
+			if b.X > plankX+halfWidth {
+				t.Fatalf("at %v px a substep, the projectile passed the plank to x %.1f before striking anything", math.Round(perSubstep), b.X)
+			}
+		}
+		if !s.struck {
+			t.Fatalf("at %v px a substep, the projectile never struck the plank", math.Round(perSubstep))
 		}
 	}
 }

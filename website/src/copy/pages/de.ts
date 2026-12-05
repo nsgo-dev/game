@@ -79,9 +79,9 @@ export const dePages: PagesCopy = {
       },
       {
         "tag": "VORLAGEN & KI",
-        "title": "16 Starter-Vorlagen & MCP-Tools",
+        "title": "23 Starter-Vorlagen & MCP-Tools",
         "body": "Erstelle Plattformer, RPGs, Roguelikes, 3D-Action, FPS oder Rennspiele mit game new -template und inspiziere laufende Szenen per MCP und Agent Skills.",
-        "link": "Alle 16 Vorlagen ansehen"
+        "link": "Alle 23 Vorlagen ansehen"
       }
     ],
     "packagesTitle": "{n} Pakete. Importiere nur, was du brauchst.",

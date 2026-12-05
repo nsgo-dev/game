@@ -117,6 +117,7 @@ Scaffold a working, tested game in any of 18 genres with `go run github.com/nsgo
 | `idle` | Generators, upgrades, big numbers, offline progress & prestige | `visualnovel` | Branching Yarn Spinner visual novel with backlog, saves & EN/中文 |
 | `coop2d` | Networked co-op rooms: room codes, invite links, an authoritative tick over WebSocket, an arena with a shared objective, rejoin after a reload, revive in reach & respawn, and a dedicated server mode | | |
 | `survivors2d` | Survivors-like with a 10-minute horde, auto-firing weapons, evolutions & a 1500-enemy benchmark | | |
+| `physics2d` | Slingshot physics puzzle: breakable wood, stone & glass stacks, snapping ropes & hinges, 12 YAML levels with stars | | |
 
 ## Playable Examples
 

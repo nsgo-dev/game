@@ -10,7 +10,7 @@ It demonstrates:
 - Breaking by impact through `ContactEvent.ApproachSpeed` against each material's break speed, and snapped joints through `JointBreakEvents`.
 - A dotted trajectory preview computed with the world's own gravity and substeps.
 - The world's materials and tuning in `physics.yaml` and twelve levels in two packs in `levels.yaml`, both read strictly (unknown fields refused) and kept in the canonical form their encoders write.
-- A fixed-step `game.Loop` that reads `input.Actions`, bound from the input map in `game.yaml`, with `tween` effects for the score and the stars.
+- A fixed-step `game.Loop` that reads `input.Actions`, bound from the input map in `game.yaml`, with `tween` effects for the score and the stars. It runs `OnDemand` and idles while the stage rests and no input comes, so a phone's screen may sleep.
 - Progress saved with `save.Store` in the app's storage on every platform.
 - Native NSGo controls (`core.Text` and `base.Button`) for the level select, the counters, the buttons and the result, over a stage drawn on a `core.Canvas` with no image files.
 - Headless tests that play levels through `nsgotest` to a win and to a loss with touch, the mouse, a game controller and the keyboard, a replay that steps to the same world checksum twice, and a playtest bot that checks every level can be won within its launches.
@@ -20,7 +20,7 @@ It demonstrates:
 | | Keyboard | Game controller | Touch and mouse |
 | --- | --- | --- | --- |
 | Aim higher or lower | Up and Down, or W and S | D-pad or left stick up and down | Drag the pouch back and down or up |
-| Less or more power | Left and Right, or A and D | D-pad or left stick left and right | Drag the pouch further or nearer |
+| Less or more power | Left and Right, or A and D | D-pad or left stick left and right | Drag the pouch nearer or further |
 | Launch | Enter or Space | South | Let go of the pouch |
 | Restart | R | North | Restart |
 | Confirm (play the highlighted level, next level, retry) | Enter or Space | South | The level's button, Next, Retry |
@@ -99,7 +99,7 @@ GOFLAGS=-tags=release go tool nsgo build -target ios,android_arm64
 
 Each level in `levels.yaml` has an `id`, which the save file keys its stars by, so keep it when renaming or moving the level; a `name`; the `pack` it belongs to, one of `packs`; the `launches` allowed; `stars`, the most launches that earn three (`three`) and two (`two`) stars; its `bodies`; and its `joints`, if any.
 
-A body has a `shape`, `box`, `wedge` (a triangle pointing up) or `ball`; `at`, its center as `[x, y]`; `size`, `[width, height]` (a ball's both its diameter); an optional `angle` in degrees; its `material`; `target: true` for a target; `fixed: true` for a body that never moves, such as a hook to hang a rope from; and an `id` when a joint names it.
+A body has a `shape`, `box`, `wedge` (a triangle pointing up) or `ball`; `at`, its center as `[x, y]`; `size`, `[width, height]` (a ball's both its diameter); an optional `angle` in degrees; its `material`; `target: true` for a target, which must be a ball; `fixed: true` for a body that never moves, such as a hook to hang a rope from; and an `id` when a joint names it.
 
 A joint has a `kind`, `distance` (a rope that keeps its two anchors apart) or `revolute` (a hinge); `a` and `b`, the bodies it ties; `at`, the anchor on `a` or the hinge's pivot; `to`, a rope's anchor on `b`; and `breakForce`, the force that snaps it (0 for never). Set a break force well above what the joint holds at rest, which `TestLevelsSettleUntouched` checks by settling every level and failing if anything breaks.
 

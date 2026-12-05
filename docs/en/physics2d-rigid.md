@@ -1,6 +1,6 @@
 # 2D Rigid Bodies & Joints Architecture
 
-This document records the design decision for 2D rigid-body dynamics in `github.com/nsgo-dev/game/pkg/physics` ([#320](https://github.com/nsgo-dev/game/issues/320), [#321](https://github.com/nsgo-dev/game/issues/321), [#322](https://github.com/nsgo-dev/game/issues/322), [#804](https://github.com/nsgo-dev/game/issues/804), [#805](https://github.com/nsgo-dev/game/issues/805), [#1710](https://github.com/nsgo-dev/game/issues/1710), [#1714](https://github.com/nsgo-dev/game/issues/1714)).
+This document records the design decision for 2D rigid-body dynamics in `github.com/nsgo-dev/game/pkg/physics` ([#320](https://github.com/nsgo-dev/game/issues/320), [#321](https://github.com/nsgo-dev/game/issues/321), [#322](https://github.com/nsgo-dev/game/issues/322), [#804](https://github.com/nsgo-dev/game/issues/804), [#805](https://github.com/nsgo-dev/game/issues/805), [#1710](https://github.com/nsgo-dev/game/issues/1710), [#1714](https://github.com/nsgo-dev/game/issues/1714)). The [physics2d template](template-physics2d.md) is a complete physics puzzle built on it.
 
 ## Decision
 

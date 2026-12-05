@@ -53,7 +53,7 @@ Oyununuz tek bir NSGo görünümüne (`Canvas`, piksel arabelleği, shader veya 
 - **Görsel 2D ve 3D sahne düzenleyicisi**: `go tool game editor` canlı görüntü alanı, sahne hiyerarşisi, denetçi, dönüşüm gizmoları, varlık tarayıcısı ve Go eklenti API'si sunan düzenleyiciyi açar ([Düzenleyici Kılavuzu](../../docs/en/editor.md)).
 - **Her şey düz metin YAML**: Sahneler, prefab'lar, malzemeler, animasyonlar, veri tabloları, mermi desenleri, görevler, giriş eşlemeleri ve proje ayarları sürümlü, şemayla doğrulanan YAML dosyalarıdır; Git'te incelemesi kolay, hem insanların hem de yapay zekâ ajanlarının düzenlemesi rahattır ([Dosya Biçimleri](../../docs/en/formats.md)).
 - **Yapay zekâ kodlama ajanları için tasarlandı**: `llms.txt` / `llms-full.txt`, JSON Şemaları, [`game/mcp`](../../docs/en/mcp.md) üzerinden çalışma zamanında sahne incelemesi, deterministik [`statedump`](../../docs/en/statedump.md) farkları ve kurulabilir bir [Agent Skill](../../docs/en/agent-skill.md) ile gelir.
-- **141 modüler paket ve 16 başlangıç şablonu**: Sprite'lar, karo haritaları ve katı cisim fiziğinden glTF PBR işlemeye, özel sunuculara ve kendi sunucunuzda barındırılan liderlik tablolarına kadar; her paket belgelenmiş ve `stable` ya da `experimental` olarak işaretlenmiştir ([API Kararlılığı](../../docs/en/stability.md)).
+- **141 modüler paket ve 23 başlangıç şablonu**: Sprite'lar, karo haritaları ve katı cisim fiziğinden glTF PBR işlemeye, özel sunuculara ve kendi sunucunuzda barındırılan liderlik tablolarına kadar; her paket belgelenmiş ve `stable` ya da `experimental` olarak işaretlenmiştir ([API Kararlılığı](../../docs/en/stability.md)).
 
 ## Hızlı Başlangıç
 
@@ -160,7 +160,7 @@ game/
 │  ├─ online/           çevrim içi servisler ve netplay
 │  ├─ tooling/          sürüm derlemesine bağlanmayan derleme ve geliştirme araçları
 │  └─ editor/           sahne düzenleyicisi (theme/, keychain/, editorcmd/, editormcp/, internal/<feature>/)
-├─ template/            game new / nsgo init için Go modülü olarak 16 başlangıç şablonu
+├─ template/            game new / nsgo init için Go modülü olarak 23 başlangıç şablonu
 ├─ examples/            oynanabilir örnek oyunlar, özel sunucu ve görsel roman örnekleri ile 9 bölümlük eğitim
 ├─ library/             paylaşılan varlık, eklenti ve şablon kütüphanesi dizini
 ├─ skills/              Agent Skills paketi (bunx skills add nsgo-dev/game)

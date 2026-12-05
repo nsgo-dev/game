@@ -79,9 +79,9 @@ export const zhTwPages: PagesCopy = {
       },
       {
         "tag": "TEMPLATES & AI",
-        "title": "16 套入門範本與 MCP 工具",
+        "title": "23 套入門範本與 MCP 工具",
         "body": "使用 game new -template 一鍵建立平台跳躍、RPG、Roguelike、3D 動作、FPS 或賽車專案，並透過 MCP 與 Agent Skills 檢查執行中的場景。",
-        "link": "查看全部 16 套範本"
+        "link": "查看全部 23 套範本"
       }
     ],
     "packagesTitle": "{n} 個套件，按需匯入",

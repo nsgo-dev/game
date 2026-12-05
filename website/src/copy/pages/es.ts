@@ -79,9 +79,9 @@ export const esPages: PagesCopy = {
       },
       {
         "tag": "PLANTILLAS E IA",
-        "title": "16 plantillas iniciales y herramientas MCP",
+        "title": "23 plantillas iniciales y herramientas MCP",
         "body": "Genera plataformas, RPG, roguelikes, acción 3D, FPS o carreras con game new -template e inspecciona escenas en vivo con MCP y Agent Skills.",
-        "link": "Ver las 16 plantillas"
+        "link": "Ver las 23 plantillas"
       }
     ],
     "packagesTitle": "{n} paquetes. Importa solo lo que necesites.",

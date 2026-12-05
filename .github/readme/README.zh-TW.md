@@ -53,7 +53,7 @@
 - **視覺化 2D 與 3D 場景編輯器**：執行 `go tool game editor`，即可使用即時視埠、場景階層、屬性檢視器、變換操作器、資源瀏覽器和 Go 外掛 API（[編輯器指南](../../docs/zh/editor.md)）。
 - **一切皆為純文字 YAML**：場景、預製物件、材質、動畫、資料表、彈幕模式、任務、輸入對應和專案設定都是帶有版本號、經過 schema 驗證的 YAML，在 Git 中審查清楚，人和 AI 代理都容易編輯（[檔案格式](../../docs/zh/formats.md)）。
 - **為 AI 程式設計代理而設計**：附帶 `llms.txt` / `llms-full.txt`、JSON Schema、透過 [`game/mcp`](../../docs/zh/mcp.md) 進行的執行期場景檢視、具決定性的 [`statedump`](../../docs/zh/statedump.md) 差異比對，以及可安裝的[代理技能](../../docs/zh/agent-skill.md)。
-- **141 個模組化套件與 16 個入門範本**：從精靈圖、圖塊地圖、剛體物理到 glTF PBR 算繪、專用伺服器和自架排行榜，每個套件都有文件，並標示為 `stable` 或 `experimental`（[API 穩定性](../../docs/zh/stability.md)）。
+- **141 個模組化套件與 23 個入門範本**：從精靈圖、圖塊地圖、剛體物理到 glTF PBR 算繪、專用伺服器和自架排行榜，每個套件都有文件，並標示為 `stable` 或 `experimental`（[API 穩定性](../../docs/zh/stability.md)）。
 
 ## 快速開始
 
@@ -160,7 +160,7 @@ game/
 │  ├─ online/           線上服務與 netplay
 │  ├─ tooling/          正式版建置不會連結的建置與開發期工具
 │  └─ editor/           場景編輯器（theme/、keychain/、editorcmd/、editormcp/、internal/<feature>/）
-├─ template/            16 個 Go 模組形式的入門範本，供 game new / nsgo init 使用
+├─ template/            23 個 Go 模組形式的入門範本，供 game new / nsgo init 使用
 ├─ examples/            可遊玩的範例遊戲、專用伺服器與視覺小說範例，以及 9 章教學
 ├─ library/             共用的資源、外掛與範本庫索引
 ├─ skills/              Agent Skills 套件（bunx skills add nsgo-dev/game）

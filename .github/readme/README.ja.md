@@ -53,7 +53,7 @@
 - **ビジュアルな 2D・3D シーンエディタ**：`go tool game editor` を実行すると、ライブビューポート、シーン階層、インスペクタ、トランスフォームギズモ、アセットブラウザ、Go プラグイン API が使えます（[エディタガイド](../../docs/en/editor.md)）。
 - **すべてがプレーンテキストの YAML**：シーン、プレハブ、マテリアル、アニメーション、データテーブル、弾幕パターン、クエスト、入力マップ、プロジェクト設定は、バージョン付きでスキーマ検証される YAML です。Git でのレビューがしやすく、人間にも AI エージェントにも編集しやすい形式です（[ファイル形式](../../docs/en/formats.md)）。
 - **AI コーディングエージェント向けの設計**：`llms.txt` / `llms-full.txt`、JSON Schema、[`game/mcp`](../../docs/en/mcp.md) による実行時のシーン検査、決定的な [`statedump`](../../docs/en/statedump.md) の差分、インストール可能な [Agent Skill](../../docs/en/agent-skill.md) を同梱しています。
-- **141 のモジュール式パッケージと 16 のスターターテンプレート**：スプライト、タイルマップ、剛体物理から glTF PBR レンダリング、専用サーバー、セルフホストのリーダーボードまで、すべてのパッケージにドキュメントがあり、`stable` または `experimental` と明記されています（[API の安定性](../../docs/en/stability.md)）。
+- **141 のモジュール式パッケージと 23 のスターターテンプレート**：スプライト、タイルマップ、剛体物理から glTF PBR レンダリング、専用サーバー、セルフホストのリーダーボードまで、すべてのパッケージにドキュメントがあり、`stable` または `experimental` と明記されています（[API の安定性](../../docs/en/stability.md)）。
 
 ## クイックスタート
 
@@ -160,7 +160,7 @@ game/
 │  ├─ online/           オンラインサービスと netplay
 │  ├─ tooling/          リリースビルドにはリンクされないビルド・開発時ツール
 │  └─ editor/           シーンエディタ（theme/、keychain/、editorcmd/、editormcp/、internal/<feature>/）
-├─ template/            game new / nsgo init 用の 16 個の Go モジュール形式スターターテンプレート
+├─ template/            game new / nsgo init 用の 23 個の Go モジュール形式スターターテンプレート
 ├─ examples/            プレイ可能なサンプルゲーム、専用サーバーとビジュアルノベルのサンプル、全 9 章のチュートリアル
 ├─ library/             共有のアセット・プラグイン・テンプレートライブラリのインデックス
 ├─ skills/              Agent Skills パッケージ（bunx skills add nsgo-dev/game）

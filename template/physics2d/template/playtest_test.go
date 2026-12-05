@@ -118,18 +118,25 @@ func solveLevel(t testing.TB, i int) []Aim {
 	return out
 }
 
-// settleAfterLaunches replays aims on level i and returns the most steps the world took to come to rest after the load and after each launch, stepping on past a win until it rests.
+// settleAfterLaunches replays aims on level i and returns the most steps the world took to come to rest after the load and after each launch, stepping on past a win until it rests. A world still moving after the tuning's settle steps counts one step more than them, so a goal of at most the settle steps fails for it.
 func settleAfterLaunches(i int, aims []Aim) int {
 	s := NewSim(&Levels.Levels[i], Physics)
-	most := s.settleSteps
+	bound := s.Tuning.World.SettleSteps
+	took := func(steps int) int {
+		if !s.Resting() {
+			return bound + 1
+		}
+		return steps
+	}
+	most := took(s.settleSteps)
 	for _, a := range aims {
 		if !s.Launch(a) {
 			break
 		}
-		for !s.Resting() && s.Steps < s.Tuning.World.SettleSteps {
+		for !s.Resting() && s.Steps < bound {
 			s.Step()
 		}
-		most = max(most, s.Steps)
+		most = max(most, took(s.Steps))
 	}
 	return most
 }

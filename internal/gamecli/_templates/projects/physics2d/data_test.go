@@ -125,6 +125,7 @@ levels:
 		{"stars out of order", strings.Replace(valid, "two: 2", "two: 4", 1), "stars.two (4)"},
 		{"no targets", strings.Replace(valid, "        target: true\n", "", 1), "no targets"},
 		{"fixed target", strings.Replace(valid, "        target: true\n", "        target: true\n        fixed: true\n", 1), "cannot be fixed"},
+		{"box target", strings.Replace(valid, "      - shape: ball\n", "      - shape: box\n", 1), "must be a ball"},
 		{"unknown shape", strings.Replace(valid, "shape: ball", "shape: star", 1), `shape "star"`},
 		{"ball not round", strings.Replace(valid, "size: [44, 44]", "size: [44, 40]", 1), "diameter"},
 		{"off the stage", strings.Replace(valid, "at: [1000, 468]", "at: [1000, 860]", 1), "off the stage"},

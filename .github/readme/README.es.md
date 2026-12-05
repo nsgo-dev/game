@@ -53,7 +53,7 @@ El juego dibuja en una vista de NSGo (`Canvas`, búfer de píxeles, shader o vis
 - **Editor visual de escenas 2D y 3D**: ejecuta `go tool game editor` para tener viewport en vivo, jerarquía de escena, inspector, gizmos de transformación, explorador de recursos y una API de plugins en Go ([Guía del editor](../../docs/en/editor.md)).
 - **Todo en YAML de texto plano**: escenas, prefabs, materiales, animaciones, tablas de datos, patrones de balas, misiones, mapas de entrada y ajustes del proyecto son YAML versionado y validado contra un esquema, fácil de revisar en Git y de editar tanto por personas como por agentes de IA ([Formatos de archivo](../../docs/en/formats.md)).
 - **Pensado para agentes de programación con IA**: incluye `llms.txt` / `llms-full.txt`, JSON Schemas, inspección de escenas en tiempo de ejecución mediante [`game/mcp`](../../docs/en/mcp.md), diffs deterministas con [`statedump`](../../docs/en/statedump.md) y una [Agent Skill](../../docs/en/agent-skill.md) instalable.
-- **141 paquetes modulares y 16 plantillas de inicio**: desde sprites, tilemaps y física de cuerpos rígidos hasta renderizado PBR de glTF, servidores dedicados y tablas de clasificación autoalojadas; cada paquete está documentado y marcado como `stable` o `experimental` ([Estabilidad de la API](../../docs/en/stability.md)).
+- **141 paquetes modulares y 23 plantillas de inicio**: desde sprites, tilemaps y física de cuerpos rígidos hasta renderizado PBR de glTF, servidores dedicados y tablas de clasificación autoalojadas; cada paquete está documentado y marcado como `stable` o `experimental` ([Estabilidad de la API](../../docs/en/stability.md)).
 
 ## Inicio rápido
 
@@ -160,7 +160,7 @@ game/
 │  ├─ online/           servicios en línea y netplay
 │  ├─ tooling/          herramientas de compilación y desarrollo que una compilación de release no enlaza
 │  └─ editor/           el editor de escenas (theme/, keychain/, editorcmd/, editormcp/, internal/<feature>/)
-├─ template/            16 plantillas de inicio como módulos Go para game new / nsgo init
+├─ template/            23 plantillas de inicio como módulos Go para game new / nsgo init
 ├─ examples/            juegos de ejemplo jugables, el servidor dedicado, ejemplos de novela visual y el tutorial de 9 capítulos
 ├─ library/             índice de la biblioteca compartida de recursos, plugins y plantillas
 ├─ skills/              paquete de Agent Skills (bunx skills add nsgo-dev/game)

@@ -53,7 +53,7 @@ Il gioco disegna in una sola view NSGo (`Canvas`, pixel buffer, shader o view GP
 - **Editor visuale di scene 2D e 3D**: `go tool game editor` avvia un editor con viewport dal vivo, gerarchia della scena, inspector, gizmo di trasformazione, browser degli asset e API per plugin in Go ([Guida all'editor](../../docs/en/editor.md)).
 - **Tutto in YAML testuale**: scene, prefab, materiali, animazioni, tabelle dati, pattern di proiettili, quest, mappe di input e impostazioni di progetto sono YAML versionato e validato tramite schema, facile da revisionare in Git e da modificare sia per le persone sia per gli agenti AI ([Formati dei file](../../docs/en/formats.md)).
 - **Pensato per gli agenti AI di programmazione**: include `llms.txt` / `llms-full.txt`, JSON Schema, ispezione della scena a runtime tramite [`game/mcp`](../../docs/en/mcp.md), diff deterministici con [`statedump`](../../docs/en/statedump.md) e un [Agent Skill](../../docs/en/agent-skill.md) installabile.
-- **141 pacchetti modulari e 16 template iniziali**: da sprite, tilemap e fisica dei corpi rigidi al rendering PBR glTF, server dedicati e classifiche self-hosted; ogni pacchetto è documentato e contrassegnato come `stable` o `experimental` ([Stabilità dell'API](../../docs/en/stability.md)).
+- **141 pacchetti modulari e 23 template iniziali**: da sprite, tilemap e fisica dei corpi rigidi al rendering PBR glTF, server dedicati e classifiche self-hosted; ogni pacchetto è documentato e contrassegnato come `stable` o `experimental` ([Stabilità dell'API](../../docs/en/stability.md)).
 
 ## Avvio rapido
 
@@ -160,7 +160,7 @@ game/
 │  ├─ online/           servizi online e netplay
 │  ├─ tooling/          strumenti di build e di sviluppo che una build di release non include
 │  └─ editor/           l'editor di scene (theme/, keychain/, editorcmd/, editormcp/, internal/<feature>/)
-├─ template/            16 template iniziali come moduli Go per game new / nsgo init
+├─ template/            23 template iniziali come moduli Go per game new / nsgo init
 ├─ examples/            giochi di esempio giocabili, il server dedicato, esempi di visual novel e il tutorial in 9 capitoli
 ├─ library/             indice condiviso della libreria di asset, plugin e template
 ├─ skills/              pacchetto Agent Skills (bunx skills add nsgo-dev/game)

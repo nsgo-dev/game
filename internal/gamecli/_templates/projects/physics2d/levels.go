@@ -85,11 +85,11 @@ type Body struct {
 	At []int `yaml:"at,flow"`
 	// Size is the bounding box: [width, height]; a ball's are its diameter, twice.
 	Size []int `yaml:"size,flow"`
-	// Angle turns a box or wedge clockwise, in degrees.
+	// Angle turns a box about its center or a wedge about its centroid, clockwise, in degrees.
 	Angle int `yaml:"angle,omitempty"`
 	// Material names a material of physics.yaml.
 	Material string `yaml:"material"`
-	// Target marks a body the player must clear, by breaking it or knocking it off the stage.
+	// Target marks a body the player must clear, by breaking it or knocking it off the stage. A target is a ball, which the stage draws with a face.
 	Target bool `yaml:"target,omitempty"`
 	// Fixed makes the body static: a hook or a post that never moves or breaks.
 	Fixed bool `yaml:"fixed,omitempty"`
@@ -275,6 +275,9 @@ func (b *Body) validate(t *Tuning) error {
 	}
 	if b.Target && b.Fixed {
 		return errors.New("a target cannot be fixed")
+	}
+	if b.Target && b.Shape != shapeBall {
+		return errors.New("a target must be a ball")
 	}
 	return nil
 }

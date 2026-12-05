@@ -53,7 +53,7 @@
 - **비주얼 2D & 3D 씬 에디터**: `go tool game editor`를 실행하면 라이브 뷰포트, 씬 계층 구조, 인스펙터, 트랜스폼 기즈모, 에셋 브라우저, Go 플러그인 API를 사용할 수 있습니다([에디터 가이드](../../docs/en/editor.md)).
 - **모든 것을 플레인 텍스트 YAML로**: 씬, 프리팹, 머티리얼, 애니메이션, 데이터 테이블, 탄막 패턴, 퀘스트, 입력 맵, 프로젝트 설정은 버전이 붙고 스키마로 검증되는 YAML입니다. Git에서 리뷰하기 깔끔하고 사람과 AI 에이전트 모두 편집하기 쉽습니다([파일 포맷](../../docs/en/formats.md)).
 - **AI 코딩 에이전트를 위한 설계**: `llms.txt` / `llms-full.txt`, JSON Schema, [`game/mcp`](../../docs/en/mcp.md)를 통한 런타임 씬 검사, 결정적인 [`statedump`](../../docs/en/statedump.md) diff, 설치 가능한 [Agent Skill](../../docs/en/agent-skill.md)을 제공합니다.
-- **141개의 모듈형 패키지와 16개의 스타터 템플릿**: 스프라이트, 타일맵, 강체 물리부터 glTF PBR 렌더링, 데디케이티드 서버, 자체 호스팅 리더보드까지, 모든 패키지에 문서가 있고 `stable` 또는 `experimental`로 표시되어 있습니다([API 안정성](../../docs/en/stability.md)).
+- **141개의 모듈형 패키지와 23개의 스타터 템플릿**: 스프라이트, 타일맵, 강체 물리부터 glTF PBR 렌더링, 데디케이티드 서버, 자체 호스팅 리더보드까지, 모든 패키지에 문서가 있고 `stable` 또는 `experimental`로 표시되어 있습니다([API 안정성](../../docs/en/stability.md)).
 
 ## 빠른 시작
 
@@ -160,7 +160,7 @@ game/
 │  ├─ online/           온라인 서비스와 netplay
 │  ├─ tooling/          릴리스 빌드에 링크되지 않는 빌드 및 개발 시점 도구
 │  └─ editor/           씬 에디터 (theme/, keychain/, editorcmd/, editormcp/, internal/<feature>/)
-├─ template/            game new / nsgo init용 Go 모듈 스타터 템플릿 16개
+├─ template/            game new / nsgo init용 Go 모듈 스타터 템플릿 23개
 ├─ examples/            플레이 가능한 샘플 게임, 데디케이티드 서버와 비주얼 노벨 샘플, 9장 구성 튜토리얼
 ├─ library/             공유 에셋, 플러그인, 템플릿 라이브러리 인덱스
 ├─ skills/              Agent Skills 패키지 (bunx skills add nsgo-dev/game)

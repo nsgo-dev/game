@@ -319,3 +319,21 @@ func TestKeyboardAimsLaunchesAndLeaves(t *testing.T) {
 		t.Fatal("Escape did not show the level select")
 	}
 }
+
+// TestARestingStageIdlesUntilInput checks that the loop stops stepping once a level's stage rests and no input comes, so the screen may sleep, and that a key wakes it.
+func TestARestingStageIdlesUntilInput(t *testing.T) {
+	app, g := startGame(t)
+	app.Press("id:level-1")
+	app.Advance(stepTime)
+	waitUntil(t, app, "the loop to idle", g.idle)
+	steps := g.loop.Steps()
+	app.Advance(30 * stepTime)
+	if g.loop.Steps() != steps {
+		t.Fatalf("the idle loop took %d steps", g.loop.Steps()-steps)
+	}
+	app.Key("up")
+	app.Advance(2 * stepTime)
+	if g.aim.Angle != defaultAim.Angle+1 || g.idle() {
+		t.Fatalf("after a key the aim is %d° and idle %v, want %d° and awake", g.aim.Angle, g.idle(), defaultAim.Angle+1)
+	}
+}
