@@ -72,6 +72,8 @@ type meshResKey struct {
 	canonical   meshKey
 	manualBuilt *Built
 	manualID    uint32
+	// skinned is the skinned part that owns the mesh: each one is posed on its own, so its vertex buffer is never shared.
+	skinned *Part
 }
 
 type materialResKey struct {
@@ -159,6 +161,8 @@ type partRecord struct {
 	// lmMesh and lmMat are the handle's lightmap mesh and material the part draws with when draw.lm is set.
 	lmMesh *render3d.GPULightmapMesh
 	lmMat  *render3d.GPUMaterial
+	// skin is the posing state of a skinned part, or nil for a rigid one.
+	skin *partSkinState
 }
 
 type handleEntry struct {
@@ -415,6 +419,14 @@ func (r *Renderer) registerBuilt(b *Built, isBase, allowAsync bool) (uint32, uin
 			}
 
 			meshKeyVal := makeMeshResKey(b, p.meshKey, p.MeshID)
+			skinned := p.Skin != nil && d.Skin != nil
+			if skinned {
+				if err := checkPartSkin(d.Skin, p); err != nil {
+					r.releaseMaterial(matSlot)
+					return rollback(fmt.Errorf("scenemodel: object %q drawable %d part %d: %w", d.Object, di, pi, err))
+				}
+				meshKeyVal = meshResKey{skinned: p}
+			}
 			meshSlot, meshPending, err := r.acquireMesh(d.Object, meshKeyVal, p.Mesh, ref, allowAsync)
 			if err != nil {
 				r.releaseMaterial(matSlot)
@@ -423,7 +435,7 @@ func (r *Renderer) registerBuilt(b *Built, isBase, allowAsync bool) (uint32, uin
 
 			var lodSlots []uint32
 			var lodLevels []render3d.LODLevel
-			if len(p.LODs) > 0 {
+			if len(p.LODs) > 0 && !skinned {
 				lodSlots = make([]uint32, 0, len(p.LODs))
 				lodLevels = make([]render3d.LODLevel, len(p.LODs))
 				for li := range p.LODs {
@@ -527,6 +539,7 @@ func (r *Renderer) registerBuilt(b *Built, isBase, allowAsync bool) (uint32, uin
 				triangles: tris,
 				vertices:  uint32(len(p.Mesh.Positions)),
 				draw:      pd,
+				skin:      newPartSkinState(skinned),
 			})
 		}
 	}
@@ -1112,7 +1125,7 @@ func (r *Renderer) worldBounds() (math3d.AABB, bool) {
 				continue
 			}
 			world := n.WorldMatrix()
-			b := pr.part.Mesh.Bounds()
+			b := partBounds(pr)
 			if b.Empty() {
 				continue
 			}
