@@ -158,6 +158,8 @@ Under `LinearOutput`, `ClearColor` returns the linear `sky: color` color and `Dr
 
 `RenderImage` takes this path when the scene sets `environment.adjustments`, or always with `RenderImageOptions.HDR`; it refuses unlit shading and an MSAA count the HDR target cannot match rather than render ungraded. Auto exposure, bloom, SSAO, depth of field and SSR are not wired to scene files yet.
 
+`Environment.SSAO` and `HasSSAO` resolve `environment.ssao`: an `ssao` block turns SSAO on, starting from `render3d.DefaultSSAOConfig`, and `radius`, `intensity` and `samples` override the defaults when non-zero (0 or an omitted field keeps the default; omit the block to keep SSAO off). Quality presets with effects disabled turn it off. The renderer depth prepass integration is still a follow-up.
+
 ### Shadow settings
 
 `RendererOptions.ShadowResolution` sets the width and height in texels of the directional and spot shadow maps (0 is `scenemodel.DefaultShadowResolution`, 512) and `RendererOptions.PointShadowResolution` those of each of a point shadow map's six faces (0 is `scenemodel.DefaultPointShadowResolution`, 256). A non-zero value must be a power of two in `[render3d.MinShadowResolution, render3d.MaxShadowResolution]` (16 to 8192), or `NewRenderer` returns an error. `RenderStats.TextureBytes` counts the maps at their real size.
