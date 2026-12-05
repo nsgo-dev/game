@@ -506,17 +506,61 @@ func TestPostProcessSceneSettings(t *testing.T) {
 		t.Fatal("post settings not decoded")
 	}
 	clone := doc.Clone()
-	clone.Environment.Glow.Intensity = 2
+	*clone.Environment.Glow.Intensity = 2
+	*clone.Environment.Glow.HalfRes = false
 	clone.Environment.SSAO.Radius = 2
 	clone.Layers[0].Objects[0].Camera.DOF.MaxBlur = 9
-	if doc.Environment.Glow.Intensity == 2 || doc.Environment.SSAO.Radius == 2 || doc.Layers[0].Objects[0].Camera.DOF.MaxBlur == 9 {
+	if *doc.Environment.Glow.Intensity == 2 || !*doc.Environment.Glow.HalfRes || doc.Environment.SSAO.Radius == 2 || doc.Layers[0].Objects[0].Camera.DOF.MaxBlur == 9 {
 		t.Fatal("post-processing clone shares pointers")
+	}
+	enc, err := sceneformat.Encode(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := sceneformat.Parse(enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := again.Environment.Glow; g == nil || *g.Intensity != 0.8 || *g.Threshold != 1 || *g.SoftKnee != 0.5 || *g.Radius != 1 || !*g.HalfRes {
+		t.Fatalf("glow did not round-trip: %+v", g)
+	}
+
+	// A glow block with explicit zeros keeps them through a round trip, and omitted fields stay omitted.
+	zeroGlow, err := sceneformat.Parse([]byte("version: 4\nenvironment: {glow: {threshold: 0, halfRes: false}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enc, err = sceneformat.Encode(zeroGlow); err != nil {
+		t.Fatal(err)
+	}
+	if again, err = sceneformat.Parse(enc); err != nil {
+		t.Fatal(err)
+	}
+	if g := again.Environment.Glow; g.Threshold == nil || *g.Threshold != 0 || g.HalfRes == nil || *g.HalfRes || g.Intensity != nil || g.SoftKnee != nil || g.Radius != nil {
+		t.Fatalf("explicit glow zeros lost: %+v", g)
+	}
+
+	// Equal glow blocks parsed separately merge without conflict, and independent glow fields merge cleanly.
+	base, ours, theirs := doc.Clone(), doc.Clone(), doc.Clone()
+	ours.Environment.Glow.Intensity = sceneformat.Float32(1.5)
+	theirs.Environment.Glow.Threshold = sceneformat.Float32(0.25)
+	res, err := sceneformat.Merge(base, ours, theirs)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if len(res.Conflicts) != 0 {
+		t.Fatalf("unexpected glow merge conflicts: %+v", res.Conflicts)
+	}
+	if g := res.Doc.Environment.Glow; *g.Intensity != 1.5 || *g.Threshold != 0.25 || *g.SoftKnee != 0.5 {
+		t.Fatalf("merged glow lost fields: %+v", g)
 	}
 	if _, err := sceneformat.Parse([]byte("version: 4\nenvironment: {antialiasing: taa}\n")); err == nil {
 		t.Fatal("expected invalid AA mode")
 	}
 	for name, data := range map[string]string{
 		"non-finite glow": "version: 4\nenvironment: {glow: {intensity: .nan}}\n",
+		"negative glow":   "version: 4\nenvironment: {glow: {radius: -1}}\n",
+		"glow softKnee":   "version: 4\nenvironment: {glow: {softKnee: 1.5}}\n",
 		"non-finite ssao": "version: 4\nenvironment: {ssao: {radius: .inf}}\n",
 		"non-finite dof":  "version: 4\nlayers: [{name: world, objects: [{id: camera, camera: {dof: {maxBlur: .nan}}}]}]\n",
 	} {

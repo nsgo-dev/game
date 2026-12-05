@@ -156,7 +156,7 @@ pass.End()
 
 在 `LinearOutput` 下，`ClearColor` 返回 `sky: color` 的线性颜色，`DrawSky` 再以完整浮点精度重绘它，因此背景和几何体经过同一套调色。场景通道会保存深度，后续通道可以采样 `DepthTexture()`（`SampleCount` 大于 1 时为多重采样纹理）。`RenderPassDesc` 和 `Resolve` 在稳态下不分配内存，`Resize` 随视图尺寸调整。没有调整时，对每种算子、天空和雾效，结果与着色器内色调映射的差异每通道不超过 2/255。编辑器视口和直接使用的 `Renderer` 保留着色器内色调映射。
 
-场景设置了 `environment.adjustments` 时 `RenderImage` 走这条路径，设置 `RenderImageOptions.HDR` 时总是走；遇到无光照着色或 HDR 目标无法匹配的 MSAA 采样数时，它返回错误，而不是输出未调色的画面。自动曝光、泛光、SSAO、景深和 SSR 尚未接入场景文件。
+场景设置了 `environment.adjustments` 时 `RenderImage` 走这条路径，设置 `RenderImageOptions.HDR` 时总是走；遇到无光照着色或 HDR 目标无法匹配的 MSAA 采样数时，它返回错误，而不是输出未调色的画面。自动曝光、泛光、SSAO、景深和 SSR 尚未接入场景文件；`environment.glow` 目前只会解析到 `Built.Environment.Bloom` 与 `HasBloom`（[render3d](render3d.md)）。
 
 ### 阴影设置
 

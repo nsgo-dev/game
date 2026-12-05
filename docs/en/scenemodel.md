@@ -156,7 +156,7 @@ pass.End()
 
 Under `LinearOutput`, `ClearColor` returns the linear `sky: color` color and `DrawSky` redraws it at full float precision, so the background goes through the same grade as the geometry. The scene pass stores its depth, so later passes can sample `DepthTexture()` (multisampled when `SampleCount` is above 1). `RenderPassDesc` and `Resolve` allocate nothing in steady state, and `Resize` follows the view's size. Without adjustments, the result stays within 2/255 per channel of the in-shader tone map for every operator, sky and fog. The editor viewport and a plain `Renderer` keep the in-shader tone map.
 
-`RenderImage` takes this path when the scene sets `environment.adjustments`, or always with `RenderImageOptions.HDR`; it refuses unlit shading and an MSAA count the HDR target cannot match rather than render ungraded. Auto exposure, bloom, SSAO, depth of field and SSR are not wired to scene files yet.
+`RenderImage` takes this path when the scene sets `environment.adjustments`, or always with `RenderImageOptions.HDR`; it refuses unlit shading and an MSAA count the HDR target cannot match rather than render ungraded. Auto exposure, bloom, SSAO, depth of field and SSR are not wired to scene files yet; `environment.glow` is only resolved into `Built.Environment.Bloom` and `HasBloom` ([render3d](render3d.md)).
 
 ### Shadow settings
 

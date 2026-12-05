@@ -1384,35 +1384,35 @@
       "additionalProperties": false
     },
     "GlowDoc": {
-      "description": "GlowDoc configures bloom/glow extraction and compositing (EnvironmentDoc.Glow). The scene format records it for the renderer, which does not read it yet.",
+      "description": "GlowDoc configures bloom/glow extraction and compositing (EnvironmentDoc.Glow). scenemodel resolves it into Environment.Bloom, but scenemodel.Renderer does not draw it yet. Every field is optional: an omitted field takes render3d.DefaultBloomConfig's value, and an explicit zero is kept.",
       "type": "object",
       "properties": {
         "intensity": {
-          "description": "Intensity scales the bloom added back to the image; must be finite and non-negative.",
+          "description": "Intensity scales the bloom added back to the image; must be finite and non-negative. nil defaults to 0.6, and 0 turns glow off.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "threshold": {
-          "description": "Threshold is the brightness above which a pixel blooms; must be finite and non-negative.",
+          "description": "Threshold is the brightness above which a pixel blooms; must be finite and non-negative. nil defaults to 0.8.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "softKnee": {
-          "description": "SoftKnee softens the threshold's cutoff, in [0, 1].",
+          "description": "SoftKnee softens the threshold's cutoff, in [0, 1]. nil defaults to 0.5.",
           "type": "number",
           "minimum": 0,
           "maximum": 1
         },
         "radius": {
-          "description": "Radius is the blur radius in pixels; must be non-negative.",
+          "description": "Radius is the blur radius in pixels; must be non-negative. nil defaults to 1.5.",
           "type": "integer",
           "minimum": 0,
           "maximum": 9223372036854776000
         },
         "halfRes": {
-          "description": "HalfRes computes the bloom at half resolution.",
+          "description": "HalfRes computes the bloom at half resolution. nil defaults to true.",
           "type": "boolean"
         }
       },

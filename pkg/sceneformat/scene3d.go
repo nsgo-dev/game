@@ -203,18 +203,32 @@ const (
 	ProjectionOrthographic ProjectionKind = "orthographic"
 )
 
-// GlowDoc configures bloom/glow extraction and compositing (EnvironmentDoc.Glow). The scene format records it for the renderer, which does not read it yet.
+// GlowDoc configures bloom/glow extraction and compositing (EnvironmentDoc.Glow). scenemodel resolves it into Environment.Bloom, but scenemodel.Renderer does not draw it yet. Every field is optional: an omitted field takes render3d.DefaultBloomConfig's value, and an explicit zero is kept.
 type GlowDoc struct {
-	// Intensity scales the bloom added back to the image; must be finite and non-negative.
-	Intensity float32 `yaml:"intensity,omitempty" schema:"minimum=0"`
-	// Threshold is the brightness above which a pixel blooms; must be finite and non-negative.
-	Threshold float32 `yaml:"threshold,omitempty" schema:"minimum=0"`
-	// SoftKnee softens the threshold's cutoff, in [0, 1].
-	SoftKnee float32 `yaml:"softKnee,omitempty" schema:"minimum=0,maximum=1"`
-	// Radius is the blur radius in pixels; must be non-negative.
-	Radius int `yaml:"radius,omitempty" schema:"minimum=0"`
-	// HalfRes computes the bloom at half resolution.
-	HalfRes bool `yaml:"halfRes,omitempty"`
+	// Intensity scales the bloom added back to the image; must be finite and non-negative. nil defaults to 0.6, and 0 turns glow off.
+	Intensity *float32 `yaml:"intensity,omitempty" schema:"minimum=0"`
+	// Threshold is the brightness above which a pixel blooms; must be finite and non-negative. nil defaults to 0.8.
+	Threshold *float32 `yaml:"threshold,omitempty" schema:"minimum=0"`
+	// SoftKnee softens the threshold's cutoff, in [0, 1]. nil defaults to 0.5.
+	SoftKnee *float32 `yaml:"softKnee,omitempty" schema:"minimum=0,maximum=1"`
+	// Radius is the blur radius in pixels; must be non-negative. nil defaults to 1.5.
+	Radius *int `yaml:"radius,omitempty" schema:"minimum=0"`
+	// HalfRes computes the bloom at half resolution. nil defaults to true.
+	HalfRes *bool `yaml:"halfRes,omitempty"`
+}
+
+// Clone returns a deep copy of g, or nil when g is nil.
+func (g *GlowDoc) Clone() *GlowDoc {
+	if g == nil {
+		return nil
+	}
+	return &GlowDoc{
+		Intensity: clonePtr(g.Intensity),
+		Threshold: clonePtr(g.Threshold),
+		SoftKnee:  clonePtr(g.SoftKnee),
+		Radius:    clonePtr(g.Radius),
+		HalfRes:   clonePtr(g.HalfRes),
+	}
 }
 
 // SSAODoc configures screen-space ambient occlusion (EnvironmentDoc.SSAO). The scene format records it for the renderer, which does not read it yet.
@@ -763,11 +777,7 @@ func (e *EnvironmentDoc) Clone() *EnvironmentDoc {
 	out.Adjustments = e.Adjustments.Clone()
 	out.AutoExposure = e.AutoExposure.Clone()
 	out.SSR = e.SSR.Clone()
-
-	if e.Glow != nil {
-		glow := *e.Glow
-		out.Glow = &glow
-	}
+	out.Glow = e.Glow.Clone()
 	if e.SSAO != nil {
 		ssao := *e.SSAO
 		out.SSAO = &ssao
@@ -860,16 +870,18 @@ func validateEnvironment(version int, env *EnvironmentDoc) error {
 	}
 
 	if env.Glow != nil {
-		for _, nv := range []namedFloat{{"intensity", env.Glow.Intensity}, {"threshold", env.Glow.Threshold}} {
-			name, value := nv.name, nv.value
-			if !isFinite(value) || value < 0 {
-				return fieldErr(at(ep, "glow", name), "sceneformat: glow %s %v must be finite and non-negative", name, value)
+		for _, nv := range []struct {
+			name  string
+			value *float32
+		}{{"intensity", env.Glow.Intensity}, {"threshold", env.Glow.Threshold}} {
+			if nv.value != nil && (!isFinite(*nv.value) || *nv.value < 0) {
+				return fieldErr(at(ep, "glow", nv.name), "sceneformat: glow %s %v must be finite and non-negative", nv.name, *nv.value)
 			}
 		}
-		if !isFinite(env.Glow.SoftKnee) || env.Glow.SoftKnee < 0 || env.Glow.SoftKnee > 1 {
-			return fieldErr(at(ep, "glow", "softKnee"), "sceneformat: glow softKnee %v must be finite and in [0, 1]", env.Glow.SoftKnee)
+		if k := env.Glow.SoftKnee; k != nil && (!isFinite(*k) || *k < 0 || *k > 1) {
+			return fieldErr(at(ep, "glow", "softKnee"), "sceneformat: glow softKnee %v must be finite and in [0, 1]", *k)
 		}
-		if env.Glow.Radius < 0 {
+		if r := env.Glow.Radius; r != nil && *r < 0 {
 			return fieldErr(at(ep, "glow", "radius"), "sceneformat: glow radius must be non-negative")
 		}
 	}

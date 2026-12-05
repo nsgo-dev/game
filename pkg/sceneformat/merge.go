@@ -668,7 +668,7 @@ func (m *sceneMerger) mergeEnvironment(st *sideTracker, base, ours, theirs *Envi
 		Adjustments:      m.mergeColorAdjust(st, b.Adjustments, ours.Adjustments, theirs.Adjustments),
 		AutoExposure:     m.mergeAutoExposure(st, b.AutoExposure, ours.AutoExposure, theirs.AutoExposure),
 		SSR:              m.mergeSSR(st, b.SSR, ours.SSR, theirs.SSR),
-		Glow:             mergePtr(m, st, ctx, "environment.glow", b.Glow, ours.Glow, theirs.Glow),
+		Glow:             m.mergeGlow(st, b.Glow, ours.Glow, theirs.Glow),
 		SSAO:             mergePtr(m, st, ctx, "environment.ssao", b.SSAO, ours.SSAO, theirs.SSAO),
 		Antialiasing:     mergeScalar(m, st, ctx, "environment.antialiasing", b.Antialiasing, ours.Antialiasing, theirs.Antialiasing),
 	}
@@ -921,6 +921,51 @@ func (m *sceneMerger) mergeSSR(st *sideTracker, base, ours, theirs *SSRDoc) *SSR
 		FadeOut:         mergeScalar(m, st, ctx, "environment.ssr.fadeOut", b.FadeOut, ours.FadeOut, theirs.FadeOut),
 		DepthTolerance:  mergeScalar(m, st, ctx, "environment.ssr.depthTolerance", b.DepthTolerance, ours.DepthTolerance, theirs.DepthTolerance),
 		RoughnessCutoff: mergePtr(m, st, ctx, "environment.ssr.roughnessCutoff", b.RoughnessCutoff, ours.RoughnessCutoff, theirs.RoughnessCutoff),
+	}
+}
+
+func (m *sceneMerger) mergeGlow(st *sideTracker, base, ours, theirs *GlowDoc) *GlowDoc {
+	if glowEqual(ours, theirs) {
+		if !glowEqual(ours, base) {
+			st.mark(true, true)
+		}
+		return ours.Clone()
+	}
+	if glowEqual(ours, base) {
+		st.mark(false, true)
+		return theirs.Clone()
+	}
+	if glowEqual(theirs, base) {
+		st.mark(true, false)
+		return ours.Clone()
+	}
+	if base != nil && (ours == nil || theirs == nil) {
+		msg := "deleted on ours, modified on theirs"
+		if theirs == nil {
+			msg = "modified on ours, deleted on theirs"
+		}
+		m.addConflict(MergeConflict{
+			Kind:    ConflictDeleteModify,
+			Scope:   "scene",
+			Field:   "environment.glow",
+			Message: msg,
+			Base:    toYAMLValue(base),
+			Ours:    toYAMLValue(ours),
+			Theirs:  toYAMLValue(theirs),
+		})
+		return ours.Clone()
+	}
+	b := base
+	if b == nil {
+		b = &GlowDoc{}
+	}
+	ctx := conflictCtx{scope: "scene"}
+	return &GlowDoc{
+		Intensity: mergePtr(m, st, ctx, "environment.glow.intensity", b.Intensity, ours.Intensity, theirs.Intensity),
+		Threshold: mergePtr(m, st, ctx, "environment.glow.threshold", b.Threshold, ours.Threshold, theirs.Threshold),
+		SoftKnee:  mergePtr(m, st, ctx, "environment.glow.softKnee", b.SoftKnee, ours.SoftKnee, theirs.SoftKnee),
+		Radius:    mergePtr(m, st, ctx, "environment.glow.radius", b.Radius, ours.Radius, theirs.Radius),
+		HalfRes:   mergePtr(m, st, ctx, "environment.glow.halfRes", b.HalfRes, ours.HalfRes, theirs.HalfRes),
 	}
 }
 
@@ -2950,7 +2995,7 @@ func environmentEqual(a, b *EnvironmentDoc) bool {
 		colorAdjustEqual(a.Adjustments, b.Adjustments) &&
 		autoExposureEqual(a.AutoExposure, b.AutoExposure) &&
 		ssrEqual(a.SSR, b.SSR) &&
-		ptrEqual(a.Glow, b.Glow) &&
+		glowEqual(a.Glow, b.Glow) &&
 		ptrEqual(a.SSAO, b.SSAO) &&
 		a.Antialiasing == b.Antialiasing
 }
@@ -2987,6 +3032,17 @@ func ssrEqual(a, b *SSRDoc) bool {
 		a.FadeOut == b.FadeOut &&
 		a.DepthTolerance == b.DepthTolerance &&
 		ptrEqual(a.RoughnessCutoff, b.RoughnessCutoff)
+}
+
+func glowEqual(a, b *GlowDoc) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return ptrEqual(a.Intensity, b.Intensity) &&
+		ptrEqual(a.Threshold, b.Threshold) &&
+		ptrEqual(a.SoftKnee, b.SoftKnee) &&
+		ptrEqual(a.Radius, b.Radius) &&
+		ptrEqual(a.HalfRes, b.HalfRes)
 }
 
 func skyEqual(a, b *SkyDoc) bool {

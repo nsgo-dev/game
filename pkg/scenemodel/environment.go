@@ -102,11 +102,15 @@ type Environment struct {
 	SSR render3d.SSRConfig
 	// HasSSR reports whether screen-space reflections are enabled for this environment.
 	HasSSR bool
+	// Bloom is Doc.Glow resolved onto render3d.DefaultBloomConfig: each field the glow block sets replaces the default, and an omitted field keeps it. Renderer does not draw it yet; a caller that wants glow runs render3d.BloomPass from it.
+	Bloom render3d.BloomConfig
+	// HasBloom reports whether Doc.Glow is present with a positive intensity.
+	HasBloom bool
 	// Antialiasing is the anti-aliasing mode Doc.Antialiasing asks for, render3d.AANone when it is empty or "none". Renderer does not apply it by itself, because the caller owns the render target: for an MSAA mode, create the target with Antialiasing.SampleCount() (render3d.NewMSAATarget) and pass the same count as RendererOptions.SampleCount; for render3d.AAFXAA, draw into a single-sampled texture and run render3d.FXAAPass over it.
 	Antialiasing render3d.AAMode
 }
 
-// ForQuality returns a copy of e adjusted for preset: when preset disables SSR or auto exposure (such as quality.DefaultPreset(quality.Low)), HasSSR and HasAutoExposure / AutoExposure.Enabled are turned off while color adjustments and tone mapping stay intact.
+// ForQuality returns a copy of e adjusted for preset: when preset disables SSR, auto exposure or bloom (such as quality.DefaultPreset(quality.Low)), HasSSR, HasAutoExposure / AutoExposure.Enabled and HasBloom are turned off while color adjustments and tone mapping stay intact.
 func (e Environment) ForQuality(preset quality.Preset) Environment {
 	if !preset.AllowSSR() {
 		e.HasSSR = false
@@ -114,6 +118,9 @@ func (e Environment) ForQuality(preset quality.Preset) Environment {
 	if !preset.AllowAutoExposure() {
 		e.HasAutoExposure = false
 		e.AutoExposure.Enabled = false
+	}
+	if !preset.AllowBloom() {
+		e.HasBloom = false
 	}
 	return e
 }
@@ -678,6 +685,28 @@ func buildEnvironment(doc *sceneformat.EnvironmentDoc, resolver ModelResolver) (
 		env.HasSSR = doc.SSR.EffectiveEnabled()
 	}
 	env.Antialiasing = antialiasingMode(doc.Antialiasing)
+	if doc.Glow != nil {
+		g, bloom := doc.Glow, render3d.DefaultBloomConfig()
+		if g.Intensity != nil {
+			bloom.Intensity = *g.Intensity
+		}
+		if g.Threshold != nil {
+			bloom.Threshold = *g.Threshold
+		}
+		if g.SoftKnee != nil {
+			bloom.SoftKnee = *g.SoftKnee
+		}
+		if g.Radius != nil {
+			bloom.Radius = float32(*g.Radius)
+		}
+		if g.HalfRes != nil {
+			bloom.HalfRes = *g.HalfRes
+		}
+		if err := bloom.Validate(); err != nil {
+			return Environment{}, fmt.Errorf("scenemodel: environment glow: %w", err)
+		}
+		env.Bloom, env.HasBloom = bloom, bloom.Intensity > 0
+	}
 
 	if doc.Fog != nil {
 		f := render3d.Fog{
