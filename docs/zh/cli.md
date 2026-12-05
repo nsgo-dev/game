@@ -933,4 +933,4 @@ go tool game render scenes/level.scene.yaml
 go tool game render -size 1920x1080 -camera overview -shading unlit -out build/level.png scenes/level.scene.yaml
 ```
 
-场景必须包含活动 3D 摄像机，也可以用 `-camera` 指定对象 ID。`-size` 默认是 `1280x720`，`-shading` 默认是 `lit`，`-msaa` 接受 `1` 或 `4` 个采样。
+场景必须包含活动 3D 摄像机，也可以用 `-camera` 指定对象 ID。`-size` 默认是 `1280x720`，`-shading` 默认是 `lit`，可取 `lit`、`unlit`、`depth`、`normal` 或 `id`，`-msaa` 接受 `1` 或 `4` 个采样。

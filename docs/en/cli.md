@@ -933,4 +933,4 @@ go tool game render scenes/level.scene.yaml
 go tool game render -size 1920x1080 -camera overview -shading unlit -out build/level.png scenes/level.scene.yaml
 ```
 
-The scene must include an active 3D camera, or pass `-camera` with its object ID. `-size` defaults to `1280x720`, `-shading` to `lit`, and `-msaa` accepts `1` or `4` samples.
+The scene must include an active 3D camera, or pass `-camera` with its object ID. `-size` defaults to `1280x720`, `-shading` defaults to `lit` and accepts `lit`, `unlit`, `depth`, `normal` or `id`, and `-msaa` accepts `1` or `4` samples.

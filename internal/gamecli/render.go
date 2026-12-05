@@ -26,7 +26,7 @@ func defineRender(a *app, fs *flag.FlagSet) func() error {
 	outArg := outFlag(fs, "render.png", "PNG file to write")
 	sizeArg := fs.String("size", "1280x720", "output size in pixels as WxH")
 	cameraArg := fs.String("camera", "", "camera object ID")
-	shadingArg := fs.String("shading", "lit", "shading mode: lit or unlit")
+	shadingArg := fs.String("shading", "lit", "shading mode: lit, unlit, depth, normal or id")
 	msaaArg := fs.Int("msaa", 1, "software renderer sample count")
 	return func() error {
 		if fs.NArg() != 1 {
@@ -49,8 +49,14 @@ func defineRender(a *app, fs *flag.FlagSet) func() error {
 		case "lit":
 		case "unlit":
 			shading = scenemodel.ShadingUnlit
+		case "depth":
+			shading = scenemodel.ShadingDepth
+		case "normal":
+			shading = scenemodel.ShadingNormal
+		case "id":
+			shading = scenemodel.ShadingObjectID
 		default:
-			return usagef("invalid shading %q, want lit or unlit", *shadingArg)
+			return usagef("invalid shading %q, want lit, unlit, depth, normal or id", *shadingArg)
 		}
 		if *msaaArg != 1 && *msaaArg != 4 {
 			return usagef("msaa must be 1 or 4")

@@ -127,6 +127,14 @@ pass.End()
 
 `SetShading` 切换 `Draw` 对部件的着色方式：默认的 `ShadingLit`，或 `ShadingUnlit`，后者以每个表面带纹理的基础色加自发光色绘制、不考虑光源，就像编辑器的无光照视图那样；它的管线在第一次切换到它时创建。
 
+另外三种着色是辅助通道，用于合成以及逐像素检查渲染结果，类似 Blender 的视图层通道。每种都为每个像素写入一个不透明的值，不做 sRGB 编码，部件、地形和植被都一样，并保留 lit 路径的 alpha 镂空与可见范围抖动：
+
+- `ShadingDepth` 以灰度写入线性视图深度 `1 - clamp((depth - near) / (far - near), 0, 1)`，近处为白，远处与背景为黑。`near` 与 `far` 是传给 `PrepareScene` 或 `Prepare` 的相机的近、远裁剪面；`SetDepthRange(near, far)` 从下一次 `Prepare` 起为一系列帧固定这个范围，`SetDepthRange(0, 0)` 恢复为相机的范围。
+- `ShadingNormal` 以 `normal * 0.5 + 0.5` 写入世界空间几何法线，双面表面的背面会翻转法线，背景为 (128, 128, 128)。法线贴图不会扰动它。
+- `ShadingObjectID` 以 `ObjectIDColor(id)` 返回的纯色绘制场景对象的每个部件、地形和植被实例，背景为黑：即对象 ID 的 FNV-1a 32 哈希的低 24 位，且不会是黑色。它只取决于 ID，因此在每一帧、每次运行和任意对象顺序下都相同，调用方把像素与已知 ID 的 `ObjectIDColor` 比较即可映射回对象。与任何 24 位哈希一样，不同的 ID 可能得到同一种颜色。请以单采样渲染，因为多重采样解析会在边缘混合颜色。
+
+这三种通道不绘制天空、不记录阴影通道，也不应用光照、雾或雾体积，并跳过 alpha 混合的部件与植被（它们同样不写入深度）。`ClearColor` 返回它们的背景色。它们的管线与 unlit 一样在第一次切换时创建，在没有存储缓冲区的设备上使用 uniform 缓冲区变体。`RenderImageOptions.Shading` 与 `game render -shading depth|normal|id` 把它们渲染为 PNG；HDR 路径（`RenderImageOptions.HDR`）需要 `ShadingLit`。
+
 负缩放会镜像对象：`scaleX: -1` 的基本体 `mesh`、CSG 对象、glTF `model` 或它的某个 `modelNode` 绘制成未镜像对象的镜像，剔除的面、光照（包括双面表面）、烘焙光照贴图以及方向光、聚光灯和点光源阴影都与未镜像时一致。世界矩阵的行列式为负（翻转一个或三个轴）时，每个三角形在屏幕上的绕序都会反过来，所以 `Renderer` 用把顺时针三角形当作正面的管线变体绘制这样的部件，阴影贴图也同样处理；翻转两个轴相当于旋转，仍用普通管线。这项判断在每次 `Prepare` 时进行，因此运行时或过场动画改变的缩放会在下一帧生效。这些变体在第一个镜像部件被准备时才创建，没有镜像部件的场景不会创建它们。
 
 渲染器绘制的每个通道，其附件的每像素采样数都必须等于 `RendererOptions.SampleCount`：0 和 1 表示单采样，2 及以上经 `render3d.ClampSampleCount` 处理（设备支持 `Features.MSAA4x` 时为 4，否则为 1），与 `render3d.NewMSAATarget` 一致；`Renderer.SampleCount()` 返回处理后的采样数。NSGo 会跳过管线与通道不匹配的绘制，所以渲染器在采样数不同的通道里什么也画不出来。`Built.Environment.Antialiasing` 是场景 `environment.antialiasing` 要求的 `render3d.AAMode`；渲染目标归调用方所有，渲染器不会自行应用它。`msaa2x` 与 `msaa4x` 时，用 `Antialiasing.SampleCount()` 创建 `render3d.MSAATarget`（或交换链），并把同一个采样数传给 `RendererOptions.SampleCount`；`fxaa` 时以单采样绘制，再对结果运行 `render3d.FXAAPass`（[抗锯齿](render3d.md#抗锯齿msaatargetfxaapass)）。带局部雾体积的 `Built` 需要单采样的渲染器，因为雾体积通道要采样场景深度；否则 `NewRenderer` 返回错误。

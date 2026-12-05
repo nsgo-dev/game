@@ -297,7 +297,7 @@ go tool game render [flags] <scene.yaml>
 | `-in string` |  | project directory from which the scene's paths start |
 | `-msaa int` | `1` | software renderer sample count |
 | `-out string` | `render.png` | PNG file to write |
-| `-shading string` | `lit` | shading mode: lit or unlit |
+| `-shading string` | `lit` | shading mode: lit, unlit, depth, normal or id |
 | `-size string` | `1280x720` | output size in pixels as WxH |
 
 ## game new
