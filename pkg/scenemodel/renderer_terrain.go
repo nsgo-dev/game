@@ -381,7 +381,7 @@ func (r *Renderer) createTerrainPipelines(s Shading) error {
 		} else {
 			src, suffix = terrainLinearShaderWGSL, ".linear"
 		}
-	} else if s == ShadingUnlit {
+	} else if s != ShadingLit {
 		if fallback {
 			src, suffix = fallbackTerrainUnlitShaderWGSL, ".fallback.unlit"
 		} else {
@@ -435,7 +435,7 @@ func (r *Renderer) createTerrainPipelines(s Shading) error {
 		} else {
 			fSrc, fSuffix = foliageLinearShaderWGSL, ".linear"
 		}
-	} else if s == ShadingUnlit {
+	} else if s != ShadingLit {
 		if fallback {
 			fSrc, fSuffix = fallbackFoliageUnlitShaderWGSL, ".fallback.unlit"
 		} else {
