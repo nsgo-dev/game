@@ -1518,7 +1518,7 @@ textBatch.Draw(pass)
 
 ## 代码生成的网格属性
 
-`Mesh` 支持可选的每顶点 `Colors`、`Tangents` 和第二套 UV `UV2s`；`Validate` 检查它们要么为空，要么每个位置对应一个有限值。`GenerateNormals(smooth, angle)` 按三角形绕序计算法线，`smooth` 为真时对共享顶点的各面求平均（`angle` 折痕阈值暂未使用；平面法线要求各面不共享顶点）。`GenerateTangents()` 为每个顶点生成沿 U 增大方向、与法线正交的切线，`W` 记录手性，让带 UV 的程序生成几何体可以使用法线贴图材质。上传布局不变：`UploadMesh` 仍只写入位置、法线和 UV。
+`Mesh` 支持可选的每顶点 `Colors`、`Tangents` 和第二套 UV `UV2s`；`Validate` 检查它们要么为空，要么每个位置对应一个有限值。`GenerateNormals(smooth, angle)` 按三角形绕序计算法线，`smooth` 为真时对共享顶点的各面求平均（平面法线要求各面不共享顶点）。`smooth` 为真且 `angle`（单位为度）为正时，带索引的网格会保留折痕：在每个共享顶点周围，只有通过共享边相连、且法线夹角不超过 `angle` 的面才一起平滑，其余每组面各得到一份该顶点的副本，副本带有相同的 UV、颜色、切线和 `UV2s`，因此顶点与索引数据可能改变。面积为零的三角形不会引起拆分，结果也与三角形的排列顺序无关。`GenerateTangents()` 为每个顶点生成沿 U 增大方向、与法线正交的切线，`W` 记录手性，让带 UV 的程序生成几何体可以使用法线贴图材质。上传布局不变：`UploadMesh` 仍只写入位置、法线和 UV。
 
 ## 渲染通道计时账本
 
