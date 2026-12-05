@@ -689,7 +689,7 @@ func TestMergeCoversAllDocumentFields(t *testing.T) {
 		reflect.TypeFor[sceneformat.LayerDoc]():           20,
 		reflect.TypeFor[sceneformat.TilemapDoc]():         13,
 		reflect.TypeFor[sceneformat.TileLayerDoc]():       4,
-		reflect.TypeFor[sceneformat.ObjectDoc]():          66,
+		reflect.TypeFor[sceneformat.ObjectDoc]():          67,
 		reflect.TypeFor[sceneformat.OccluderDoc]():        4,
 		reflect.TypeFor[sceneformat.SpriteRef]():          2,
 		reflect.TypeFor[sceneformat.ParticlesRef]():       4,
@@ -699,7 +699,7 @@ func TestMergeCoversAllDocumentFields(t *testing.T) {
 		reflect.TypeFor[sceneformat.LightProbeGridDoc]():  5,
 		reflect.TypeFor[sceneformat.FogVolumeDoc]():       7,
 		reflect.TypeFor[sceneformat.LayerOverride]():      18,
-		reflect.TypeFor[sceneformat.ObjectOverride]():     62,
+		reflect.TypeFor[sceneformat.ObjectOverride]():     63,
 		reflect.TypeFor[sceneformat.ConnectionDoc]():      7,
 	}
 	for typ, want := range wantCounts {
@@ -1229,5 +1229,40 @@ func TestMergeLightMaskFields(t *testing.T) {
 	}
 	if len(resConflict.Conflicts) != 1 || resConflict.Conflicts[0].Field != "lightMask" {
 		t.Fatalf("expected 1 lightMask conflict, got %+v", resConflict.Conflicts)
+	}
+}
+
+func TestMergeFurFieldChanges(t *testing.T) {
+	base := &sceneformat.SceneDoc{Version: 4, Layers: []sceneformat.LayerDoc{{Name: "world", Objects: []sceneformat.ObjectDoc{{ID: "pet", Fur: &sceneformat.FurDoc{Version: 2, Count: 10, Length: .2, Segments: 2}}}}}}
+	ours := cloneDoc(t, base)
+	theirs := cloneDoc(t, base)
+	ours.Layers[0].Objects[0].Fur.RootColor = "#884422"
+	theirs.Layers[0].Objects[0].Fur.TipColor = "#221144"
+	res, err := sceneformat.Merge(base, ours, theirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := res.Doc.Layers[0].Objects[0].Fur
+	if got.RootColor != "#884422" || got.TipColor != "#221144" {
+		t.Fatalf("fur merge = %+v", got)
+	}
+}
+
+func TestMergeFurNumericFieldChanges(t *testing.T) {
+	base := &sceneformat.SceneDoc{Version: 4, Layers: []sceneformat.LayerDoc{{Name: "world", Objects: []sceneformat.ObjectDoc{{ID: "pet", Fur: &sceneformat.FurDoc{Version: 2, Count: 10, Length: .2, Segments: 2}}}}}}
+	ours := cloneDoc(t, base)
+	theirs := cloneDoc(t, base)
+	ours.Layers[0].Objects[0].Fur.Count = 20
+	theirs.Layers[0].Objects[0].Fur.Length = .4
+	res, err := sceneformat.Merge(base, ours, theirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.HasConflicts() {
+		t.Fatalf("unexpected conflicts: %+v", res.Conflicts)
+	}
+	got := res.Doc.Layers[0].Objects[0].Fur
+	if got.Count != 20 || got.Length != .4 {
+		t.Fatalf("fur numeric merge = %+v", got)
 	}
 }
