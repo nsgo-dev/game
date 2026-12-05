@@ -2008,6 +2008,14 @@
             "cylinder"
           ]
         },
+        "skin": {
+          "description": "Skin optionally binds this mesh to scene joints with automatic envelope weights. Requires Mesh or CSG and cannot be combined with Model. Version 4.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SkinDoc"
+            }
+          ]
+        },
         "flipX": {
           "description": "FlipX and FlipY mirror the sprite inside its untrimmed frame box.",
           "type": "boolean"
@@ -3214,6 +3222,36 @@
           "default": true
         }
       },
+      "additionalProperties": false
+    },
+    "SkinDoc": {
+      "description": "SkinDoc describes automatic envelope skinning of a mesh to scene joints.",
+      "type": "object",
+      "properties": {
+        "joints": {
+          "description": "Joints lists scene object IDs in chain order.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "radius": {
+          "description": "Radius is the envelope radius in world units; zero selects a mesh-derived default.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "subdivisions": {
+          "description": "Subdivisions adds rings along primitive Y axis for deformation.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "joints"
+      ],
       "additionalProperties": false
     },
     "SoundEmitterDoc": {

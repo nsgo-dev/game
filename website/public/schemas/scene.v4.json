@@ -2731,6 +2731,14 @@
             "cylinder"
           ]
         },
+        "skin": {
+          "description": "Skin optionally binds this mesh to scene joints with automatic envelope weights. Requires Mesh or CSG and cannot be combined with Model. Version 4.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SkinDoc"
+            }
+          ]
+        },
         "model": {
           "description": "Model optionally names the glTF 2.0 model the object draws in 3D, a .gltf or .glb file named by its slash-separated path from the project root, such as \"models/crate.glb\". Without ModelNode or ModelMesh the object draws every node of the model's default scene; package scenemodel loads it through a ModelResolver. Version 2.",
           "type": "string"
@@ -3373,6 +3381,14 @@
             "plane",
             "capsule",
             "cylinder"
+          ]
+        },
+        "skin": {
+          "description": "Skin replaces automatic skinning configuration. Version 4.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SkinDoc"
+            }
           ]
         },
         "model": {
@@ -4631,6 +4647,36 @@
           "default": true
         }
       },
+      "additionalProperties": false
+    },
+    "SkinDoc": {
+      "description": "SkinDoc describes automatic envelope skinning of a mesh to scene joints.",
+      "type": "object",
+      "properties": {
+        "joints": {
+          "description": "Joints lists scene object IDs in chain order.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "radius": {
+          "description": "Radius is the envelope radius in world units; zero selects a mesh-derived default.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "subdivisions": {
+          "description": "Subdivisions adds rings along primitive Y axis for deformation.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "joints"
+      ],
       "additionalProperties": false
     },
     "SkyDoc": {

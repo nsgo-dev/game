@@ -119,6 +119,12 @@ func TestSceneV4ValidationErrors(t *testing.T) {
 		want string
 	}{
 		{"v3_environment", "version: 3\nenvironment:\n  exposure: 1\n", "environment needs version 4"},
+		{"v3_skin", "version: 3\nlayers:\n  - name: a\n    objects:\n      - id: m\n        mesh: box\n        skin: {joints: [root]}\n", "skin needs version 4"},
+		{"skin_without_geometry", "version: 4\nlayers:\n  - name: a\n    objects:\n      - id: m\n        skin: {joints: [root]}\n", "skin requires mesh or csg"},
+		{"skin_model_conflict", "version: 4\nlayers:\n  - name: a\n    objects:\n      - id: m\n        model: m.glb\n        skin: {joints: [root]}\n", "skin cannot be combined with model"},
+		{"skin_duplicate_joint", "version: 4\nlayers:\n  - name: a\n    objects:\n      - id: m\n        mesh: box\n        skin: {joints: [root, root]}\n", "skin joint \"root\" is repeated"},
+		{"skin_negative_radius", "version: 4\nlayers:\n  - name: a\n    objects:\n      - id: m\n        mesh: box\n        skin: {joints: [root], radius: -1}\n", "skin radius must be finite and non-negative"},
+		{"skin_negative_subdivisions", "version: 4\nlayers:\n  - name: a\n    objects:\n      - id: m\n        mesh: box\n        skin: {joints: [root], subdivisions: -1}\n", "skin subdivisions must be non-negative"},
 		{"v3_light", "version: 3\nlayers:\n  - name: a\n    objects:\n      - id: l\n        light:\n          kind: point\n", "light needs version 4"},
 		{"v3_camera", "version: 3\nlayers:\n  - name: a\n    objects:\n      - id: c\n        camera:\n          current: true\n", "camera needs version 4"},
 		{"v3_override_light", "version: 3\ninherits: base.scene.yaml\noverrides:\n  l:\n    light:\n      kind: point\n", "light needs version 4"},

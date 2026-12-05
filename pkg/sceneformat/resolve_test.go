@@ -587,7 +587,7 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 
 	// Setting every override field changes every overridable field of a zero object. The 3D look fields exclude each other (a primitive, a model narrowed to a node or to a mesh, or a grid map), so each variant sets one valid combination of them, and together they set them all. CSG excludes the others too, so only the variant whose look names csg sets it.
 	variants := []map[string]string{
-		{"mesh": "box", "model": "", "modelNode": "", "modelMesh": "", "gridMap": "", "terrain": "", "grid": ""},
+		{"mesh": "box", "skin": "", "model": "", "modelNode": "", "modelMesh": "", "gridMap": "", "terrain": "", "grid": ""},
 		{"mesh": "", "model": "m.glb", "modelNode": "n", "modelMesh": "", "gridMap": "", "terrain": "", "grid": ""},
 		{"mesh": "", "model": "m.glb", "modelNode": "", "modelMesh": "m", "gridMap": "", "terrain": "", "grid": ""},
 		{"mesh": "", "model": "", "modelNode": "", "modelMesh": "", "gridMap": "levels/keep.gridmap.yaml", "terrain": "", "grid": ""},
@@ -679,6 +679,8 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 						e.Set(reflect.ValueOf(sceneformat.SoundZoneDoc{Bus: "cave"}))
 					case reflect.TypeFor[sceneformat.LightmapDoc]():
 						e.Set(reflect.ValueOf(sceneformat.LightmapDoc{Static: true, TexelScale: 2}))
+					case reflect.TypeFor[sceneformat.SkinDoc]():
+						e.Set(reflect.ValueOf(sceneformat.SkinDoc{Joints: []string{"j"}, Radius: 1}))
 					case reflect.TypeFor[sceneformat.VisibilityRangeDoc]():
 						e.Set(reflect.ValueOf(sceneformat.VisibilityRangeDoc{Begin: 1, End: 20, EndMargin: 2, Fade: sceneformat.VisibilityFadeSelf}))
 					default:
