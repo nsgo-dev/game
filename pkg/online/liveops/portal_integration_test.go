@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game"
-	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/hostbridge"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/online/liveops"
@@ -153,7 +152,7 @@ func TestPortalWithHostBridgeActionsAndCrazyGamesMuteAudio(t *testing.T) {
 		bridge.GameplayStarted()
 		bridge.GameplayStopped()
 	})
-	app.WaitUntil(testwait.Deadline, func() bool {
+	app.WaitUntil(time.Second, func() bool {
 		return len(sdk.snapshot()) == 3
 	})
 	if got := sdk.snapshot(); !slices.Equal(got, []string{"loading", "start", "stop"}) {
@@ -191,7 +190,7 @@ func TestPortalWithHostBridgeActionsAndCrazyGamesMuteAudio(t *testing.T) {
 		mutedMid = mixer.Suspended()
 		heldMid = actions.Pressed("jump")
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return busyDone })
+	app.WaitUntil(time.Second, func() bool { return busyDone })
 	if !pausedMid || !mutedMid || heldMid {
 		t.Fatalf("during break: paused=%v muted=%v held=%v, want true/true/false", pausedMid, mutedMid, heldMid)
 	}
@@ -200,7 +199,7 @@ func TestPortalWithHostBridgeActionsAndCrazyGamesMuteAudio(t *testing.T) {
 	}
 
 	close(gate)
-	app.WaitUntil(testwait.Deadline, func() bool { return breakDone })
+	app.WaitUntil(time.Second, func() bool { return breakDone })
 	if breakErr != nil {
 		t.Fatalf("BreakAsync err = %v", breakErr)
 	}
@@ -220,7 +219,7 @@ func TestPortalWithHostBridgeActionsAndCrazyGamesMuteAudio(t *testing.T) {
 
 	// Clearing CrazyGames muteAudio releases the portal mute hold.
 	sdk.setMuted(false)
-	app.WaitUntil(testwait.Deadline, func() bool {
+	app.WaitUntil(time.Second, func() bool {
 		var s bool
 		app.Post(func() { s = mixer.Suspended() })
 		app.Settle()
@@ -237,7 +236,7 @@ func TestPortalWithHostBridgeActionsAndCrazyGamesMuteAudio(t *testing.T) {
 			breakDone = true
 		})
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return breakDone })
+	app.WaitUntil(time.Second, func() bool { return breakDone })
 	app.Post(func() {
 		pausedEnd = loop.Paused
 		loop.SetPaused(false)
@@ -262,7 +261,7 @@ func TestPortalWithHostBridgeActionsAndCrazyGamesMuteAudio(t *testing.T) {
 			rewDone = true
 		})
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return rewDone })
+	app.WaitUntil(time.Second, func() bool { return rewDone })
 	if rewErr != nil || !rewGranted {
 		t.Fatalf("RewardedAsync success = %v, %v; want true, nil", rewGranted, rewErr)
 	}
@@ -277,7 +276,7 @@ func TestPortalWithHostBridgeActionsAndCrazyGamesMuteAudio(t *testing.T) {
 			rewDone = true
 		})
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return rewDone })
+	app.WaitUntil(time.Second, func() bool { return rewDone })
 	if rewGranted || rewErr == nil {
 		t.Fatalf("RewardedAsync error = %v, %v; want false, non-nil", rewGranted, rewErr)
 	}
@@ -344,7 +343,7 @@ func TestAdsOverPortalWithHostBridgeAndActions(t *testing.T) {
 	}
 
 	close(gate)
-	app.WaitUntil(testwait.Deadline, func() bool { return showDone })
+	app.WaitUntil(time.Second, func() bool { return showDone })
 	var pausedEnd, mutedEnd bool
 	app.Post(func() {
 		pausedEnd = loop.Paused

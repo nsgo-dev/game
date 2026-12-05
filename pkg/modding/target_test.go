@@ -168,3 +168,50 @@ func TestManagerRunIsolatesAFaultingMod(t *testing.T) {
 	})
 	app.Settle()
 }
+
+func TestProvideModMakesTheModTheCallerOfWhatRendersUnderTheScope(t *testing.T) {
+	fsys := fstest.MapFS{
+		"a/mod.yaml": {Data: []byte("manifestVersion: 1\nid: dev.example.a\nname: A\nversion: 1.0.0\nentry: mod.ts\n")},
+		"a/mod.ts":   {Data: []byte("")},
+	}
+	var (
+		mgr        *modding.Manager
+		provideErr error
+		missingErr error
+		caller     string
+		callerErr  error
+	)
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mgr = modding.NewManager(cx, modding.ManagerOptions{})
+		if _, err := mgr.DiscoverFS(fsys); err != nil {
+			t.Fatal(err)
+		}
+		if err := mgr.LoadAll(); err != nil {
+			t.Fatal(err)
+		}
+		return core.Dynamic(func(cx *core.Scope) core.Node {
+			if _, err := modding.Caller(cx); err == nil {
+				t.Error("Caller found a mod before ProvideMod")
+			}
+			missingErr = mgr.ProvideMod(cx, "missing")
+			provideErr = mgr.ProvideMod(cx, "dev.example.a")
+			return core.Dynamic(func(cx *core.Scope) core.Node {
+				api, err := modding.Caller(cx)
+				callerErr = err
+				if api != nil {
+					caller = api.Manifest().ID
+				}
+				return core.View{}
+			})
+		})
+	}).Settle()
+	if !errors.Is(missingErr, modding.ErrNotFound) {
+		t.Errorf("ProvideMod(missing) = %v, want ErrNotFound", missingErr)
+	}
+	if provideErr != nil {
+		t.Fatalf("ProvideMod = %v", provideErr)
+	}
+	if callerErr != nil || caller != "dev.example.a" {
+		t.Fatalf("Caller under the scope = %q, %v; want dev.example.a", caller, callerErr)
+	}
+}

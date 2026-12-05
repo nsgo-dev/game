@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"sync"
 	"testing"
+	"time"
 
-	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/online/achievements"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gameservices"
@@ -168,7 +168,7 @@ achievements:
 	if err := tracker.Add("collector", 1); err != nil {
 		t.Fatal(err)
 	}
-	app.WaitUntil(testwait.Deadline, func() bool {
+	app.WaitUntil(time.Second, func() bool {
 		errMu.Lock()
 		defer errMu.Unlock()
 		return lastErr != nil
@@ -185,7 +185,7 @@ achievements:
 
 	// Retry via Flush succeeds and unlocks medal 4201.
 	tracker.Flush()
-	app.WaitUntil(testwait.Deadline, func() bool {
+	app.WaitUntil(time.Second, func() bool {
 		return len(tracker.Pending(achievements.Newgrounds)) == 0
 	})
 	mu.Lock()

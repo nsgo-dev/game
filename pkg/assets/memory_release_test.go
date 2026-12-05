@@ -5,8 +5,8 @@ package assets_test
 import (
 	"testing"
 	"testing/fstest"
+	"time"
 
-	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/core"
@@ -29,7 +29,7 @@ func TestMemoryTrackingIsAReleaseBuildNoOp(t *testing.T) {
 		mgr.LoadGroup("level1", nil)
 		return core.View{}
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Done() })
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
 	if got := mem.TotalBytes(); got != 0 {
 		t.Fatalf("TotalBytes() in release build = %d, want 0", got)
 	}

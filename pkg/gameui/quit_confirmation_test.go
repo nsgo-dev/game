@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/nsgo/core"
@@ -38,7 +37,7 @@ func TestQuitConfirmationKeyboard(t *testing.T) {
 			t.Fatal("Save and quit was available without a save callback")
 		}
 		app.Key(key)
-		app.WaitForGone("id:quit-confirmation", testwait.Deadline)
+		app.WaitForGone("id:quit-confirmation", time.Second)
 		if app.Quits != 0 {
 			t.Fatalf("%s let the application quit", key)
 		}
@@ -99,13 +98,13 @@ func TestQuitConfirmationControllerSave(t *testing.T) {
 	}
 	press(gamepad.ButtonEast)
 	app.Advance(250 * time.Millisecond)
-	app.WaitForGone("id:quit-confirmation", testwait.Deadline)
+	app.WaitForGone("id:quit-confirmation", time.Second)
 	if saves != 0 || answers != 0 {
 		t.Fatalf("controller cancel saved or quit: saves=%d answers=%d", saves, answers)
 	}
 
 	app.Post(func() { open.Set(true) })
-	app.WaitFor("id:quit-confirmation-cancel", testwait.Deadline)
+	app.WaitFor("id:quit-confirmation-cancel", time.Second)
 	press(gamepad.ButtonDPadRight)
 	press(gamepad.ButtonDPadRight)
 	if !app.Find("id:quit-confirmation-save").Focused {
@@ -118,7 +117,7 @@ func TestQuitConfirmationControllerSave(t *testing.T) {
 	}
 	press(gamepad.ButtonSouth)
 	app.Advance(250 * time.Millisecond)
-	app.WaitForGone("id:quit-confirmation", testwait.Deadline)
+	app.WaitForGone("id:quit-confirmation", time.Second)
 	if saves != 2 || answers != 1 {
 		t.Fatalf("save retry: saves=%d answers=%d", saves, answers)
 	}

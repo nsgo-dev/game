@@ -691,7 +691,7 @@ func CommandPaletteView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 			Label:       ed.T("palette.label"),
 			SearchLabel: ed.T("palette.searchLabel"),
 			Placeholder: ed.T("palette.placeholder"),
-			Empty:       ed.T("palette.empty"),
+			EmptyText:   ed.T("palette.empty"),
 			Query: func() *string {
 				q := query.Get()
 				return &q

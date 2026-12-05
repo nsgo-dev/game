@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/nsgo/core"
@@ -202,7 +203,7 @@ func TestSaveAndQuitThatFailsShowsTheNotice(t *testing.T) {
 		t.Fatalf("after a failed Save and quit: quits=%d notice=%+v", p.app.Quits, p.g.notice)
 	}
 	p.app.Key("Escape")
-	p.app.WaitForGone("id:quit-confirmation", waitDeadline)
+	p.app.WaitForGone("id:quit-confirmation", time.Second)
 	if got := p.app.Find("id:notice-title").Text; got != "Storage is full" {
 		t.Fatalf("title = %q after closing the quit question", got)
 	}

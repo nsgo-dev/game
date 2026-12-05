@@ -18,7 +18,6 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/quality"
@@ -137,7 +136,7 @@ image:
 	app.Post(func() {
 		mgr.LoadGroup("level1", func(err error) { loadErr = err })
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("level1").Done() })
+	app.WaitUntil(time.Second, func() bool { return mgr.Group("level1").Done() })
 	if loadErr != nil {
 		t.Fatalf("LoadGroup (Low): %v", loadErr)
 	}
@@ -191,7 +190,7 @@ image:
 		mgr.ReleaseGroup("level1")
 		mgr.LoadGroup("level1", func(err error) { loadErr = err })
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("level1").Done() })
+	app.WaitUntil(time.Second, func() bool { return mgr.Group("level1").Done() })
 	if loadErr != nil {
 		t.Fatalf("LoadGroup (High): %v", loadErr)
 	}
@@ -229,7 +228,7 @@ image:
 		mgr.ReleaseGroup("level1")
 		mgr.LoadGroup("level1", func(err error) { loadErr = err })
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("level1").Done() })
+	app.WaitUntil(time.Second, func() bool { return mgr.Group("level1").Done() })
 	if loadErr != nil {
 		t.Fatalf("LoadGroup (SetAtlasScale 0.5): %v", loadErr)
 	}
@@ -262,7 +261,7 @@ image:
 			oneOffDone++
 		})
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return oneOffDone == 2 })
+	app.WaitUntil(time.Second, func() bool { return oneOffDone == 2 })
 	if oneOffActors == nil || oneOffActors.Image.URI != "asset:atlases/actors@0.5x.png" {
 		t.Fatalf("LoadAtlas actors = %+v, want @0.5x", oneOffActors)
 	}
@@ -277,7 +276,7 @@ image:
 			mgr.ReleaseGroup("level1")
 			mgr.LoadGroup("level1", func(err error) { loadErr = err })
 		})
-		app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("level1").Done() })
+		app.WaitUntil(time.Second, func() bool { return mgr.Group("level1").Done() })
 		if loadErr != nil {
 			t.Fatalf("LoadGroup(scale=%v): %v", s, loadErr)
 		}
@@ -295,7 +294,7 @@ image:
 		mgr.Group("inline").AddAtlas("inlineActors", "asset:atlases/actors.json", core.ImageSource{Data: []byte("inline-1x")})
 		mgr.LoadGroup("inline", func(err error) { loadErr = err })
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("inline").Done() })
+	app.WaitUntil(time.Second, func() bool { return mgr.Group("inline").Done() })
 	if loadErr != nil {
 		t.Fatalf("LoadGroup(inline): %v", loadErr)
 	}

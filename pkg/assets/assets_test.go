@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game"
-	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/audio"
@@ -146,18 +145,18 @@ func TestAsyncGroupLoadsMixedAssetsWithoutBlockingFrames(t *testing.T) {
 	}
 
 	// Sound and image finish via NSGo's platform callbacks (2 of 5 = 0.4).
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Loaded() == 2 })
+	app.WaitUntil(time.Second, func() bool { return group.Loaded() == 2 })
 
 	// Release the gated assets one at a time and check progress advances.
 	close(atlasGate)
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Loaded() == 3 })
+	app.WaitUntil(time.Second, func() bool { return group.Loaded() == 3 })
 	app.Advance(50 * time.Millisecond)
 
 	close(mapGate)
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Loaded() == 4 })
+	app.WaitUntil(time.Second, func() bool { return group.Loaded() == 4 })
 
 	close(fontGate)
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Done() })
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
 
 	select {
 	case err := <-doneCh:
@@ -276,7 +275,7 @@ func TestEmptyGroupAndIdempotentLoad(t *testing.T) {
 	}
 
 	close(gate)
-	app.WaitUntil(testwait.Deadline, func() bool { return sharedGroup.Done() })
+	app.WaitUntil(time.Second, func() bool { return sharedGroup.Done() })
 	if reads.Load() != 1 {
 		t.Fatalf("reads=%d, want 1", reads.Load())
 	}
@@ -337,7 +336,7 @@ func TestReleaseGroupClosesSoundsRunsHooksAndReloads(t *testing.T) {
 		return core.View{}
 	}, envWithMedia()...)
 
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Done() })
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
 	if len(app.Sounds) != 2 {
 		t.Fatalf("decoded sounds = %d, want 2", len(app.Sounds))
 	}
@@ -396,7 +395,7 @@ func TestReleaseGroupClosesSoundsRunsHooksAndReloads(t *testing.T) {
 			reloaded = true
 		})
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return reloaded })
+	app.WaitUntil(time.Second, func() bool { return reloaded })
 	if reloadErr != nil {
 		t.Fatalf("reload error: %v", reloadErr)
 	}
@@ -467,7 +466,7 @@ func TestLoadingErrorReportsCleanlyWithoutHanging(t *testing.T) {
 		return core.View{}
 	}, envWithMedia()...)
 
-	app.WaitUntil(testwait.Deadline, func() bool { return doneFired.Load() })
+	app.WaitUntil(time.Second, func() bool { return doneFired.Load() })
 	if doneErr == nil || !strings.Contains(doneErr.Error(), "disk read failed") {
 		t.Fatalf("doneErr = %v, want error containing 'disk read failed'", doneErr)
 	}
@@ -506,7 +505,7 @@ func TestLoadingErrorReportsCleanlyWithoutHanging(t *testing.T) {
 			doneFired.Store(true)
 		})
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return doneFired.Load() })
+	app.WaitUntil(time.Second, func() bool { return doneFired.Load() })
 	if doneErr != nil || !group.Done() || group.Progress() != 1 || group.Err() != nil {
 		t.Fatalf("retry failed: doneErr=%v done=%v progress=%v err=%v", doneErr, group.Done(), group.Progress(), group.Err())
 	}
@@ -586,7 +585,7 @@ func TestDisposingScopeMidLoadCancelsAndReleasesWithoutLeaking(t *testing.T) {
 	}, envWithMedia()...)
 
 	// Wait for the sound to decode while the other assets remain in flight.
-	app.WaitUntil(testwait.Deadline, func() bool { return len(app.Sounds) == 1 })
+	app.WaitUntil(time.Second, func() bool { return len(app.Sounds) == 1 })
 
 	// Dispose the child scope mid-load.
 	app.Post(func() { shown.Set(false) })
@@ -610,7 +609,7 @@ func TestDisposingScopeMidLoadCancelsAndReleasesWithoutLeaking(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("late group custom resource was not released after scope disposal")
 	}
-	app.WaitUntil(testwait.Deadline, func() bool { return directReleased.Load() == 1 })
+	app.WaitUntil(time.Second, func() bool { return directReleased.Load() == 1 })
 	app.Advance(50 * time.Millisecond)
 
 	if groupReleased.Load() != 1 || directReleased.Load() != 1 {
@@ -678,17 +677,17 @@ func TestLoadingScreenShowsProgressAndCallsOnReady(t *testing.T) {
 	app.Find("role:progressbar")
 
 	// Sound finishes first (1/3 = 33%).
-	app.WaitFor("text:33%", testwait.Deadline)
+	app.WaitFor("text:33%", time.Second)
 
 	// Complete first file asset (2/3 = 67%).
 	close(gate1)
-	app.WaitFor("text:67%", testwait.Deadline)
+	app.WaitFor("text:67%", time.Second)
 
 	// Complete second asset -> after MinDisplay, OnReady switches to the game view.
 	close(gate2)
-	app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("intro").Done() })
+	app.WaitUntil(time.Second, func() bool { return mgr.Group("intro").Done() })
 	app.Advance(assets.DefaultLoadingMinDisplay)
-	app.WaitFor("text:Game Ready", testwait.Deadline)
+	app.WaitFor("text:Game Ready", time.Second)
 	if app.Exists("id:loading-screen") {
 		t.Fatal("loading screen still mounted after OnReady switched views")
 	}
@@ -741,11 +740,11 @@ func TestLoadingViewCustomRenderAndError(t *testing.T) {
 		}
 	}, envWithMedia()...)
 
-	app.WaitUntil(testwait.Deadline, func() bool { return errFired.Load() && emptyReady.Load() })
+	app.WaitUntil(time.Second, func() bool { return errFired.Load() && emptyReady.Load() })
 	if gotErr == nil || !strings.Contains(gotErr.Error(), "asset missing") {
 		t.Fatalf("OnError got %v, want error containing 'asset missing'", gotErr)
 	}
-	app.WaitFor("text:asset missing", testwait.Deadline)
+	app.WaitFor("text:asset missing", time.Second)
 }
 
 func TestDefaultFSReadsAssetURIs(t *testing.T) {
@@ -767,7 +766,7 @@ func TestDefaultFSReadsAssetURIs(t *testing.T) {
 		return core.View{}
 	}, envWithMedia()...)
 
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Done() })
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
 	atlas, ok := group.Atlas("hero")
 	if !ok || len(atlas.Frames) != 2 {
 		t.Fatalf("atlas = %+v, ok=%v", atlas, ok)
@@ -839,7 +838,7 @@ func TestStandaloneAsyncLoaders(t *testing.T) {
 		return core.View{}
 	}, envWithMedia()...)
 
-	app.WaitUntil(testwait.Deadline, func() bool { return doneCount.Load() == 5 })
+	app.WaitUntil(time.Second, func() bool { return doneCount.Load() == 5 })
 	if string(gotBytes) != "font-bytes" || !gotAtlas || gotSound == nil || gotCustom != "world-1" || gotErr == nil {
 		t.Fatalf("bytes=%q atlas=%v sound=%v custom=%q err=%v", string(gotBytes), gotAtlas, gotSound != nil, gotCustom, gotErr)
 	}
@@ -871,7 +870,7 @@ func TestReleaseGroupMidLoadCancelsAndDoesNotLeak(t *testing.T) {
 		return core.View{}
 	}, envWithMedia()...)
 
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Loaded() == 1 })
+	app.WaitUntil(time.Second, func() bool { return group.Loaded() == 1 })
 	app.Post(func() { mgr.ReleaseGroup("mid") })
 	app.Settle()
 
@@ -883,7 +882,7 @@ func TestReleaseGroupMidLoadCancelsAndDoesNotLeak(t *testing.T) {
 	}
 
 	close(lateGate)
-	app.WaitUntil(testwait.Deadline, func() bool { return lateReleased.Load() == 1 })
+	app.WaitUntil(time.Second, func() bool { return lateReleased.Load() == 1 })
 	app.Advance(50 * time.Millisecond)
 
 	if callbackFired.Load() {

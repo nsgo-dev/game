@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
-	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
@@ -52,7 +52,7 @@ func loadReloadGroup(t *testing.T) (*nsgotest.App, *assets.Manager, *int) {
 			},
 		}
 	}, envWithMedia()...)
-	app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("level1").Done() })
+	app.WaitUntil(time.Second, func() bool { return mgr.Group("level1").Done() })
 	return app, mgr, &draws
 }
 
@@ -219,7 +219,7 @@ func TestReloadSkipsFilesAPackGroupReadsFromItsOwnFS(t *testing.T) {
 		}
 		return core.Canvas{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8)}}
 	}, envWithMedia()...)
-	app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("base").Done() && mgr.Group("dlc").Done() })
+	app.WaitUntil(time.Second, func() bool { return mgr.Group("base").Done() && mgr.Group("dlc").Done() })
 
 	var (
 		atlasNames, fontNames, sharedNames []string
@@ -277,7 +277,7 @@ func TestReloadFollowsTheDensityTheScreenShows(t *testing.T) {
 		})
 		return core.Canvas{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8)}}
 	}, nsgotest.Environment(core.Environment{PixelRatio: 2}))
-	app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("ui").Done() })
+	app.WaitUntil(time.Second, func() bool { return mgr.Group("ui").Done() })
 
 	reload := func(uri, data string) ([]string, core.ImageSource, *sprite.Atlas) {
 		t.Helper()

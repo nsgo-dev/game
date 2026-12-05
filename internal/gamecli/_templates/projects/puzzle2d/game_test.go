@@ -295,13 +295,13 @@ func TestKeyboardAndAssistivePressesOnTheBoardMakeNoMove(t *testing.T) {
 	}
 }
 
-// TestPressesBesideTheBoardMakeNoMove presses the counters above the board and the gap beside the buttons below it, which let presses through to the board's view.
+// TestPressesBesideTheBoardMakeNoMove presses the band above the board, over the counters but clear of their text, and the gap beside the buttons below it, which let presses through to the board's view.
 func TestPressesBesideTheBoardMakeNoMove(t *testing.T) {
 	app, g := startGame(t)
 	app.Press("level-1")
 	app.Advance(stepTime)
 	w, h := g.viewSize.Width, g.viewSize.Height
-	for _, at := range []core.Point{{X: w / 2, Y: 20}, {X: 8, Y: h - 30}, {X: w - 8, Y: h - 30}} {
+	for _, at := range []core.Point{{X: w / 2, Y: 8}, {X: 8, Y: h - 30}, {X: w - 8, Y: h - 30}} {
 		app.PressAt("board", at)
 		app.Advance(settleTime)
 		if b := g.board(); b.Moves != 0 {

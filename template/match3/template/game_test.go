@@ -446,7 +446,7 @@ func TestInvalidSwapAndPressesOffTheBoardCostNothing(t *testing.T) {
 		t.Fatal("an invalid swap did not animate")
 	}
 	settled(t, app, g)
-	for _, at := range []core.Point{{X: 4, Y: 30}, {X: g.viewSize.Width / 2, Y: 20}, {X: 4, Y: g.viewSize.Height - 30}} {
+	for _, at := range []core.Point{{X: 4, Y: 30}, {X: g.viewSize.Width / 2, Y: 8}, {X: 4, Y: g.viewSize.Height - 30}} {
 		app.PressAt("board", at)
 		app.Advance(stepTime)
 	}

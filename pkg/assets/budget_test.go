@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
-	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -21,7 +21,7 @@ func TestManagerBudgetRejects(t *testing.T) {
 		return nil
 	})
 	// The read finishes on a goroutine and posts its result to the app, so the callback runs only while the app is pumped.
-	app.WaitUntil(testwait.Deadline, func() bool { return len(done) == 1 })
+	app.WaitUntil(time.Second, func() bool { return len(done) == 1 })
 	err := <-done
 	var budget *assets.MemoryBudgetError
 	if !errors.As(err, &budget) {
@@ -40,7 +40,7 @@ func TestMemoryPressureReleasesOnlyEvictableGroups(t *testing.T) {
 		m.LoadGroup("cache", func(err error) { done <- err })
 		return nil
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return len(done) == 2 })
+	app.WaitUntil(time.Second, func() bool { return len(done) == 2 })
 	for range 2 {
 		if err := <-done; err != nil {
 			t.Fatalf("load: %v", err)

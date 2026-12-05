@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/assets/remote"
 	"github.com/nsgo-dev/nsgo/core"
@@ -64,7 +63,7 @@ func TestRemoteStreamingBytesAdvanceProgress(t *testing.T) {
 	})
 
 	<-firstChunkSent
-	app.WaitUntil(testwait.Deadline, func() bool { return group.BytesLoaded() > 0 })
+	app.WaitUntil(time.Second, func() bool { return group.BytesLoaded() > 0 })
 	midBytes := group.BytesLoaded()
 	midProg := group.Progress()
 	if group.BytesTotal() != int64(len(payload)) {
@@ -75,7 +74,7 @@ func TestRemoteStreamingBytesAdvanceProgress(t *testing.T) {
 	}
 
 	close(midGate)
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Done() })
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
 	if group.BytesLoaded() != int64(len(payload)) || group.Progress() != 1 {
 		t.Fatalf("final = %v (%d/%d), want 1.0 full", group.Progress(), group.BytesLoaded(), group.BytesTotal())
 	}

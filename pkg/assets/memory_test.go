@@ -16,7 +16,6 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/audio"
@@ -62,7 +61,7 @@ func TestMemoryTrackerTracksDecodedSizesAndRelease(t *testing.T) {
 		mgr.LoadGroup("level1", nil)
 		return core.View{}
 	}, envWithMedia()...)
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Done() })
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
 
 	pcmBytes := int64(math.Round((100 * time.Millisecond).Seconds() * 44100 * 2 * 2))
 	want := int64(32*16*4 + 320*180*4 + len("BMFont-data") + 4096)
@@ -92,7 +91,7 @@ func TestMemoryTrackerTracksDecodedSizesAndRelease(t *testing.T) {
 	}
 
 	app.Post(func() { mgr.LoadGroup("level1", nil) })
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Done() })
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
 	if got := mem.TotalBytes(); got != want {
 		t.Fatalf("TotalBytes() after reloading the released group = %d, want %d", got, want)
 	}
@@ -117,7 +116,7 @@ func TestMemoryTrackerAtlasWithoutPageSizeUsesImageSize(t *testing.T) {
 		mgr.LoadGroup("level1", nil)
 		return core.View{}
 	}, envWithMedia()...)
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Done() })
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
 	if got, want := mem.TotalBytes(), int64(32*16*4); got != want {
 		t.Fatalf("TotalBytes() for an atlas without meta.size = %d, want the prefetched 32x16 page, %d", got, want)
 	}
@@ -135,7 +134,7 @@ func TestMemoryTrackerSetFSUntracksLoadedAssets(t *testing.T) {
 		mgr.LoadGroup("level1", nil)
 		return core.View{}
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Done() })
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
 	if got := mem.TotalBytes(); got != 4 {
 		t.Fatalf("TotalBytes() before SetFS = %d, want 4", got)
 	}
@@ -156,7 +155,7 @@ func TestMemoryTrackerSetFSSameFilesystemKeepsLoadedAssets(t *testing.T) {
 		mgr.LoadGroup("level1", nil)
 		return core.View{}
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Done() })
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
 	app.Post(func() { group.SetFS(fsys) })
 	app.Settle()
 	if got := mem.TotalBytes(); got != 4 {
@@ -195,12 +194,12 @@ func TestMemoryTrackerFailedLoadUntracksPartialAssets(t *testing.T) {
 		mgr.LoadGroup("broken", func(err error) { doneErr = err })
 		return core.View{}
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Loaded() == 1 })
+	app.WaitUntil(time.Second, func() bool { return group.Loaded() == 1 })
 	if got, want := mem.TotalBytes(), int64(len("tracked before the failure")); got != want {
 		t.Fatalf("TotalBytes() before failure = %d, want %d", got, want)
 	}
 	close(fail)
-	app.WaitUntil(testwait.Deadline, func() bool { return doneErr != nil })
+	app.WaitUntil(time.Second, func() bool { return doneErr != nil })
 	// Already-loaded items stay retained (and accounted for) so Retry only loads
 	// missing items; releasing the failed group untracks them completely.
 	if got, want := mem.TotalBytes(), int64(len("tracked before the failure")); got != want {
@@ -229,7 +228,7 @@ func TestMemoryTrackerReloadReplacesDecodedSizes(t *testing.T) {
 		mgr.LoadGroup("level1", nil)
 		return core.View{}
 	}, envWithMedia()...)
-	app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("level1").Done() })
+	app.WaitUntil(time.Second, func() bool { return mgr.Group("level1").Done() })
 	if got, want := mem.TotalBytes(), int64(32*16*4+320*180*4+2); got != want {
 		t.Fatalf("initial TotalBytes() = %d, want %d", got, want)
 	}
@@ -307,7 +306,7 @@ func TestMemoryTrackerReloadCustomSized(t *testing.T) {
 		mgr.LoadGroup("level1", nil)
 		return core.View{}
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Done() })
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
 	if got := mem.TotalBytes(); got != 32 {
 		t.Fatalf("initial TotalBytes() = %d, want 32", got)
 	}
@@ -353,7 +352,7 @@ func TestCustomSizedInitialLoadErrorFailsGroup(t *testing.T) {
 		})
 		return core.View{}
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return done })
+	app.WaitUntil(time.Second, func() bool { return done })
 	if loadErr == nil || !strings.Contains(loadErr.Error(), "corrupt map") {
 		t.Fatalf("LoadGroup err = %v, want corrupt map error", loadErr)
 	}
@@ -386,7 +385,7 @@ func TestMemoryTrackerBudgetCallbackFiresOncePerCrossing(t *testing.T) {
 		mgr.LoadGroup("level1", nil)
 		return core.View{}
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Done() })
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
 	if !slices.Equal(warnings, []string{"level1", ""}) {
 		t.Fatalf("warnings after loading over budget = %v, want [level1 total]", warnings)
 	}
@@ -416,7 +415,7 @@ func TestMemoryTrackerBudgetCallbackFiresOncePerCrossing(t *testing.T) {
 	app.Post(func() { mgr.ReleaseGroup("level1") })
 	app.Settle()
 	app.Post(func() { mgr.LoadGroup("level1", nil) })
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Done() })
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
 	if !slices.Equal(warnings, []string{"level1", "", "level1", "", "level1", ""}) {
 		t.Fatalf("warnings after release and a new crossing = %v", warnings)
 	}

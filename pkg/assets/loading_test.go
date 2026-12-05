@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -103,7 +102,7 @@ func TestByteWeightedProgressMonotonicWithMixedSizes(t *testing.T) {
 	// for the unsized item, total weight is 100 + 9900 + 5000 = 15000, so
 	// progress is 100/15000 (~0.67%), NOT 1/3 (33.3%)!
 	close(gateSmall)
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Loaded() == 1 })
+	app.WaitUntil(time.Second, func() bool { return group.Loaded() == 1 })
 	p1 := group.Progress()
 	if p1 <= 0 || p1 >= 0.05 {
 		t.Fatalf("after 100-byte item: Progress() = %v, want byte-weighted ~0.0067 (much less than 1/3)", p1)
@@ -114,7 +113,7 @@ func TestByteWeightedProgressMonotonicWithMixedSizes(t *testing.T) {
 
 	// Complete the unsized item next: weight increases by 5000 -> 5100/15000 = 0.34.
 	close(gateUnsized)
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Loaded() == 2 })
+	app.WaitUntil(time.Second, func() bool { return group.Loaded() == 2 })
 	p2 := group.Progress()
 	if p2 <= p1 || math.Abs(p2-5100.0/15000.0) > 1e-6 {
 		t.Fatalf("after unsized item: Progress() = %v, want %v", p2, 5100.0/15000.0)
@@ -125,7 +124,7 @@ func TestByteWeightedProgressMonotonicWithMixedSizes(t *testing.T) {
 
 	// Complete the 9900-byte music track last: reaches 1.0 and full BytesTotal.
 	close(gateMusic)
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Done() })
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
 	if got := group.Progress(); got != 1 {
 		t.Fatalf("final Progress() = %v, want 1", got)
 	}
@@ -189,7 +188,7 @@ func TestLoadingScreenNoScreenForFastLoads(t *testing.T) {
 		everShown.Store(true)
 	}
 	close(gate)
-	app.WaitFor("text:Playable", testwait.Deadline)
+	app.WaitFor("text:Playable", time.Second)
 	if everShown.Load() || app.Exists("id:loading-screen") {
 		t.Fatal("loading screen was shown during a fast load under ShowDelay")
 	}
@@ -263,14 +262,14 @@ func TestLoadingScreenMinDisplayAndStallMessage(t *testing.T) {
 
 	// Making progress clears the stall message and resets the stall timer.
 	close(gate1)
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Loaded() == 1 })
+	app.WaitUntil(time.Second, func() bool { return group.Loaded() == 1 })
 	if app.Exists("id:loading-screen-stall") {
 		t.Fatal("stall message remained after progress resumed")
 	}
 
 	// Now verify MinDisplay on a separate load that finishes right after ShowDelay.
 	close(gate2)
-	app.WaitFor("text:Ready", testwait.Deadline)
+	app.WaitFor("text:Ready", time.Second)
 }
 
 func TestLoadingScreenEnforcesMinDisplayOnceShown(t *testing.T) {
@@ -308,7 +307,7 @@ func TestLoadingScreenEnforcesMinDisplayOnceShown(t *testing.T) {
 	app.Find("id:loading-screen")
 	app.Advance(50 * time.Millisecond)
 	close(gate)
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Done() })
+	app.WaitUntil(time.Second, func() bool { return group.Done() })
 
 	// Only 50ms of the 400ms MinDisplay have elapsed: screen must still be up.
 	app.Advance(200 * time.Millisecond)
@@ -318,7 +317,7 @@ func TestLoadingScreenEnforcesMinDisplayOnceShown(t *testing.T) {
 
 	// Remaining 150ms elapses -> OnReady fires.
 	app.Advance(150 * time.Millisecond)
-	app.WaitFor("text:Ready", testwait.Deadline)
+	app.WaitFor("text:Ready", time.Second)
 }
 
 // TestLoadingScreenRetryLoadsOnlyMissingItemsAndShowsDetails verifies that:
@@ -395,12 +394,12 @@ func TestLoadingScreenRetryLoadsOnlyMissingItemsAndShowsDetails(t *testing.T) {
 	})
 
 	// Let second.dat fail only once first.dat is recorded as loaded.
-	app.WaitUntil(testwait.Deadline, func() bool { return group.Loaded() == 1 })
+	app.WaitUntil(time.Second, func() bool { return group.Loaded() == 1 })
 	release()
 
 	// Error appears immediately (even before ShowDelay) with the localized
 	// offline message, NOT the raw Go network error string.
-	app.WaitFor("text:无法连接网络，请检查后重试。", testwait.Deadline)
+	app.WaitFor("text:无法连接网络，请检查后重试。", time.Second)
 	app.Find("text:正在加载关卡")
 	if app.Exists("id:loading-screen-details-panel") {
 		t.Fatal("details panel should be collapsed initially")
@@ -428,7 +427,7 @@ func TestLoadingScreenRetryLoadsOnlyMissingItemsAndShowsDetails(t *testing.T) {
 	// Fix network and press Retry -> only second.dat is read; first.dat is NOT read again.
 	failSecond.Store(false)
 	app.Press("id:loading-screen-retry")
-	app.WaitFor("text:Level Ready", testwait.Deadline)
+	app.WaitFor("text:Level Ready", time.Second)
 
 	if got := readsFirst.Load(); got != 1 {
 		t.Fatalf("first.dat was read %d times, want 1 (kept across Retry)", got)
@@ -479,7 +478,7 @@ func TestLoadingScreenClassifiesErrorKinds(t *testing.T) {
 					TestID:  "loading",
 				}
 			})
-			app.WaitFor("text:"+tc.wantMsg, testwait.Deadline)
+			app.WaitFor("text:"+tc.wantMsg, time.Second)
 			app.Find("id:loading-retry")
 			app.Find("id:loading-details")
 		})
@@ -550,7 +549,7 @@ func TestPerItemRetryWithBackoffForNetworkErrors(t *testing.T) {
 			return core.View{}
 		})
 
-		app.WaitUntil(testwait.Deadline, func() bool { return group.Err() != nil })
+		app.WaitUntil(time.Second, func() bool { return group.Err() != nil })
 		if got := attempts.Load(); got != 1 {
 			t.Fatalf("attempts for ErrAssetNotFound = %d, want 1", got)
 		}
@@ -596,11 +595,11 @@ func TestLoadingScreenProgressScreenshots(t *testing.T) {
 		}
 	}, nsgotest.Size(420, 720), nsgotest.Environment(core.Environment{Dark: true}))
 
-	app.WaitFor("text:42%", testwait.Deadline)
+	app.WaitFor("text:42%", time.Second)
 	app.Screenshot("assets-loading-progress")
 
 	app.Advance(250 * time.Millisecond)
-	app.WaitFor("text:Still loading…", testwait.Deadline)
+	app.WaitFor("text:Still loading…", time.Second)
 	app.Screenshot("assets-loading-stalled")
 }
 
@@ -628,7 +627,7 @@ func TestLoadingScreenErrorScreenshots(t *testing.T) {
 	app.Screenshot("assets-loading-error")
 
 	app.Press("id:loading-screen-details")
-	app.WaitFor("id:loading-screen-details-panel", testwait.Deadline)
+	app.WaitFor("id:loading-screen-details-panel", time.Second)
 	if !strings.Contains(app.Find("id:loading-screen-details-panel").Text, "no route to host") {
 		app.Find("text:no route to host")
 	}

@@ -9,7 +9,6 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -37,7 +36,7 @@ func TestReloadAssetSkipsDensitiesTheScreenDoesNotShowAndImagesWithoutFiles(t *t
 		})
 		return core.Canvas{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8)}}
 	}, nsgotest.Environment(core.Environment{PixelRatio: 2}))
-	app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("ui").Done() })
+	app.WaitUntil(time.Second, func() bool { return mgr.Group("ui").Done() })
 
 	reload := func(key string) ([]assets.ReloadedAsset, core.ImageSource, int, error) {
 		t.Helper()
@@ -121,7 +120,7 @@ func TestReloadAssetRunsCustomLoadersOffTheEngineGoroutine(t *testing.T) {
 		})
 		return core.View{}
 	})
-	app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("data").Done() })
+	app.WaitUntil(time.Second, func() bool { return mgr.Group("data").Done() })
 
 	fsys["data/table.txt"] = &fstest.MapFile{Data: []byte("v2")}
 	var (
@@ -141,7 +140,7 @@ func TestReloadAssetRunsCustomLoadersOffTheEngineGoroutine(t *testing.T) {
 
 	// Once the loader finishes, the value nobody applied is released.
 	close(gate)
-	app.WaitUntil(testwait.Deadline, func() bool {
+	app.WaitUntil(time.Second, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return slices.Equal(released, []string{"v2"})

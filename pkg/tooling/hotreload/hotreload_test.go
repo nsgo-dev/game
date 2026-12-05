@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/tooling/hotreload"
 	"github.com/nsgo-dev/nsgo/core"
@@ -135,12 +134,12 @@ func TestWatchAtlasReportsParseErrorAndRecovers(t *testing.T) {
 	if err := os.WriteFile(atlasPath, []byte(`{"frames": [`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	app.WaitUntil(testwait.Deadline, gotErr.Load)
+	app.WaitUntil(time.Second, gotErr.Load)
 
 	if err := os.WriteFile(atlasPath, []byte(atlasV2), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	app.WaitUntil(testwait.Deadline, gotAtlas.Load)
+	app.WaitUntil(time.Second, gotAtlas.Load)
 }
 
 // watchClock is a Watcher clock that moves only when a test advances it, so whether a file stays unchanged for the debounce window no longer depends on how promptly the runner schedules the test's writes and the watcher's polls.
@@ -448,7 +447,7 @@ func TestSameLengthWriteWithinTimestampGranularityIsSeen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app.WaitUntil(testwait.Deadline, func() bool {
+	app.WaitUntil(time.Second, func() bool {
 		v, _ := got.Load().(string)
 		return v == `{"v":2}`
 	})

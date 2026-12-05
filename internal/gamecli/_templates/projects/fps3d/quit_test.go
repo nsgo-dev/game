@@ -8,9 +8,6 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-// waitDeadline bounds the tests' polled waits. A passing wait returns as soon as its condition holds, so it only bounds how long a broken test takes to fail, and is long enough for a loaded CI runner under the race detector.
-const waitDeadline = 5 * time.Second
-
 func TestQuitPausesAnUnfinishedMatch(t *testing.T) {
 	app, game := start(t, nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
 	app.RequestQuit(false)
@@ -21,7 +18,7 @@ func TestQuitPausesAnUnfinishedMatch(t *testing.T) {
 		t.Fatal("the match advanced or offered a save while asking to quit")
 	}
 	app.Key("Escape")
-	app.WaitForGone("id:quit-confirmation", waitDeadline)
+	app.WaitForGone("id:quit-confirmation", time.Second)
 	app.Advance(250 * time.Millisecond)
 	if game.match.timer >= timer || app.Quits != 0 {
 		t.Fatal("cancel did not resume the match")

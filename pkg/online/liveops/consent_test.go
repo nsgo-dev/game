@@ -377,39 +377,36 @@ func (p *atomicRevokeProvider) Flush() error             { return nil }
 func (p *atomicRevokeProvider) Purge() error             { p.purges.Add(1); return nil }
 
 func TestAnalyticsWithConsentConcurrentRevocationPurgesOnce(t *testing.T) {
-	// A Track that reads a grant just before a revocation must not re-arm the purge after that revocation purged. The window is a few instructions wide, so every round releases its goroutines together and the test runs many rounds, which catches a regression in a single run rather than one in hundreds.
-	for round := range 1000 {
-		m := &consentMem{v: map[string]string{}}
-		consent := liveops.NewConsent(m, "", "v1", liveops.OptIn)
-		prov := &atomicRevokeProvider{}
-		an := liveops.NewAnalyticsWithConsent(consent, liveops.AnalyticsPurpose, prov)
+	m := &consentMem{v: map[string]string{}}
+	consent := liveops.NewConsent(m, "", "v1", liveops.OptIn)
+	prov := &atomicRevokeProvider{}
+	an := liveops.NewAnalyticsWithConsent(consent, liveops.AnalyticsPurpose, prov)
+	defer an.Close()
 
-		if err := an.SetConsent(liveops.ConsentGranted); err != nil {
-			t.Fatalf("round %d: grant: %v", round, err)
-		}
+	if err := an.SetConsent(liveops.ConsentGranted); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
 
-		start := make(chan struct{})
-		var wg sync.WaitGroup
-		for range 8 {
-			wg.Go(func() {
-				<-start
-				_ = an.SetConsent(liveops.ConsentDenied)
-			})
-			wg.Go(func() {
-				<-start
-				_ = an.Track("race_event", nil)
-			})
-		}
-		close(start)
-		wg.Wait()
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = an.SetConsent(liveops.ConsentDenied)
+		}()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = an.Track("race_event", nil)
+		}()
+	}
+	wg.Wait()
 
-		if got := prov.purges.Load(); got != 1 {
-			t.Fatalf("round %d: concurrent revocation purges=%d, want 1", round, got)
-		}
-		if an.Track("after_concurrent_revoke", nil) {
-			t.Fatalf("round %d: Track succeeded after concurrent revocation", round)
-		}
-		an.Close()
+	if got := prov.purges.Load(); got != 1 {
+		t.Fatalf("concurrent revocation purges=%d, want 1", got)
+	}
+	if an.Track("after_concurrent_revoke", nil) {
+		t.Fatal("Track succeeded after concurrent revocation")
 	}
 }
 

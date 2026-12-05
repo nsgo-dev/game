@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/sprite"
@@ -87,7 +86,7 @@ func TestWatchResourcesReloadsAMaterialUsedByTwoScenes(t *testing.T) {
 	if err := os.WriteFile(matPath, []byte("type: material\nversion: 1\nopacity: 0.5\nblend: lighter\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	app.WaitUntil(testwait.Deadline, func() bool { return count.Load() >= 1 })
+	app.WaitUntil(time.Second, func() bool { return count.Load() >= 1 })
 
 	var a, b sprite.Sprite
 	var got []reload
@@ -106,7 +105,7 @@ func TestWatchResourcesReloadsAMaterialUsedByTwoScenes(t *testing.T) {
 	if err := os.WriteFile(matPath, []byte("type: material\nversion: 1\nopacity: 9\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	app.WaitUntil(testwait.Deadline, func() bool { return count.Load() >= 2 })
+	app.WaitUntil(time.Second, func() bool { return count.Load() >= 2 })
 	app.Post(func() {
 		a = *first.Object("lamp_a").Sprite
 		got = append([]reload(nil), reloads...)

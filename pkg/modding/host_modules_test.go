@@ -186,8 +186,9 @@ export function probe() { return countItem("potion"); }
 	if !reflect.DeepEqual(callers, []string{"mod.reader"}) {
 		t.Fatalf("Caller recorded %v, want [mod.reader]", callers)
 	}
-	if gotCaps, ok := obj["caps"].([]string); !ok || !reflect.DeepEqual(gotCaps, []string{"inventory.read"}) {
-		t.Fatalf("modInfo().capabilities = %#v, want []string{\"inventory.read\"}", obj["caps"])
+	// A call's result arrives as JSON values, so the array is a []any.
+	if gotCaps, ok := obj["caps"].([]any); !ok || !reflect.DeepEqual(gotCaps, []any{"inventory.read"}) {
+		t.Fatalf("modInfo().capabilities = %#v, want [inventory.read]", obj["caps"])
 	}
 
 	// HostCaps declared on manager are retrievable for permission prompts.

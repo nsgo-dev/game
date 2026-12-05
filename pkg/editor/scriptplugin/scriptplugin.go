@@ -308,9 +308,14 @@ func (h *Host) panelView(sp *scriptPlugin, id string, rev *core.Signal[uint64]) 
 		rev.Get()
 		sp.version.Get()
 		return core.Catch{
-			Try: func(*core.Scope) core.Node {
+			Try: func(cx *core.Scope) core.Node {
 				pn, ok := sp.reg.panel(id)
 				if !ok || sp.err != nil {
+					return core.View{}
+				}
+				// The script's view runs as its node renders, after Run returns, so what it calls there sees the plugin as its caller through cx (https://github.com/nsgo-dev/nsgo/issues/3203).
+				if err := h.mgr.ProvideMod(cx, sp.modID); err != nil {
+					h.cx.Post(func() { h.fault(sp, err) })
 					return core.View{}
 				}
 				var node core.Node

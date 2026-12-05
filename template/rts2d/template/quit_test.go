@@ -9,9 +9,6 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-// waitDeadline bounds the tests' polled waits. A passing wait returns as soon as its condition holds, so it only bounds how long a broken test takes to fail, and is long enough for a loaded CI runner under the race detector.
-const waitDeadline = 5 * time.Second
-
 func TestQuitPausesAnUnfinishedSkirmish(t *testing.T) {
 	var game *rootSkirmish
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -31,7 +28,7 @@ func TestQuitPausesAnUnfinishedSkirmish(t *testing.T) {
 	app.SetGamepadButton(0, gamepad.ButtonEast, 1)
 	app.Advance(100 * time.Millisecond)
 	app.SetGamepadButton(0, gamepad.ButtonEast, 0)
-	app.WaitForGone("id:quit-confirmation", waitDeadline)
+	app.WaitForGone("id:quit-confirmation", time.Second)
 	app.Advance(250 * time.Millisecond)
 	if game.w.steps <= steps {
 		t.Fatal("cancel did not resume the skirmish")

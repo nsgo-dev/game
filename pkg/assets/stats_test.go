@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nsgo-dev/game/internal/testwait"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/core"
@@ -46,7 +45,7 @@ func TestGroupStatsAndReloadAsset(t *testing.T) {
 		})
 		return core.View{}
 	}, envWithMedia()...)
-	app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("level1").Done() })
+	app.WaitUntil(time.Second, func() bool { return mgr.Group("level1").Done() })
 
 	var (
 		names []string
@@ -156,7 +155,7 @@ func TestGroupLoadDuration(t *testing.T) {
 	// Advance clock before unblocking asset read so completion measures 42ms.
 	current = base.Add(42 * time.Millisecond)
 	close(readCh)
-	app.WaitUntil(testwait.Deadline, func() bool { return mgr.Group("boot").Done() })
+	app.WaitUntil(time.Second, func() bool { return mgr.Group("boot").Done() })
 
 	var (
 		dur      time.Duration

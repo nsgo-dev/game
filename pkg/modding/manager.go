@@ -1276,6 +1276,19 @@ func (m *Manager) Run(id string, fn func()) error {
 	return nil
 }
 
+// ProvideMod makes loaded mod id the caller host module functions see in what renders under cx, for a view the mod returns that core renders after Run returns: a TSX function that returns a node runs as its node renders, under the scope rendering it rather than inside Run. Call it in the component that shows the view, before returning it. ProvideMod returns an error when id is unknown or not loaded.
+func (m *Manager) ProvideMod(cx *core.Scope, id string) error {
+	mod, ok := m.mods[id]
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrNotFound, id)
+	}
+	if mod.state != StateLoaded || mod.api == nil {
+		return fmt.Errorf("modding: mod %q is not loaded (state: %s)", id, mod.state)
+	}
+	sessionKey.Provide(cx, mod.api)
+	return nil
+}
+
 // List returns snapshots of all discovered mods in deterministic load order, followed by any
 // mods that failed during discovery in deterministic directory order.
 func (m *Manager) List() []ModInfo {
