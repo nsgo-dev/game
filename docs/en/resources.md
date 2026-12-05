@@ -399,11 +399,20 @@ In release builds (`-tags release`) `WatchResources` does nothing.
 
 ### Shader materials
 
-Set `shader` to a project-relative `.wgsl` or `.kage` file and use `params.float`, `params.vec2`, `params.vec3`, `params.vec4`, `params.color` and `params.texture` for typed uniform values. A shader material cannot set the built-in surface fields (`texture`, `metallic`, `roughness`, `emissive`, `unlit`, the texture maps, `vertexColors`, `shading` and `toon`), and `params` requires `shader`. Each parameter name, which is the uniform's, appears in one map only, numbers must be finite, and maps are written in sorted key order. Nothing draws a shader material from a material file yet: `scenemodel` does not bind it to a `render3d.CustomMaterial`.
+Set `shader` to a project-relative `.wgsl` or `.kage` file and use `params.float`, `params.vec2`, `params.vec3`, `params.vec4`, `params.color` and `params.texture` for typed uniform values. A shader material cannot set the built-in surface fields (`texture`, `metallic`, `roughness`, `emissive`, `unlit`, the texture maps, `vertexColors`, `shading`, `toon` and `outline`), and `params` requires `shader`. Each parameter name, which is the uniform's, appears in one map only, numbers must be finite, and maps are written in sorted key order. Nothing draws a shader material from a material file yet: `scenemodel` does not bind it to a `render3d.CustomMaterial`.
 
 ### 3D material maps and modes
 
-Material resources accept optional `normalMap`, `ormMap` (or separate `metallicMap` and `roughnessMap`), `emissiveMap`, `alpha`, `cull`, `depth`, `uv`, `filter`, `repeat`, `vertexColors`, `shading` and `toon` fields. Texture paths are project-relative and validated during `resource.Parse`. `scenemodel` maps the texture maps, `filter`, `repeat`, `uv.scale` and `uv.offset` onto the materials it builds (see [scenemodel](scenemodel.md)); the other fields, `uv.triplanar` included, are validated but not drawn yet. `alpha.mode` accepts `opaque`, `cutout`, `hash` or `blend`, while `shading` accepts `pbr`, `unlit` or `toon`.
+Material resources accept optional `normalMap`, `ormMap` (or separate `metallicMap` and `roughnessMap`), `emissiveMap`, `alpha`, `cull`, `depth`, `uv`, `filter`, `repeat`, `vertexColors`, `shading`, `toon` and `outline` fields. Texture paths are project-relative and validated during `resource.Parse`. `scenemodel` maps the texture maps, `filter`, `repeat`, `uv.scale` and `uv.offset` onto the materials it builds (see [scenemodel](scenemodel.md)); the other fields, `uv.triplanar` included, are validated but not drawn yet. `alpha.mode` accepts `opaque`, `cutout`, `hash` or `blend`, while `shading` accepts `pbr`, `unlit` or `toon`.
+
+The optional `outline` block describes an inverted-hull silhouette and is independent of `shading`, so PBR and unlit surfaces can carry one too. `color` is a required CSS color (alpha 0 disables the outline), `width` is required and must be finite and greater than 0, and `space` is `screen` (the width is in pixels) or `world` (the width is in world units) and defaults to `screen`. Unknown keys inside `outline` are refused. Like the other fields above, `outline` is validated but `scenemodel` does not draw it yet.
+
+```yaml
+outline:
+  color: '#101018'
+  width: 2
+  space: screen
+```
 
 ## Plugin resource kinds
 

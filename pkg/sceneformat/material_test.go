@@ -410,3 +410,61 @@ func TestLocalMaterialHotReloadMergesShaderParamsKeyByKey(t *testing.T) {
 		t.Errorf("old key still present after reload removed it: %v", got)
 	}
 }
+
+func TestLocalMaterialHotReloadMergesOutline(t *testing.T) {
+	matV1 := "type: material\nversion: 1\noutline:\n  color: '#000000'\n  width: 1\n"
+	matV2 := "type: material\nversion: 1\noutline:\n  color: '#000000'\n  width: 3\n"
+	matV3 := "type: material\nversion: 1\noutline:\n  color: '#000000'\n  width: 4\n  space: world\n"
+
+	lib := resource.NewLibrary(fstest.MapFS{
+		"materials/ink.material.yaml": &fstest.MapFile{Data: []byte(matV1)},
+	})
+	resolver := materialResolver{AtlasMap: caveResolver, Library: lib}
+	doc := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Name:    "OutlineScene",
+		Layers: []sceneformat.LayerDoc{{
+			Name: "actors",
+			Objects: []sceneformat.ObjectDoc{
+				{ID: "plain", Material: "materials/ink.material.yaml", LocalMaterial: true},
+				{ID: "edited", Material: "materials/ink.material.yaml", LocalMaterial: true},
+			},
+		}},
+	}
+	built, err := sceneformat.Build(doc, resolver)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	plain, edited := built.Object("plain"), built.Object("edited")
+	sharedMat, err := lib.Material("materials/ink.material.yaml")
+	if err != nil {
+		t.Fatalf("lib.Material: %v", err)
+	}
+	if plain.Material.Outline == sharedMat.Outline || plain.Material.Outline == edited.Material.Outline {
+		t.Fatal("local materials share an outline pointer")
+	}
+	edited.Material.Outline.Color = "#ff0000"
+
+	// A reload that changes only the outline still reaches the unmodified local copy.
+	if loaded, err := lib.Reload("materials/ink.material.yaml", []byte(matV2)); !loaded || err != nil {
+		t.Fatalf("Reload v2 = (%v, %v)", loaded, err)
+	}
+	built.SyncMaterials()
+	if got := plain.Material.Outline; got == nil || got.Width != 3 {
+		t.Fatalf("plain outline after v2 = %+v, want width 3", got)
+	}
+	if plain.Material.Outline == sharedMat.Outline {
+		t.Fatal("plain outline shares a pointer with the library material after reload")
+	}
+	if got := edited.Material.Outline; got == nil || got.Color != "#ff0000" || got.Width != 1 {
+		t.Fatalf("edited outline after v2 = %+v, want the local edit kept", got)
+	}
+
+	if loaded, err := lib.Reload("materials/ink.material.yaml", []byte(matV3)); !loaded || err != nil {
+		t.Fatalf("Reload v3 = (%v, %v)", loaded, err)
+	}
+	built.SyncMaterials()
+	if got := plain.Material.Outline; got == nil || got.Width != 4 || got.Space != "world" {
+		t.Fatalf("plain outline after v3 = %+v, want width 4 in world space", got)
+	}
+}

@@ -159,6 +159,14 @@
               "$ref": "#/definitions/ToonSettings"
             }
           ]
+        },
+        "outline": {
+          "description": "Outline holds optional inverted-hull outline settings.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/OutlineSettings"
+            }
+          ]
         }
       },
       "required": [
@@ -195,6 +203,27 @@
             "test": {
               "description": "Test turns depth testing on or off; nil is on.",
               "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "OutlineSettings": {
+          "description": "OutlineSettings controls an inverted-hull silhouette outline.",
+          "type": "object",
+          "properties": {
+            "color": {
+              "description": "Color is a CSS color; alpha 0 disables the outline.",
+              "type": "string"
+            },
+            "width": {
+              "description": "Width is the outline width in pixels (screen) or world units.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "space": {
+              "description": "Space is screen or world; empty defaults to screen.",
+              "type": "string"
             }
           },
           "additionalProperties": false
@@ -4614,6 +4643,27 @@
           "maximum": 3.4028234663852886e+38
         },
         "via": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "OutlineSettings": {
+      "description": "OutlineSettings controls an inverted-hull silhouette outline.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "Color is a CSS color; alpha 0 disables the outline.",
+          "type": "string"
+        },
+        "width": {
+          "description": "Width is the outline width in pixels (screen) or world units.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "space": {
+          "description": "Space is screen or world; empty defaults to screen.",
           "type": "string"
         }
       },

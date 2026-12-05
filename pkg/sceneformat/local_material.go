@@ -49,6 +49,7 @@ func syncLocalMaterial(local, src *resource.Material, base **resource.Material) 
 	mergeLocalScalar(&local.Shading, b.Shading, src.Shading)
 	mergeLocalScalar(&local.Toon.Bands, b.Toon.Bands, src.Toon.Bands)
 	mergeLocalScalar(&local.Toon.Rim, b.Toon.Rim, src.Toon.Rim)
+	mergeLocalPtr(&local.Outline, b.Outline, src.Outline)
 
 	*base = cloneMaterialCopy(src)
 }
@@ -73,6 +74,7 @@ func cloneMaterialCopy(m *resource.Material) *resource.Material {
 	out.Alpha.Cutoff = clonePtr(m.Alpha.Cutoff)
 	out.Depth.Test = clonePtr(m.Depth.Test)
 	out.Repeat = clonePtr(m.Repeat)
+	out.Outline = clonePtr(m.Outline)
 	return &out
 }
 
@@ -201,5 +203,6 @@ func materialsEqual(a, b *resource.Material) bool {
 		ptrEqual(a.Repeat, b.Repeat) &&
 		a.VertexColors == b.VertexColors &&
 		a.Shading == b.Shading &&
-		a.Toon == b.Toon
+		a.Toon == b.Toon &&
+		ptrEqual(a.Outline, b.Outline)
 }

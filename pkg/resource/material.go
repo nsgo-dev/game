@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -75,6 +76,16 @@ type ToonSettings struct {
 	Rim float32 `yaml:"rim,omitempty"`
 }
 
+// OutlineSettings controls an inverted-hull silhouette outline.
+type OutlineSettings struct {
+	// Color is a CSS color; alpha 0 disables the outline.
+	Color string `yaml:"color"`
+	// Width is the outline width in pixels (screen) or world units.
+	Width float32 `yaml:"width"`
+	// Space is screen or world; empty defaults to screen.
+	Space string `yaml:"space,omitempty"`
+}
+
 // Material describes how a surface draws: its color and texture, how opaque it is and how it blends with what is beneath. 2D sprites use Opacity and Blend; 3D renderers also read the PBR fields.
 type Material struct {
 	Header `yaml:",inline"`
@@ -130,6 +141,8 @@ type Material struct {
 	Shading string `yaml:"shading,omitempty"`
 	// Toon holds the toon shading controls.
 	Toon ToonSettings `yaml:"toon,omitempty"`
+	// Outline holds optional inverted-hull outline settings.
+	Outline *OutlineSettings `yaml:"outline,omitempty"`
 }
 
 var blendModes = map[string]core.CompositeOp{
@@ -192,7 +205,7 @@ func (m *Material) Validate() error {
 		}{
 			{"texture", m.Texture != ""}, {"metallic", m.Metallic != 0}, {"roughness", m.Roughness != nil}, {"emissive", m.Emissive != ""}, {"unlit", m.Unlit},
 			{"normalMap", m.NormalMap != nil}, {"ormMap", m.ORMMap != ""}, {"metallicMap", m.MetallicMap != ""}, {"roughnessMap", m.RoughnessMap != ""}, {"emissiveMap", m.EmissiveMap != nil},
-			{"vertexColors", m.VertexColors}, {"shading", m.Shading != ""}, {"toon", m.Toon != ToonSettings{}},
+			{"vertexColors", m.VertexColors}, {"shading", m.Shading != ""}, {"toon", m.Toon != ToonSettings{}}, {"outline", m.Outline != nil},
 		} {
 			if f.set {
 				return loaderr.Errorf(f.name, "remove "+f.name+" or shader: a shader material passes its values through params", "resource: material shader cannot be combined with the built-in field %s", f.name)
@@ -204,6 +217,21 @@ func (m *Material) Validate() error {
 	if m.BaseColor != "" {
 		if _, err := core.ParseColor(m.BaseColor); err != nil {
 			return loaderr.Errorf("baseColor", "set baseColor to a valid CSS color such as #ffffff or rgba(255, 255, 255, 1)", "resource: material baseColor %q: %w", m.BaseColor, err)
+		}
+	}
+	if m.Outline != nil {
+		o := m.Outline
+		if o.Color == "" {
+			return loaderr.Errorf("outline.color", "set outline color to a valid CSS color", "resource: outline color is required")
+		}
+		if _, err := core.ParseColor(o.Color); err != nil {
+			return loaderr.Errorf("outline.color", "set outline.color to a valid CSS color", "resource: outline color %q: %w", o.Color, err)
+		}
+		if math.IsNaN(float64(o.Width)) || math.IsInf(float64(o.Width), 0) || o.Width <= 0 {
+			return loaderr.Errorf("outline.width", "set outline.width to a finite value greater than 0", "resource: outline width must be greater than 0")
+		}
+		if o.Space != "" && o.Space != "screen" && o.Space != "world" {
+			return loaderr.Errorf("outline.space", "set outline.space to screen or world", "resource: outline space %q is invalid", o.Space)
 		}
 	}
 	if m.Emissive != "" {
