@@ -128,6 +128,7 @@ type TimelinePlayer struct {
 	customClips      []*customClipRuntime
 	ikTracks         []ikTrackRuntime
 	aimTracks        []aimTrackRuntime
+	springTracks     []springTrackRuntime
 	touchedOrder     []string
 
 	// Live playback state.
@@ -629,23 +630,30 @@ func (p *TimelinePlayer) notifyHook() {
 	}
 }
 
+// restorePose3D restores base snapshots for objects and nodes touched by animation, activation, aim, ik or spring tracks before actors and animations write over them.
+func (p *TimelinePlayer) restorePose3D() {
+	p.restoreIKJoints()
+	p.restoreAimTracks()
+	p.restoreSpringJoints()
+	for _, id := range p.touchedOrder {
+		p.restoreObjectSnapshot(id)
+		if snap := p.initObjects[id]; snap != nil && snap.touchedByAnimation {
+			if n, initTr := p.nodes3D[id], p.initNodes3D[id]; n != nil {
+				n.Local = initTr
+			}
+		}
+	}
+}
+
 // applyPose evaluates all pose tracks purely at timestamp at.
 func (p *TimelinePlayer) applyPose(at time.Duration, notify, fromSeek bool) {
 	gen := p.gen
 	p.poseGen++
 	poseGen := p.poseGen
 	if p.mode3D {
-		// Restore base snapshots for objects and nodes touched by animation, activation or ik tracks before actors and animations write over them.
-		p.restoreIKJoints()
-		p.restoreAimTracks()
-		for _, id := range p.touchedOrder {
-			p.restoreObjectSnapshot(id)
-			if snap := p.initObjects[id]; snap != nil && snap.touchedByAnimation {
-				if n, initTr := p.nodes3D[id], p.initNodes3D[id]; n != nil {
-					n.Local = initTr
-				}
-			}
-		}
+		// Bring spring simulations to at first: it poses the scene at earlier step times, so it runs before this frame's pose is built.
+		p.advanceSprings(at)
+		p.restorePose3D()
 		p.applyPose3D(at, notify, poseGen)
 		if p.gen != gen || p.poseGen != poseGen {
 			return

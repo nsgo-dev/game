@@ -146,6 +146,7 @@ tracks:
 | `control` | `id`, `name`, `kind`, optional `target`, `clips` | Exactly one of `cutscene` (nested timeline cutscene path, guarded against cycles and capped at `MaxNestingDepth`) or `particles` (2D particle definition path, optional clip `target`, `offsetX`, `offsetY`). |
 | `ik` (3D, scene v4+) | `id`, `name`, `kind`, `upper`, `lower`, `end` (scene object IDs, each the child of the one before), `clips` | Exactly one of `target` (scene object ID) or `targetPos` (`[x, y, z]` world point), `pole` (`[x, y, z]` world point the middle joint bends towards), optional `easeIn`, `easeOut`, `easing`. See Two-bone IK tracks (3D) below. |
 | `aim` (3D, scene v4+) | `id`, `name`, `kind`, `target` (scene object ID), `clips` | Exactly one of `target` and `targetPos`, optional `offset`, `axis: full|yaw`, `easeIn`, `easeOut`, `easing`; turns the object's local -Z axis toward the target. |
+| `spring` (3D, scene v4+) | `id`, `name`, `kind`, `root`, `tip` (scene object IDs, `tip` below `root`), `spring`, `clips` | `spring` holds non-negative `stiffness` and `radius`, `drag` in `[0, 1]`, optional `gravity` and `wind`, and optional sphere `colliders` on other scene objects (`object`, `radius`, `offset`); clips take optional `easeIn`, `easeOut`, `easing`. See Spring tracks (3D) below. |
 | `<namespace>.<name>` | `id`, `name`, `kind`, optional `target`, `clips` | Registered via `cutscene.RegisterTrackKind(spec)`; clip parameters live under `custom:` (deterministic key order) with optional `easeIn`, `easeOut`, `easing` and `hold`. |
 
 An `aim` track turns a scene object's local -Z axis toward a moving scene object or world point on every `Update` and `Seek`. `axis: yaw` turns only around +Y, preserving pitch and roll. Aim tracks require 3D scene objects and reject the object itself or a descendant as a target.
@@ -232,6 +233,37 @@ A `kind: ik` track poses a chain of three scene objects, each the direct child o
 - The solve writes only the local rotations of `upper` and `lower` (on their `scene3d.Node` and on their scene object); `end` keeps its own rotation. For the whole cutscene, not only during clips, the local rotations of `upper` and `lower` are reset to their values at `NewTimelinePlayer` at the start of every frame, before the other tracks and the solve run, so a rotation the game sets on them during playback is overwritten; their position and scale are left alone. Between and outside clips the joints keep the rotation the other tracks give. Each frame is solved from that pose, so `Seek(t)` gives the same pose as stepping to `t`, and `Reset` restores the joints. Inside a nested cutscene (a `control` clip) the nested player poses only while the parent is inside the clip's window, so there `Seek` and stepping can leave different poses before and after the window, as for the nested cutscene's other tracks.
 - A goal within reach puts `end` on it, where the scene is drawn; one out of reach points the chain straight at it, fully stretched. Bone lengths never change. The chain is solved in the space of `upper`'s parent with the matrices the scene is drawn with, so ancestors may have any scale, non-uniform included, and `lower` and `end` may too; `upper` itself must scale every axis alike. An actor or animation track that scales `upper` unevenly during playback is not caught and leaves `end` off the goal.
 - `ik` tracks are 3D only, like `move3d`. `Parse` refuses a track without `upper`, `lower` or `end`, with a repeated joint or a track-level `target`, and a clip without exactly one of `target` and `targetPos`, without `pole`, or with a non-finite point. `NewTimelinePlayer` and `game check` refuse an object the scene does not have, a chain whose joints are not each the child of the one before, an `upper` with non-uniform scale, and a `target` that is part of the chain or below it.
+
+### Spring tracks (3D)
+
+A `kind: spring` track gives a parent chain of scene objects (a tail, antenna, ponytail, hanging sign or cable made of primitives, CSG parts or models parented joint to joint) secondary motion: the chain lags behind its parent when the parent moves, swings on after it stops and settles, without keying a single joint. It runs `anim3d.SpringBones` on the chain, so stiffness, drag, gravity, wind and colliders mean what they do there. The physical parameters live on the track and the clips give the windows in which the simulation runs:
+
+```yaml
+- id: tail
+  kind: spring
+  root: tail0          # first joint; its local rotation is simulated
+  tip: tail3           # a descendant of root; gives the last segment's end, its own rotation is left alone
+  spring:
+    stiffness: 1.5     # >= 0, pull back toward the pose the other tracks give
+    drag: 0.4          # [0, 1]
+    gravity: [0, -1, 0]
+    radius: 0.05       # joint hit radius against colliders, >= 0
+    wind: [0.3, 0, 0]  # optional
+    colliders:         # optional spheres on other scene objects
+      - {object: body, radius: 0.55, offset: [0, 0, 0]}
+  clips:
+    - id: sway
+      start: 0s
+      duration: 4s
+      easeIn: 200ms    # optional blend over the unsimulated pose, as on ik clips
+      easeOut: 200ms
+```
+
+- The simulated pose at time `t` depends only on `t`: at the start of the active clip the simulation is reset to rest in the chain's pose, then it advances in fixed 1/60 s steps up to `t`, each step reading the world matrix of `root`'s parent, the chain's local transforms and the collider objects' world matrices as actor, animation, aim and ik tracks leave them at that step's time (without raising any callback). The rotations at `t` are the state after the last whole step applied to the chain's pose at `t`. Stepping forward with `Update` only runs the new steps; a `Seek` to an earlier time or into another clip simulates again from the clip's start, so `Seek(t)` gives the same pose as stepping to `t` at any frame rate, and seeking to the end of a long clip costs one step per 1/60 s of it.
+- Spring tracks are evaluated in file order after ik tracks and before camera tracks, so cameras see the simulated chain. Each one reads the pose the other kinds of track give and not the output of other spring tracks, so a chain under another spring chain does not follow it.
+- The track writes only the local rotations of `root` to the joint before `tip` (on their `scene3d.Node` and on their scene object); positions, scale and `tip`'s rotation are left alone, so bone lengths never change. For the whole cutscene, those rotations are reset to their values at `NewTimelinePlayer` at the start of every frame, as for ik joints. `easeIn`, `easeOut` and `easing` blend the simulated rotations over the unsimulated ones; outside clips nothing is written and the joints keep the pose the other tracks give.
+- A collider is a sphere centered at `offset` in its object's local space, with `radius` scaled by the object's world scale; it follows the object as other tracks move it. Joint centers stay outside each collider.
+- `spring` tracks are 3D only. `Parse` refuses a track without `root`, `tip` or `spring`, with `root` equal to `tip` or a track-level `target`, a negative `stiffness` or `radius`, a `drag` outside [0, 1], a non-finite vector, a collider without `object`, and clips with `hold` or fields of other kinds. `NewTimelinePlayer` and `game check` refuse objects the scene does not have, a `tip` that is not below `root`, a joint from `root` to the one before `tip` with non-uniform scale, and a collider object that is part of the chain.
 
 ### Signal markers, activation, animation, control and custom tracks
 

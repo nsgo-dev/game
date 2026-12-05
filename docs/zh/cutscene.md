@@ -146,6 +146,7 @@ tracks:
 | `control` | `id`、`name`、`kind`，可选 `target`、`clips` | 在 `cutscene`（嵌套时间轴过场动画路径，防循环且上限为 `MaxNestingDepth`）与 `particles`（2D 粒子定义路径，可选片段 `target`、`offsetX`、`offsetY`）中二选一。 |
 | `ik`（3D，场景 v4+） | `id`、`name`、`kind`、`upper`、`lower`、`end`（场景对象 ID，每个都是前一个的子对象）、`clips` | 在 `target`（场景对象 ID）与 `targetPos`（`[x, y, z]` 世界坐标点）中二选一，`pole`（中间关节弯向的 `[x, y, z]` 世界坐标点），可选 `easeIn`、`easeOut`、`easing`。见下文“两段骨骼 IK 轨道（3D）”。 |
 | `aim`（3D，场景 v4+） | `id`、`name`、`kind`、`target`（场景对象 ID）、`clips` | 在 `target` 与 `targetPos` 中二选一，可选 `offset`、`axis: full|yaw`、`easeIn`、`easeOut`、`easing`。使对象的 -Z 轴朝向目标。 |
+| `spring`（3D，场景 v4+） | `id`、`name`、`kind`、`root`、`tip`（场景对象 ID，`tip` 位于 `root` 下方）、`spring`、`clips` | `spring` 包含非负的 `stiffness` 与 `radius`、`[0, 1]` 范围内的 `drag`、可选的 `gravity` 与 `wind`，以及可选的、附在其他场景对象上的球形 `colliders`（`object`、`radius`、`offset`）；片段可选 `easeIn`、`easeOut`、`easing`。见下文“弹簧轨道（3D）”。 |
 | `<namespace>.<name>` | `id`、`name`、`kind`，可选 `target`、`clips` | 通过 `cutscene.RegisterTrackKind(spec)` 注册；片段参数写在 `custom:` 下（确定性键序），可选 `easeIn`、`easeOut`、`easing` 与 `hold`。 |
 
 `kind: aim` 轨道在每次 `Update` 与 `Seek` 中让场景对象的本地 -Z 轴朝向移动目标或世界坐标点。`axis: yaw` 只绕 +Y 旋转，保留俯仰与滚转；对象与目标必须是 3D 场景对象，且不能把自身或子对象作为目标。
@@ -232,6 +233,37 @@ tracks:
 - 求解只写入 `upper` 与 `lower` 的局部旋转（同时写到它们的 `scene3d.Node` 与场景对象上）；`end` 保留自身的旋转。在整个过场动画期间（不只是片段内），每一帧开始时、其他轨道与求解运行之前，`upper` 与 `lower` 的局部旋转都会重置为 `NewTimelinePlayer` 时的值，因此游戏在播放期间给它们设置的旋转会被覆盖；它们的位置与缩放不受影响。片段之间与片段之外，关节保持其他轨道给出的旋转。每一帧都从该姿态开始求解，因此 `Seek(t)` 与逐步推进到 `t` 得到相同姿态，`Reset` 会还原关节。在嵌套过场动画（`control` 片段）中，嵌套播放器只在父过场动画处于该片段的时间窗口内时才设置姿态，因此在窗口之前与之后，`Seek` 与逐步推进可能留下不同的姿态，与嵌套过场动画的其他轨道相同。
 - 目标在够得着的范围内时，`end` 在绘制出的场景中落在目标上；够不着时链条完全伸直并指向目标。骨骼长度始终不变。链条在 `upper` 父对象的空间中、用场景绘制所用的矩阵求解，因此祖先可以有任意缩放（包括非均匀缩放），`lower` 与 `end` 也可以；`upper` 自身的各轴缩放必须相同。播放期间由 actor 或 animation 轨道把 `upper` 缩放为非均匀时不会被检查出来，`end` 会偏离目标。
 - `ik` 轨道与 `move3d` 一样只用于 3D。`Parse` 拒绝缺少 `upper`、`lower` 或 `end`、关节重复或带有轨道级 `target` 的轨道，也拒绝没有恰好一个 `target` 或 `targetPos`、缺少 `pole` 或含非有限坐标的片段。`NewTimelinePlayer` 与 `game check` 拒绝场景中不存在的对象、关节并非依次为前一个子对象的链条、缩放非均匀的 `upper`，以及属于该链条或位于其下方的 `target`。
+
+### 弹簧轨道（3D）
+
+`kind: spring` 轨道为一条父子相连的场景对象链（由基本体、CSG 部件或模型逐节相连组成的尾巴、触角、马尾、吊牌或线缆）加上次级运动：父对象移动时链条滞后，停下后继续摆动并逐渐静止，无需为任何关节打关键帧。它在链条上运行 `anim3d.SpringBones`，因此刚度、阻尼、重力、风力与碰撞体的含义与那里相同。物理参数写在轨道上，片段给出模拟运行的时间窗口：
+
+```yaml
+- id: tail
+  kind: spring
+  root: tail0          # 第一个关节；模拟它的局部旋转
+  tip: tail3           # root 的后代；给出最后一段的末端，自身旋转保持不变
+  spring:
+    stiffness: 1.5     # >= 0，拉回其他轨道给出的姿态
+    drag: 0.4          # [0, 1]
+    gravity: [0, -1, 0]
+    radius: 0.05       # 关节与碰撞体相撞的半径，>= 0
+    wind: [0.3, 0, 0]  # 可选
+    colliders:         # 可选，附在其他场景对象上的球体
+      - {object: body, radius: 0.55, offset: [0, 0, 0]}
+  clips:
+    - id: sway
+      start: 0s
+      duration: 4s
+      easeIn: 200ms    # 可选，混合到未模拟的姿态上，与 ik 片段相同
+      easeOut: 200ms
+```
+
+- 时间 `t` 的模拟姿态只取决于 `t`：在当前片段开始时，模拟以链条的姿态重置为静止，然后以固定的 1/60 秒步长推进到 `t`，每一步读取 `root` 父对象的世界矩阵、链条各关节的局部变换以及碰撞体对象的世界矩阵，取值为 actor、animation、aim 与 ik 轨道在该步时刻留下的结果（不触发任何回调）。`t` 时的旋转是最后一个完整步之后的状态作用于 `t` 时链条姿态的结果。用 `Update` 向前推进时只运行新增的步；`Seek` 到更早的时间或另一个片段时会从片段开始重新模拟，因此无论帧率如何，`Seek(t)` 都与逐步推进到 `t` 得到相同的姿态，而跳到长片段末尾的开销是片段中每 1/60 秒一步。
+- 弹簧轨道按文件顺序在 ik 轨道之后、相机轨道之前求值，因此相机看到的是模拟后的链条。每条弹簧轨道读取的是其他类型轨道给出的姿态，而不是其他弹簧轨道的输出，因此位于另一条弹簧链下方的链条不会跟随它。
+- 该轨道只写入 `root` 到 `tip` 前一个关节的局部旋转（同时写到它们的 `scene3d.Node` 与场景对象上）；位置、缩放以及 `tip` 的旋转保持不变，因此骨骼长度始终不变。在整个过场动画期间，这些旋转在每一帧开始时都会重置为 `NewTimelinePlayer` 时的值，与 ik 关节相同。`easeIn`、`easeOut` 与 `easing` 把模拟出的旋转混合到未模拟的旋转上；片段之外不写入任何值，关节保持其他轨道给出的姿态。
+- 碰撞体是一个球体，球心为其对象局部空间中的 `offset`，`radius` 按对象的世界缩放放大；其他轨道移动该对象时碰撞体随之移动。关节中心始终留在每个碰撞体之外。
+- `spring` 轨道只用于 3D。`Parse` 拒绝缺少 `root`、`tip` 或 `spring`、`root` 与 `tip` 相同或带有轨道级 `target` 的轨道，拒绝负的 `stiffness` 或 `radius`、超出 [0, 1] 的 `drag`、非有限向量、缺少 `object` 的碰撞体，以及带有 `hold` 或其他类型字段的片段。`NewTimelinePlayer` 与 `game check` 拒绝场景中不存在的对象、不在 `root` 下方的 `tip`、`root` 到 `tip` 前一个关节中缩放非均匀的关节，以及属于该链条的碰撞体对象。
 
 ### 信号标记、激活、动画片段、控制与自定义轨道
 

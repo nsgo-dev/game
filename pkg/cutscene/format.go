@@ -106,6 +106,8 @@ const (
 	TrackIK TrackKind = "ik"
 	// TrackAim turns a 3D scene object to face a moving target object or world point.
 	TrackAim TrackKind = "aim"
+	// TrackSpring simulates secondary motion (lag, overshoot and settling) on a parent chain of 3D scene objects from root to tip, deterministically in time. 3D scenes only.
+	TrackSpring TrackKind = "spring"
 )
 
 // SkipBehavior controls whether an unfired signal marker still fires when the player skips the cutscene.
@@ -238,7 +240,7 @@ func (e Easing) At(u float64) float64 {
 	}
 }
 
-// Track is one lane on a timeline cutscene (camera, actor, dialogue, sound, music, signal, activation, animation, control, ik or a registered custom kind) holding timed clips or signal markers.
+// Track is one lane on a timeline cutscene (camera, actor, dialogue, sound, music, signal, activation, animation, control, ik, spring or a registered custom kind) holding timed clips or signal markers.
 type Track struct {
 	// ID optionally identifies the track for tools and editors; non-empty track IDs must be unique within the cutscene.
 	ID string `yaml:"id,omitempty"`
@@ -254,12 +256,44 @@ type Track struct {
 	Lower string `yaml:"lower,omitempty"`
 	// End is the scene object ID of the end of an "ik" track's chain (the ankle or wrist), a direct child of Lower, which the track places on the goal; its own rotation is left alone (required on "ik" tracks, refused on others).
 	End string `yaml:"end,omitempty"`
+	// Root is the scene object ID of the first joint of a "spring" track's chain, whose local rotation the track simulates (required on "spring" tracks, refused on others).
+	Root string `yaml:"root,omitempty"`
+	// Tip is the scene object ID of the last object of a "spring" track's chain, a descendant of Root; it gives the last segment's end and its own rotation is left alone (required on "spring" tracks, refused on others).
+	Tip string `yaml:"tip,omitempty"`
+	// Spring holds the physical parameters and optional colliders of a "spring" track (required on "spring" tracks, refused on others).
+	Spring *SpringSettings `yaml:"spring,omitempty"`
 	// Group is the default mixer group for audio clips on a "sound" or "music" track (defaults to "sfx" for sound and "music" for music).
 	Group string `yaml:"group,omitempty"`
 	// Clips are the timed clips on this track, in non-decreasing start order. Omitted on "signal" tracks.
 	Clips []Clip `yaml:"clips,omitempty"`
 	// Markers are the timed signal cues on a "signal" track, in non-decreasing time order. Omitted on non-signal tracks.
 	Markers []Marker `yaml:"markers,omitempty"`
+}
+
+// SpringSettings configures deterministic secondary motion for a spring track.
+type SpringSettings struct {
+	// Stiffness pulls each joint back toward the pose the other tracks give (>= 0).
+	Stiffness float32 `yaml:"stiffness,omitempty" schema:"minimum=0"`
+	// Drag is the per-step velocity damping in [0, 1].
+	Drag float32 `yaml:"drag,omitempty" schema:"minimum=0,maximum=1"`
+	// Gravity is the world-space gravity acceleration as [x, y, z].
+	Gravity *[3]float32 `yaml:"gravity,omitempty,flow"`
+	// Radius is each joint's hit radius against the colliders (>= 0).
+	Radius float32 `yaml:"radius,omitempty" schema:"minimum=0"`
+	// Wind is an optional world-space force as [x, y, z].
+	Wind *[3]float32 `yaml:"wind,omitempty,flow"`
+	// Colliders are optional spheres on other scene objects that the chain's joints cannot enter.
+	Colliders []SpringCollider `yaml:"colliders,omitempty"`
+}
+
+// SpringCollider describes a spherical collider used by a spring track.
+type SpringCollider struct {
+	// Object is the scene object ID the sphere follows; it must not be part of the chain.
+	Object string `yaml:"object" schema:"required,minLength=1"`
+	// Radius is the sphere's radius in the object's local units, scaled by the object's world scale (>= 0).
+	Radius float32 `yaml:"radius,omitempty" schema:"minimum=0"`
+	// Offset is the sphere's center in the object's local space as [x, y, z] (defaults to the origin).
+	Offset *[3]float32 `yaml:"offset,omitempty,flow"`
 }
 
 // Clip is one timed action or cue on a cutscene timeline track.
@@ -682,7 +716,7 @@ func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, acto
 	var customSpec TrackKindSpec
 	isCustom := false
 	switch tr.Kind {
-	case TrackCamera, TrackActor, TrackDialogue, TrackSound, TrackMusic, TrackSignal, TrackActivation, TrackAnimation, TrackControl, TrackIK, TrackAim:
+	case TrackCamera, TrackActor, TrackDialogue, TrackSound, TrackMusic, TrackSignal, TrackActivation, TrackAnimation, TrackControl, TrackIK, TrackAim, TrackSpring:
 	default:
 		if spec, ok := LookupTrackKind(tr.Kind); ok {
 			customSpec = spec
@@ -696,8 +730,8 @@ func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, acto
 		} else {
 			return loaderr.Errorf(
 				loaderr.Join(tPath, "kind"),
-				"set kind to camera, actor, dialogue, sound, music, signal, activation, animation, control, ik, aim or a registered <namespace>.<name> kind",
-				"cutscene: track %d: unknown kind %q (want camera, actor, dialogue, sound, music, signal, activation, animation, control, ik, aim or a registered <namespace>.<name> kind)", ti, tr.Kind,
+				"set kind to camera, actor, dialogue, sound, music, signal, activation, animation, control, ik, aim, spring or a registered <namespace>.<name> kind",
+				"cutscene: track %d: unknown kind %q (want camera, actor, dialogue, sound, music, signal, activation, animation, control, ik, aim, spring or a registered <namespace>.<name> kind)", ti, tr.Kind,
 			)
 		}
 	}
@@ -735,6 +769,10 @@ func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, acto
 		if err := checkAimTrack(ti, tr, seen2D, seen3D); err != nil {
 			return err
 		}
+	case TrackSpring:
+		if err := checkSpringTrack(ti, tr, seen2D, seen3D); err != nil {
+			return err
+		}
 	default:
 		if isCustom {
 			if customSpec.RequiresTarget && strings.TrimSpace(tr.Target) == "" {
@@ -757,6 +795,16 @@ func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, acto
 			}
 		}
 		return loaderr.Errorf(loaderr.Join(tPath, field), "remove upper, lower and end from tracks that are not ik tracks", "cutscene: track %d (%s): upper, lower and end are only valid on ik tracks", ti, tr.Kind)
+	}
+	if tr.Kind != TrackSpring && (tr.Root != "" || tr.Tip != "" || tr.Spring != nil) {
+		field := "root"
+		if tr.Root == "" {
+			field = "tip"
+			if tr.Tip == "" {
+				field = "spring"
+			}
+		}
+		return loaderr.Errorf(loaderr.Join(tPath, field),"remove root, tip and spring from tracks that are not spring tracks", "cutscene: track %d (%s): root, tip and spring are only valid on spring tracks", ti, tr.Kind)
 	}
 
 	if tr.Group != "" && tr.Kind != TrackSound && tr.Kind != TrackMusic {
@@ -966,8 +1014,72 @@ func checkClip(ti, ci int, tr *Track, cl *Clip, length time.Duration, clipIDs ma
 		return checkIKClip(cPath, prefix, cl)
 	case TrackAim:
 		return checkAimClip(cPath, prefix, cl)
+	case TrackSpring:
+		return checkSpringClip(cPath, prefix, cl)
 	}
 	return nil
+}
+
+func checkSpringTrack(ti int, tr *Track, seen2D, seen3D *bool) error {
+	tPath := loaderr.Path("tracks", ti)
+	if tr.Target != "" {
+		return loaderr.Errorf(loaderr.Join(tPath, "target"), "name the spring chain with root and tip, not target", "cutscene: track %d (spring): target is not valid on spring tracks", ti)
+	}
+	if strings.TrimSpace(tr.Root) == "" {
+		return loaderr.Errorf(loaderr.Join(tPath, "root"), "set root to the first scene object in the spring chain", "cutscene: track %d (spring): requires root", ti)
+	}
+	if strings.TrimSpace(tr.Tip) == "" {
+		return loaderr.Errorf(loaderr.Join(tPath, "tip"), "set tip to the final scene object in the spring chain", "cutscene: track %d (spring): requires tip", ti)
+	}
+	if tr.Root == tr.Tip {
+		return loaderr.Errorf(loaderr.Join(tPath, "tip"), "choose a descendant of root, not the same object", "cutscene: track %d (spring): root and tip must differ", ti)
+	}
+	if tr.Spring == nil {
+		return loaderr.Errorf(loaderr.Join(tPath, "spring"), "set spring stiffness, drag and optional gravity, wind, radius and colliders", "cutscene: track %d (spring): requires spring settings", ti)
+	}
+	if *seen2D {
+		return loaderr.Errorf(loaderr.Join(tPath, "kind"), "use spring tracks only in a 3D cutscene, or remove the 2D actions", "cutscene: track %d (spring): spring tracks are 3D only and the cutscene uses 2D actions", ti)
+	}
+	*seen3D = true
+	return checkSpringSettings(tPath, ti, tr.Spring)
+}
+
+func checkSpringSettings(path string, ti int, s *SpringSettings) error {
+	if math.IsNaN(float64(s.Stiffness)) || math.IsInf(float64(s.Stiffness), 0) || s.Stiffness < 0 {
+		return loaderr.Errorf(loaderr.Join(path, "spring", "stiffness"), "set a finite non-negative stiffness", "cutscene: track %d (spring): invalid stiffness %v", ti, s.Stiffness)
+	}
+	if math.IsNaN(float64(s.Drag)) || math.IsInf(float64(s.Drag), 0) || s.Drag < 0 || s.Drag > 1 {
+		return loaderr.Errorf(loaderr.Join(path, "spring", "drag"), "set drag in [0, 1]", "cutscene: track %d (spring): invalid drag %v", ti, s.Drag)
+	}
+	if math.IsNaN(float64(s.Radius)) || math.IsInf(float64(s.Radius), 0) || s.Radius < 0 {
+		return loaderr.Errorf(loaderr.Join(path, "spring", "radius"), "set a finite non-negative radius", "cutscene: track %d (spring): invalid radius %v", ti, s.Radius)
+	}
+	if err := checkFiniteVec3Ptr(loaderr.Join(path, "spring"), fmt.Sprintf("track %d (spring)", ti), "gravity", s.Gravity); err != nil {
+		return err
+	}
+	if err := checkFiniteVec3Ptr(loaderr.Join(path, "spring"), fmt.Sprintf("track %d (spring)", ti), "wind", s.Wind); err != nil {
+		return err
+	}
+	for i, c := range s.Colliders {
+		cp := loaderr.Join(path, "spring", "colliders", i)
+		if strings.TrimSpace(c.Object) == "" {
+			return loaderr.Errorf(loaderr.Join(cp, "object"), "set the collider scene object id", "cutscene: track %d (spring): collider %d requires object", ti, i)
+		}
+		if math.IsNaN(float64(c.Radius)) || math.IsInf(float64(c.Radius), 0) || c.Radius < 0 {
+			return loaderr.Errorf(loaderr.Join(cp, "radius"), "set a finite non-negative collider radius", "cutscene: track %d (spring): invalid collider radius %v", ti, c.Radius)
+		}
+		if err := checkFiniteVec3Ptr(cp, fmt.Sprintf("track %d (spring)", ti), "offset", c.Offset); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkSpringClip(cPath, prefix string, cl *Clip) error {
+	if cl.Action != "" || has2DCameraFields(cl) || hasAny3DFields(cl) || cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop || cl.Animation != "" || cl.Target != "" || cl.TargetPos != nil || cl.Pole != nil || cl.Cutscene != "" || cl.Particles != "" || len(cl.Custom) > 0 || cl.Hold || cl.Axis != "" {
+		return loaderr.Errorf(cPath, "keep only easing, easeIn and easeOut on a spring clip", "%s (spring): uses fields belonging to another track kind", prefix)
+	}
+	return checkEaseBlend(cPath, prefix, "spring", cl)
 }
 
 func has2DCameraFields(cl *Clip) bool {
