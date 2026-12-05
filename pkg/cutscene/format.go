@@ -11,6 +11,7 @@ import (
 
 	"github.com/nsgo-dev/game/internal/yamlzero"
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/nsgo/core"
 	"go.yaml.in/yaml/v3"
 )
@@ -234,6 +235,9 @@ func (e Easing) At(u float64) float64 {
 	case EaseHold:
 		return 0
 	default:
+		if resource.Interp(e).Eases() {
+			return resource.Interp(e).Eval(u)
+		}
 		return u
 	}
 }
@@ -893,7 +897,9 @@ func checkClip(ti, ci int, tr *Track, cl *Clip, length time.Duration, clipIDs ma
 	switch cl.Easing {
 	case "", EaseLinear, EaseIn, EaseOut, EaseInOut, EaseHold:
 	default:
-		return loaderr.Errorf(loaderr.Join(cPath, "easing"), "set easing to linear, easeIn, easeOut, easeInOut or hold", "%s: unknown easing %q (want linear, easeIn, easeOut, easeInOut or hold)", prefix, cl.Easing)
+		if !resource.Interp(cl.Easing).Eases() {
+			return loaderr.Errorf(loaderr.Join(cPath, "easing"), "set a recognized easing name", "%s: unknown easing %q", prefix, cl.Easing)
+		}
 	}
 	for _, fp := range []struct {
 		name string
