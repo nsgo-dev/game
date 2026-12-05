@@ -54,6 +54,8 @@ type Material struct {
 	AlphaCutoff float32
 	// DoubleSided draws the back faces too, lit from the side the viewer sees.
 	DoubleSided bool
+	// Unlit draws the surface in its textured base color plus Emissive, without lights, shadows, image-based lighting or probes but still fogged and tone mapped with the scene, as a material file's `unlit: true` or `shading: unlit` and glTF's KHR_materials_unlit set it. The part still casts shadows.
+	Unlit bool
 	// UVTransform scales and offsets the texture coordinates every texture is sampled at (uv * Scale + Offset), as a material file's uv block sets it; Renderer applies it per draw, so parts that share a mesh keep sharing it. The zero value is the identity.
 	UVTransform render3d.UVTransform
 }
@@ -1209,6 +1211,7 @@ func (g *gltfObject) gltfMaterial(mi int) (Material, uint32, materialKey, error)
 			AlphaMode:   mode,
 			AlphaCutoff: gm.AlphaCutoff,
 			DoubleSided: gm.DoubleSided,
+			Unlit:       gm.Unlit,
 		}
 		if gm.BaseColorTexture != nil {
 			tex, err := g.gltfTexture(gm.BaseColorTexture.TextureIndex)
@@ -1356,7 +1359,7 @@ func (b *builder) fileMaterial(path string) (Material, uint32, materialKey, erro
 	return m, b.materialID(key), key, nil
 }
 
-// MaterialFromFile converts a material file into a Material without its texture: the base color and emissive CSS colors converted from sRGB to linear light, the base color's alpha times the opacity, render3d.AlphaBlend when that alpha is below 1, the metalness, roughness and double-sidedness as written, and uv.scale and uv.offset as the UVTransform, an unset scale being [1, 1]. uv.triplanar is not drawn. Its 2D blend mode does not apply in 3D, and a 3D surface is always lit, so Unlit is not used either.
+// MaterialFromFile converts a material file into a Material without its texture: the base color and emissive CSS colors converted from sRGB to linear light, the base color's alpha times the opacity, render3d.AlphaBlend when that alpha is below 1, the metalness, roughness and double-sidedness as written, Unlit for `unlit: true` or `shading: unlit`, and uv.scale and uv.offset as the UVTransform, an unset scale being [1, 1]. uv.triplanar is not drawn, its 2D blend mode does not apply in 3D, and `shading: toon` draws as pbr.
 func MaterialFromFile(rm *resource.Material) Material {
 	r, g, bl, a := rm.Color().Components()
 	m := Material{
@@ -1366,6 +1369,7 @@ func MaterialFromFile(rm *resource.Material) Material {
 		AlphaMode:   render3d.AlphaOpaque,
 		AlphaCutoff: 0.5,
 		DoubleSided: rm.DoubleSided,
+		Unlit:       rm.Unlit || rm.Shading == "unlit",
 	}
 	if m.BaseColor.W < 1 {
 		m.AlphaMode = render3d.AlphaBlend
@@ -1587,7 +1591,10 @@ func (b *Built) Part(id uint64) (*Drawable, *Part, bool) {
 	return d, &d.Parts[pi], true
 }
 
-// DrawPipeline returns the render3d.DrawItem PipelineID of a part drawn with m: 0 for a single-sided opaque or cutout surface, 1 for a double-sided one, 2 for a single-sided blended surface and 3 for a double-sided one. Renderer draws each with its own pipeline.
+// unlitPipeline is set in the DrawPipeline ID of a part whose material is Unlit.
+const unlitPipeline = 4
+
+// DrawPipeline returns the render3d.DrawItem PipelineID of a part drawn with m: 0 for a single-sided opaque or cutout surface, 1 for a double-sided one, 2 for a single-sided blended surface and 3 for a double-sided one, and 4 to 7 for the same four when m is Unlit. Renderer draws each with its own pipeline.
 func DrawPipeline(m Material) uint32 {
 	var id uint32
 	if m.DoubleSided {
@@ -1595,6 +1602,9 @@ func DrawPipeline(m Material) uint32 {
 	}
 	if m.AlphaMode == render3d.AlphaBlend {
 		id += 2
+	}
+	if m.Unlit {
+		id += unlitPipeline
 	}
 	return id
 }

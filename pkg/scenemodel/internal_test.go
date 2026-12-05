@@ -136,9 +136,9 @@ func TestMirroredPartsSelectTheClockwisePipelines(t *testing.T) {
 	if ids["plain"] != 0 || ids["mirrorX"] != mirroredPipeline || ids["mirrorXZ"] != 0 {
 		t.Fatalf("pipelines = %v, want only mirrorX on %d", ids, mirroredPipeline)
 	}
-	for id := mirroredPipeline; id < len(r.pipes[ShadingLit]); id++ {
-		if r.pipes[ShadingLit][id] == nil {
-			t.Fatalf("mirrored pipeline %d missing after a mirrored part was prepared", id)
+	for id := range len(r.pipes[ShadingLit]) {
+		if made := r.pipes[ShadingLit][id] != nil; made != (id&unlitPipeline == 0) {
+			t.Fatalf("lit pipeline %d made = %v after a mirrored part was prepared in a scene without an Unlit material", id, made)
 		}
 	}
 	if err := r.SetShading(ShadingUnlit); err != nil {
@@ -153,5 +153,67 @@ func TestMirroredPartsSelectTheClockwisePipelines(t *testing.T) {
 	ids = preparedPipelines(t, r, built)
 	if ids["mirrorX"] != 0 || ids["mirrorXZ"] != mirroredPipeline {
 		t.Fatalf("pipelines after flipping the scales = %v, want mirrorX on 0 and mirrorXZ on %d", ids, mirroredPipeline)
+	}
+}
+
+// TestUnlitMaterialPartsSelectTheirPipelines checks the pipeline selection for Unlit materials (#3216): their parts take the unlitPipeline IDs, made in ShadingLit on the first such part and never for a scene without one, with mirrored variants when such a part is mirrored, and ShadingUnlit draws them with its own pipelines.
+func TestUnlitMaterialPartsSelectTheirPipelines(t *testing.T) {
+	doc, err := sceneformat.Parse(fmt.Appendf(nil, mirrorPipelineDoc, sceneformat.CurrentVersion))
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, err := Build(doc, scene3d.NewScene().Root(), nil)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	built.Objects["mirrorX"].SetScale(math3d.Vec3{X: 1, Y: 1, Z: 1})
+	sr := gpu.NewSoftwareRenderer(64, 48, gpu.FormatDepth24Plus)
+	t.Cleanup(sr.Close)
+	r, err := NewRenderer(nil, sr.Device(), built, RendererOptions{})
+	if err != nil {
+		t.Fatalf("NewRenderer: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+
+	preparedPipelines(t, r, built)
+	if r.pipes[ShadingLit][unlitPipeline] != nil {
+		t.Fatal("Unlit material pipelines made for a scene without an Unlit material")
+	}
+
+	for _, d := range built.Drawables {
+		if d.Object == "plain" || d.Object == "mirrorXZ" {
+			d.Parts[0].Material.Unlit = true
+		}
+	}
+	ids := preparedPipelines(t, r, built)
+	if ids["plain"] != unlitPipeline || ids["mirrorX"] != 0 || ids["mirrorXZ"] != unlitPipeline {
+		t.Fatalf("pipelines = %v, want plain and mirrorXZ on %d", ids, unlitPipeline)
+	}
+	for id := unlitPipeline; id < unlitPipeline+4; id++ {
+		if r.pipes[ShadingLit][id] == nil {
+			t.Fatalf("Unlit material pipeline %d missing after an Unlit part was prepared", id)
+		}
+	}
+
+	built.Objects["mirrorX"].SetScale(math3d.Vec3{X: -1, Y: 1, Z: 1})
+	built.Objects["mirrorXZ"].SetScale(math3d.Vec3{X: -1, Y: 1, Z: 1})
+	ids = preparedPipelines(t, r, built)
+	if ids["mirrorX"] != mirroredPipeline || ids["mirrorXZ"] != unlitPipeline|mirroredPipeline {
+		t.Fatalf("pipelines = %v, want mirrorX on %d and mirrorXZ on %d", ids, mirroredPipeline, unlitPipeline|mirroredPipeline)
+	}
+	for id := range len(r.pipes[ShadingLit]) {
+		if r.pipes[ShadingLit][id] == nil {
+			t.Fatalf("lit pipeline %d missing after mirrored lit and Unlit parts were prepared", id)
+		}
+	}
+
+	if err := r.SetShading(ShadingUnlit); err != nil {
+		t.Fatalf("SetShading(ShadingUnlit): %v", err)
+	}
+	preparedPipelines(t, r, built)
+	for id := range len(r.pipes[ShadingUnlit]) {
+		if made := r.pipes[ShadingUnlit][id] != nil; made != (id&unlitPipeline == 0) {
+			t.Fatalf("ShadingUnlit pipeline %d made = %v, want only the IDs without unlitPipeline", id, made)
+		}
 	}
 }

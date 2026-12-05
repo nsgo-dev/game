@@ -278,7 +278,8 @@ func (r *Renderer) setupTerrains(label string, opts RendererOptions) error {
 				for pi, fp := range fl.Parts {
 					gp := &gf.parts[pi]
 					gp.src = fp
-					gp.pipelineID = DrawPipeline(fp.Material)
+					// Foliage has no Unlit pipelines and draws an Unlit material lit.
+					gp.pipelineID = DrawPipeline(fp.Material) &^ unlitPipeline
 
 					matSlot, _, err := r.acquireMaterial(t.Object, makeMaterialResKey(r.built, fp.materialKey, fp.MaterialID), &fp.Material, handleRef{}, false)
 					if err != nil {

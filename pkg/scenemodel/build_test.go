@@ -346,11 +346,89 @@ func TestMaterialFromFile(t *testing.T) {
 	op := float32(0.25)
 	rough := float32(0.3)
 	m := scenemodel.MaterialFromFile(&resource.Material{BaseColor: "#ffffff", Emissive: "#ff0000", Opacity: &op, Metallic: 0.7, Roughness: &rough, DoubleSided: true, Blend: "multiply", Unlit: true})
-	want := scenemodel.Material{BaseColor: math3d.Vec4{X: 1, Y: 1, Z: 1, W: 0.25}, Metallic: 0.7, Roughness: 0.3, Emissive: math3d.Vec3{X: 1}, AlphaMode: render3d.AlphaBlend, AlphaCutoff: 0.5, DoubleSided: true}
+	want := scenemodel.Material{BaseColor: math3d.Vec4{X: 1, Y: 1, Z: 1, W: 0.25}, Metallic: 0.7, Roughness: 0.3, Emissive: math3d.Vec3{X: 1}, AlphaMode: render3d.AlphaBlend, AlphaCutoff: 0.5, DoubleSided: true, Unlit: true}
 	if m != want {
 		t.Fatalf("MaterialFromFile = %+v, want %+v", m, want)
 	}
 	if m := scenemodel.MaterialFromFile(&resource.Material{}); m.AlphaMode != render3d.AlphaOpaque || m.Roughness != 1 || m.BaseColor.W != 1 {
 		t.Fatalf("empty material file = %+v, want opaque white, fully rough", m)
+	}
+	for _, tc := range []struct {
+		file  resource.Material
+		unlit bool
+	}{
+		{resource.Material{Unlit: true}, true},
+		{resource.Material{Shading: "unlit"}, true},
+		{resource.Material{Shading: "pbr"}, false},
+		{resource.Material{Shading: "toon"}, false},
+		{resource.Material{}, false},
+	} {
+		if got := scenemodel.MaterialFromFile(&tc.file).Unlit; got != tc.unlit {
+			t.Errorf("MaterialFromFile(unlit %v, shading %q).Unlit = %v, want %v", tc.file.Unlit, tc.file.Shading, got, tc.unlit)
+		}
+	}
+}
+
+// TestUnlitMaterialsBuild checks that an unlit material file and an otherwise equal lit one build to different MaterialIDs and DrawPipelines, and that KHR_materials_unlit marks a glTF material Unlit.
+func TestUnlitMaterialsBuild(t *testing.T) {
+	fsys := fstest.MapFS{
+		"materials/lit.material.yaml":   {Data: []byte("type: material\nversion: 1\nbaseColor: '#ff8800'\n")},
+		"materials/unlit.material.yaml": {Data: []byte("type: material\nversion: 1\nbaseColor: '#ff8800'\nshading: unlit\n")},
+	}
+	doc := &sceneformat.SceneDoc{Version: sceneformat.CurrentVersion, Name: "Unlit", Layers: []sceneformat.LayerDoc{{Name: "world", Objects: []sceneformat.ObjectDoc{
+		{ID: "lit", Mesh: sceneformat.MeshBox, Material: "materials/lit.material.yaml"},
+		{ID: "unlit", Mesh: sceneformat.MeshBox, Material: "materials/unlit.material.yaml"},
+	}}}}
+	built, err := scenemodel.Build(doc, scene3d.NewScene().Root(), scenemodel.NewAssets(fsys))
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	parts := map[string]scenemodel.Part{}
+	for _, d := range built.Drawables {
+		parts[d.Object] = d.Parts[0]
+	}
+	lit, unlit := parts["lit"], parts["unlit"]
+	if lit.Material.Unlit || !unlit.Material.Unlit {
+		t.Fatalf("Unlit = %v for the lit file and %v for the unlit one", lit.Material.Unlit, unlit.Material.Unlit)
+	}
+	if lit.MaterialID == unlit.MaterialID {
+		t.Fatalf("lit and unlit materials share MaterialID %d", lit.MaterialID)
+	}
+	if scenemodel.DrawPipeline(lit.Material) != 0 || scenemodel.DrawPipeline(unlit.Material) != 4 {
+		t.Fatalf("DrawPipeline = %d lit, %d unlit, want 0 and 4", scenemodel.DrawPipeline(lit.Material), scenemodel.DrawPipeline(unlit.Material))
+	}
+
+	gltfDoc := &sceneformat.SceneDoc{Version: sceneformat.CurrentVersion, Name: "UnlitTest", Layers: []sceneformat.LayerDoc{{Name: "world", Objects: []sceneformat.ObjectDoc{{ID: "sample", Model: "UnlitTest.gltf"}}}}}
+	built, err = scenemodel.Build(gltfDoc, scene3d.NewScene().Root(), scenemodel.NewAssets(os.DirFS(filepath.Join("..", "gltf", "testdata", "khronos", "UnlitTest", "glTF"))))
+	if err != nil {
+		t.Fatalf("Build UnlitTest: %v", err)
+	}
+	n := 0
+	for _, d := range built.Drawables {
+		for _, p := range d.Parts {
+			n++
+			if !p.Material.Unlit {
+				t.Errorf("%s part material Unlit = false, want KHR_materials_unlit to set it", d.Object)
+			}
+		}
+	}
+	if n == 0 {
+		t.Fatal("UnlitTest built no parts")
+	}
+}
+
+// TestDrawPipelineIDs pins the DrawPipeline mapping: double-sided adds 1, alpha blend 2 and Unlit 4.
+func TestDrawPipelineIDs(t *testing.T) {
+	for want := range uint32(8) {
+		m := scenemodel.Material{DoubleSided: want&1 != 0, Unlit: want&4 != 0, AlphaMode: render3d.AlphaOpaque}
+		if want&2 != 0 {
+			m.AlphaMode = render3d.AlphaBlend
+		}
+		if got := scenemodel.DrawPipeline(m); got != want {
+			t.Errorf("DrawPipeline(double-sided %v, blend %v, unlit %v) = %d, want %d", m.DoubleSided, want&2 != 0, m.Unlit, got, want)
+		}
+	}
+	if got := scenemodel.DrawPipeline(scenemodel.Material{AlphaMode: render3d.AlphaMask, Unlit: true}); got != 4 {
+		t.Errorf("DrawPipeline(cutout unlit) = %d, want 4", got)
 	}
 }
