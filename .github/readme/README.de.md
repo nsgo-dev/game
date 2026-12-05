@@ -116,6 +116,7 @@ Mit `go run github.com/nsgo-dev/game/cmd/game@latest new -template <name> mygame
 | `shmup2d` | Vertikaler Shooter mit Bullet-Patterns in YAML, Wellen und dreiphasigem Boss | `rhythm` | Rhythmusspiel mit 4 Spuren, Beatmaps, Audio-Uhr und Latenzkalibrierung |
 | `idle` | Generatoren, Upgrades, große Zahlen, Offline-Fortschritt und Prestige | `visualnovel` | Verzweigte Visual Novel mit Yarn Spinner, Verlauf, Spielständen und EN/中文 |
 | `coop2d` | Autoritative Regeln für Koop-Räume: Raumcodes, Einladungslinks, Wiederbeitritt, Wiederbelebung und Respawn (noch ohne Transport) | | |
+| `versus2d` | Online-1-gegen-1-Duell mit Rollback-Netcode, Raumcodes und Einladungslinks über ein Relay, das das Spiel selbst bereitstellt, Revanchen und lokales Versus | | |
 
 ## Spielbare Beispiele
 

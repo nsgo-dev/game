@@ -116,6 +116,7 @@ Genera un juego funcional y con pruebas en cualquiera de los 17 géneros con `go
 | `shmup2d` | Shooter vertical con patrones de balas en YAML, oleadas y jefe de 3 fases | `rhythm` | Juego de ritmo de 4 carriles con mapas de ritmo, reloj de audio y calibración de latencia |
 | `idle` | Generadores, mejoras, números grandes, progreso sin conexión y prestigio | `visualnovel` | Novela visual ramificada con Yarn Spinner, historial, partidas guardadas y EN/中文 |
 | `coop2d` | Reglas autoritativas de salas cooperativas: códigos de sala, enlaces de invitación, reconexión, reanimación y reaparición (aún sin transporte) | | |
+| `versus2d` | Duelo en línea 1 contra 1 con netcode de rollback, códigos de sala y enlaces de invitación a través de un relay que sirve el propio juego, revanchas y versus local | | |
 
 ## Ejemplos jugables
 

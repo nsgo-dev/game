@@ -116,6 +116,7 @@ Buat kerangka game yang berjalan dan sudah teruji dalam salah satu dari 17 genre
 | `shmup2d` | Shooter vertikal dengan pola peluru YAML, gelombang musuh & bos 3 fase | `rhythm` | Game ritme 4 jalur dengan beat map, jam audio & kalibrasi latensi |
 | `idle` | Generator, upgrade, angka besar, progres offline & prestige | `visualnovel` | Visual novel bercabang dengan Yarn Spinner, backlog, penyimpanan & EN/中文 |
 | `coop2d` | Aturan ruang co-op yang otoritatif: kode ruang, tautan undangan, bergabung ulang, revive & respawn (belum ada lapisan transport) | | |
+| `versus2d` | Duel online 1 lawan 1 dengan netcode rollback, kode ruang dan tautan undangan lewat relay yang dilayani game itu sendiri, tanding ulang dan versus lokal | | |
 
 ## Contoh yang Bisa Dimainkan
 

@@ -116,6 +116,7 @@ Adım adım anlatımın tamamı için [Başlarken](../../docs/en/getting-started
 | `shmup2d` | YAML mermi desenleri, dalgalar ve 3 aşamalı boss içeren dikey nişancı oyunu | `rhythm` | Ritim haritaları, ses saati ve gecikme kalibrasyonuyla 4 şeritli ritim oyunu |
 | `idle` | Üreticiler, yükseltmeler, büyük sayılar, çevrim dışı ilerleme ve prestij | `visualnovel` | Geçmiş, kayıtlar ve EN/中文 desteğiyle Yarn Spinner tabanlı dallanan görsel roman |
 | `coop2d` | Yetkili sunucu taraflı ortak oda kuralları: oda kodları, davet bağlantıları, yeniden katılma, canlandırma ve yeniden doğma (henüz aktarım katmanı yok) | | |
+| `versus2d` | Rollback netcode ile çevrim içi bire bir düello: oyunun kendi sunduğu bir röle üzerinden oda kodları ve davet bağlantıları, rövanşlar ve yerel karşılaşma | | |
 
 ## Oynanabilir Örnekler
 

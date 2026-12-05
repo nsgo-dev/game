@@ -116,6 +116,7 @@ Tạo khung một game chạy được, có sẵn test, thuộc bất kỳ thể
 | `shmup2d` | Game bắn súng dọc với mẫu đạn YAML, các đợt địch & boss 3 giai đoạn | `rhythm` | Game nhịp điệu 4 làn với beat map, đồng hồ âm thanh & hiệu chỉnh độ trễ |
 | `idle` | Máy sản xuất, nâng cấp, số lớn, tiến trình offline & prestige | `visualnovel` | Visual novel phân nhánh dùng Yarn Spinner với backlog, save & EN/中文 |
 | `coop2d` | Luật phòng co-op do server quyết định: mã phòng, link mời, vào lại, hồi sinh & respawn (chưa có tầng truyền tải) | | |
+| `versus2d` | Đấu tay đôi 1 đấu 1 trực tuyến với netcode rollback, mã phòng và link mời qua relay do chính game cung cấp, tái đấu và đấu cục bộ | | |
 
 ## Ví dụ chơi được
 

@@ -116,6 +116,7 @@ Gere um jogo funcional e testado em qualquer um dos 17 gêneros com `go run gith
 | `shmup2d` | Shooter vertical com padrões de projéteis em YAML, ondas e chefe de 3 fases | `rhythm` | Jogo de ritmo de 4 pistas com beatmaps, relógio de áudio e calibração de latência |
 | `idle` | Geradores, upgrades, números grandes, progresso offline e prestígio | `visualnovel` | Visual novel ramificada com Yarn Spinner, histórico, saves e EN/中文 |
 | `coop2d` | Regras autoritativas de sala cooperativa: códigos de sala, links de convite, reconexão, reviver e respawn (ainda sem camada de transporte) | | |
+| `versus2d` | Duelo online 1 contra 1 com netcode de rollback, códigos de sala e links de convite por um relay servido pelo próprio jogo, revanches e versus local | | |
 
 ## Exemplos jogáveis
 
