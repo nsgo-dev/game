@@ -70,9 +70,10 @@ type versusGame struct {
 	frame   *core.Signal[uint64]
 	pending *core.Signal[bool]
 
-	// openMu guards the hand-over of a room opened off the UI goroutine, so one that arrives after the screens are gone is closed.
-	openMu   sync.Mutex
-	disposed bool
+	// openMu guards the hand-over of a room opened off the UI goroutine: pendingTx holds a joined room until the UI goroutine takes it, and dispose closes one it never took, so a room joined as the screens go away does not keep a seat.
+	openMu    sync.Mutex
+	disposed  bool
+	pendingTx *RelayConn
 }
 
 // Root is the game's root NSGo component. It joins the room an invite link names on start, as the page's address on the web, otherwise the room -room names, and otherwise shows the title screen.
@@ -259,15 +260,20 @@ func (g *versusGame) open(code string) {
 	go func() {
 		tx, err := DialRelay(server, code)
 		g.openMu.Lock()
-		gone := g.disposed
-		g.openMu.Unlock()
-		if gone {
+		if g.disposed {
+			g.openMu.Unlock()
 			if tx != nil {
 				_ = tx.Close()
 			}
 			return
 		}
+		g.pendingTx = tx
+		g.openMu.Unlock()
 		g.cx.Post(func() {
+			g.openMu.Lock()
+			conn := g.pendingTx
+			g.pendingTx = nil
+			g.openMu.Unlock()
 			g.pending.Set(false)
 			if err != nil {
 				g.status.Set("Could not join room " + code + ": " + err.Error())
@@ -275,7 +281,7 @@ func (g *versusGame) open(code string) {
 			}
 			g.status.Set("")
 			g.local = nil
-			g.online = NewOnline(tx, Rules, code)
+			g.online = NewOnline(conn, Rules, code)
 			g.setScreen(screenRoom)
 		})
 	}()
@@ -284,6 +290,10 @@ func (g *versusGame) open(code string) {
 func (g *versusGame) dispose() {
 	g.openMu.Lock()
 	g.disposed = true
+	if g.pendingTx != nil {
+		_ = g.pendingTx.Close()
+		g.pendingTx = nil
+	}
 	g.openMu.Unlock()
 	if g.online != nil {
 		_ = g.online.Close()
@@ -299,7 +309,7 @@ func (g *versusGame) update(dt time.Duration) {
 	g.touch[0].Update(dt)
 	g.touch[1].Update(dt)
 	if g.players.Player(0).JustPressed("netcode") {
-		g.showNet.Set(!g.showNet.GetUntracked())
+		g.toggleNet()
 	}
 	switch {
 	case g.local != nil:
@@ -334,8 +344,12 @@ func (g *versusGame) stepOnline(dt time.Duration) {
 		g.setScreen(screenFight)
 	case StateResult:
 		switch {
+		case o.Forfeit && o.Forfeited():
+			g.result.Set("No contest")
 		case o.Forfeit:
 			g.result.Set("You win by forfeit")
+		case o.Forfeited():
+			g.result.Set("You lose by forfeit")
 		case o.Desync != nil:
 			g.result.Set(fmt.Sprintf("Desync at tick %d", o.Desync.Tick))
 		default:
@@ -346,6 +360,9 @@ func (g *versusGame) stepOnline(dt time.Duration) {
 		g.setScreen(screenRoom)
 	}
 }
+
+// toggleNet shows or hides the netcode panel.
+func (g *versusGame) toggleNet() { g.showNet.Set(!g.showNet.GetUntracked()) }
 
 // winnerText says who won: "Player 1 wins" on one device, "You win" or "You lose" online, where side is the local player's.
 func winnerText(winner int32, side int) string {
@@ -590,9 +607,14 @@ func (g *versusGame) fightHUD() core.Node {
 		core.View{
 			Style: core.Style{Direction: core.Row, Gap: 24, AlignItems: core.AlignCenter},
 			Children: []core.Node{
-				text("wins-1", hud(func(h hudState) string { return fmt.Sprintf("%s %s", Rules.kits[0].spec.Name, strings.Repeat("●", int(h.wins[0]))) }), colorText, 14),
+				text("wins-1", hud(func(h hudState) string {
+					return fmt.Sprintf("%s %s", Rules.kits[0].spec.Name, strings.Repeat("●", int(h.wins[0])))
+				}), colorText, 14),
 				text("timer", hud(func(h hudState) string { return fmt.Sprint(h.seconds) }), colorText, 22),
-				text("wins-2", hud(func(h hudState) string { return fmt.Sprintf("%s %s", strings.Repeat("●", int(h.wins[1])), Rules.kits[1].spec.Name) }), colorText, 14),
+				text("wins-2", hud(func(h hudState) string {
+					return fmt.Sprintf("%s %s", strings.Repeat("●", int(h.wins[1])), Rules.kits[1].spec.Name)
+				}), colorText, 14),
+				ui.Button{TestID: "netcode-toggle", Text: "Netcode", Variant: ui.ButtonSecondary, Size: ui.SizeSmall, OnPress: g.toggleNet},
 				ui.Button{TestID: "leave-match", Text: "Leave", Variant: ui.ButtonSecondary, Size: ui.SizeSmall, OnPress: g.toTitle},
 			},
 		},

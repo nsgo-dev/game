@@ -161,6 +161,25 @@ func TestNetcodePanelToggles(t *testing.T) {
 	}
 }
 
+func TestNetcodePanelTogglesByTouchAndController(t *testing.T) {
+	app, _ := startGame(t, Launch{Server: defaultServer}, nsgotest.Idiom(core.IdiomPhone))
+	app.ConnectGamepad(1, "Pad one")
+	app.Advance(2 * tick)
+	app.Press("id:local")
+	app.Press("id:netcode-toggle")
+	app.Advance(2 * tick)
+	if !app.Exists("id:netcode") {
+		t.Fatal("the Netcode button did not show the panel")
+	}
+	app.SetGamepadButton(1, gamepad.ButtonBack, 1)
+	app.Advance(2 * tick)
+	app.SetGamepadButton(1, gamepad.ButtonBack, 0)
+	app.Advance(2 * tick)
+	if app.Exists("id:netcode") {
+		t.Fatal("the controller's Back button did not hide the panel")
+	}
+}
+
 func TestParseLaunchAndInviteLinks(t *testing.T) {
 	l := parseLaunch([]string{"-server", "ws://example.com/versus", "-room", "abcde"})
 	if l.Server != "ws://example.com/versus" || l.Room != "ABCDE" || l.Serve != "" {

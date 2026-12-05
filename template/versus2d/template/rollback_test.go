@@ -134,6 +134,34 @@ func TestOpponentWhoDisconnectsForfeits(t *testing.T) {
 	}
 }
 
+// TestBothSidesAgreeOnAForfeit holds one player back, as a phone sent to the background would, until the other wins by forfeit: once it steps again it hears of the forfeit and loses, rather than timing out on the winner and claiming the win too.
+func TestBothSidesAgreeOnAForfeit(t *testing.T) {
+	r := quickRules(1000, 2)
+	r.cfg.DisconnectTimeout = time.Second
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{Latency: 20 * time.Millisecond, Seed: 5})
+	a, b, _, _ := loopbackDuel(t, hub, r)
+	for elapsed := time.Duration(0); !a.Forfeit; elapsed += tick {
+		if elapsed > 5*time.Second {
+			t.Fatal("the player left running never won by forfeit")
+		}
+		if err := a.Step(0, tick); err != nil {
+			t.Fatal(err)
+		}
+		hub.Advance(tick)
+	}
+	for range 3 * r.cfg.TickRate {
+		for _, o := range []*Online{a, b} {
+			if err := o.Step(0, tick); err != nil {
+				t.Fatal(err)
+			}
+		}
+		hub.Advance(tick)
+	}
+	if !a.Forfeit || a.Forfeited() || b.Forfeit || !b.Forfeited() || b.State() != StateResult {
+		t.Fatalf("winner forfeit %v forfeited %v, held player forfeit %v forfeited %v state %v; want the held player to lose by forfeit", a.Forfeit, a.Forfeited(), b.Forfeit, b.Forfeited(), b.State())
+	}
+}
+
 // TestRematchStartsAFreshMatch finishes a match, readies both players again and checks that the second match starts from its first tick.
 func TestRematchStartsAFreshMatch(t *testing.T) {
 	r := quickRules(1, 1)

@@ -155,6 +155,7 @@ func (m *Match) Step(inputs []netplay.InputFrame) {
 			m.control(i, dirs[i], res[i])
 		}
 		m.move()
+		m.place()
 		m.strike()
 		m.Timer--
 		if m.P[0].Health <= 0 || m.P[1].Health <= 0 || m.Timer <= 0 {
@@ -170,6 +171,7 @@ func (m *Match) Step(inputs []netplay.InputFrame) {
 		}
 	case PhaseRoundOver:
 		m.move()
+		m.place()
 		if m.PhaseTicks >= int32(m.r.cfg.OutroTicks) {
 			m.endRound()
 		}
@@ -323,12 +325,16 @@ func (m *Match) move() {
 	}
 }
 
-// strike places the frame data's fighters, steps the hit detection and applies the hits: damage, a block's chip damage, knockback and hitstop.
-func (m *Match) strike() {
+// place moves the frame data's fighters to where move left them, so their boxes follow the fighters in every phase, the knockout that ends a round included.
+func (m *Match) place() {
 	for i, f := range m.f {
 		// Division by a power of two and conversion of an integer below 2^24 are exact, so the boxes land on the same floats everywhere.
 		f.X, f.Y, f.FacingLeft = float32(m.P[i].X)/sub, float32(m.P[i].Y)/sub, m.P[i].FacingLeft
 	}
+}
+
+// strike steps the hit detection on the fighters move placed and applies the hits: damage, a block's chip damage, knockback and hitstop.
+func (m *Match) strike() {
 	for _, h := range m.world.Step() {
 		v := 0
 		if h.Victim == m.f[1] {

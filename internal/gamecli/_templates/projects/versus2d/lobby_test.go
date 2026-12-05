@@ -5,6 +5,8 @@ package main
 import (
 	"testing"
 	"time"
+
+	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 // stepPeer steps a client that is not on screen, readying it once it has an opponent, for use inside WaitUntil.
@@ -29,7 +31,19 @@ func TestLobbyCreatesARoomPlaysAndRematches(t *testing.T) {
 	if got := app.Find("id:room-code").Text; got != "Room "+code {
 		t.Fatalf("room code %q, want Room %s", got, code)
 	}
-	guest := dial(t, url, code, Rules)
+	guest := winOnlineMatch(t, app, g, url)
+	app.Press("id:rematch")
+	app.WaitFor("text:Waiting for the opponent…", 5*time.Second)
+	app.WaitUntil(5*time.Second, func() bool { stepPeer(t, guest, true); return g.scr == screenFight })
+	if g.online.Sim.Round != 1 || guest.State() != StatePlaying {
+		t.Fatalf("the rematch did not start a new match on both sides: round %d, guest %v", g.online.Sim.Round, guest.State())
+	}
+}
+
+// winOnlineMatch has a second client join the room on screen, readies both, wins the match with the keyboard and returns the client.
+func winOnlineMatch(t *testing.T, app *nsgotest.App, g *versusGame, url string) *Online {
+	t.Helper()
+	guest := dial(t, url, g.online.Code(), Rules)
 	app.WaitUntil(5*time.Second, func() bool { stepPeer(t, guest, false); return app.Exists("id:ready") })
 	app.Press("id:ready")
 	app.WaitUntil(5*time.Second, func() bool { stepPeer(t, guest, true); return g.scr == screenFight })
@@ -54,11 +68,24 @@ func TestLobbyCreatesARoomPlaysAndRematches(t *testing.T) {
 	if got := app.Find("id:result").Text; got != "You win" {
 		t.Fatalf("result %q, want You win", got)
 	}
-	app.Press("id:rematch")
-	app.WaitFor("text:Waiting for the opponent…", 5*time.Second)
-	app.WaitUntil(5*time.Second, func() bool { stepPeer(t, guest, true); return g.scr == screenFight })
-	if g.online.Sim.Round != 1 || guest.State() != StatePlaying {
-		t.Fatalf("the rematch did not start a new match on both sides: round %d, guest %v", g.online.Sim.Round, guest.State())
+	return guest
+}
+
+// TestLobbyGreetsANewOpponentAfterAMatch has the opponent leave after a match and a third client join the room: the host shows the room with the newcomer, not the last match's result.
+func TestLobbyGreetsANewOpponentAfterAMatch(t *testing.T) {
+	url := startRelay(t)
+	withRules(t, quickRules(1, 1))
+	app, g := startGame(t, Launch{Server: url})
+	app.Press("id:create")
+	app.WaitFor("id:room-code", 5*time.Second)
+	guest := winOnlineMatch(t, app, g, url)
+	_ = guest.Close()
+	app.WaitFor("text:Waiting for an opponent…", 5*time.Second)
+	third := dial(t, url, g.online.Code(), Rules)
+	app.WaitUntil(5*time.Second, func() bool { stepPeer(t, third, false); return g.online.Opponent() == third.LocalID() })
+	app.WaitFor("text:/^Player \\d+ joined$/", 5*time.Second)
+	if g.scr != screenRoom || g.online.State() != StateLobby || g.online.Sim != nil || app.Exists("id:result") {
+		t.Fatalf("screen %v, state %v; want the room's lobby for the new opponent", g.scr, g.online.State())
 	}
 }
 

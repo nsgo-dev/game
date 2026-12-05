@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"log"
 	"slices"
 	"time"
@@ -17,8 +18,11 @@ const (
 	msgMatchBase netplay.MessageID = 64
 )
 
-// controlReady is the control message saying the sender is ready for the match whose number follows.
-const controlReady byte = 1
+// The control messages, each followed by a match number: controlReady says the sender is ready for that match, and controlForfeit that the sender won it by forfeit because the receiver's input stopped reaching it.
+const (
+	controlReady   byte = 1
+	controlForfeit byte = 2
+)
 
 // OnlineState is where an online duel is.
 type OnlineState int
@@ -46,15 +50,17 @@ type Online struct {
 	ready     int
 	readyFrom map[netplay.PeerID]int
 	match     int
-	next               *netplay.SubTransport
-	sub                *netplay.SubTransport
+	next      *netplay.SubTransport
+	sub       *netplay.SubTransport
+	// forfeitedMatch is the number of the match the opponent won by forfeit, as its control message said.
+	forfeitedMatch int
 
 	// Session runs the current match on Sim; both are nil before the first match.
 	Session *netplay.RollbackSession
 	Sim     *Match
 	// stalled is how long the session has waited for the opponent's input.
 	stalled time.Duration
-	// Forfeit reports that the opponent stopped sending for longer than the disconnect timeout, so the local player won.
+	// Forfeit reports that the opponent stopped sending for longer than the disconnect timeout, so the local player won; the opponent hears of it, so both sides agree.
 	Forfeit bool
 	// Desync is the first checksum mismatch of the match, when one happened.
 	Desync *netplay.DesyncEvent
@@ -76,22 +82,48 @@ func (o *Online) newRouter() {
 	}
 	o.router = netplay.NewRouter(o.tx)
 	o.router.HandleRaw(msgControl, func(_ netplay.MessageID, pkt netplay.Packet) error {
-		if len(pkt.Payload) > 1 && pkt.Payload[0] == controlReady {
-			if n, k := binary.Uvarint(pkt.Payload[1:]); k > 0 {
-				o.readyFrom[pkt.From] = max(o.readyFrom[pkt.From], int(n))
-			}
+		if len(pkt.Payload) < 2 {
+			return nil
+		}
+		n, k := binary.Uvarint(pkt.Payload[1:])
+		if k <= 0 {
+			return nil
+		}
+		switch pkt.Payload[0] {
+		case controlReady:
+			o.readyFrom[pkt.From] = max(o.readyFrom[pkt.From], int(n))
+		case controlForfeit:
+			o.forfeitedMatch = max(o.forfeitedMatch, int(n))
 		}
 		return nil
 	})
 }
 
+// RelayConn is a room's relay transport together with the WebSocket under it, whose state tells this player's own lost connection apart from an opponent who went quiet.
+type RelayConn struct {
+	*netplay.RelayTransport
+	ws *netplay.WebSocketTransport
+}
+
+// State is the state of the connection to the relay.
+func (c *RelayConn) State() netplay.ConnState { return c.ws.State() }
+
+// Err is why the connection to the relay dropped, or nil while it is open.
+func (c *RelayConn) Err() error { return c.ws.Err() }
+
+// connection is a transport that reports the state of its own connection, as RelayConn does.
+type connection interface {
+	State() netplay.ConnState
+	Err() error
+}
+
 // DialRelay connects to the relay at server and joins the room code, which the relay creates when no one is in it. A full room refuses the connection.
-func DialRelay(server, code string) (*netplay.RelayTransport, error) {
+func DialRelay(server, code string) (*RelayConn, error) {
 	ws, err := netplay.DialWebSocket(server, []byte(code))
 	if err != nil {
 		return nil, err
 	}
-	return netplay.NewRelayTransport(ws, netplay.RelayTransportConfig{}), nil
+	return &RelayConn{RelayTransport: netplay.NewRelayTransport(ws, netplay.RelayTransportConfig{}), ws: ws}, nil
 }
 
 // Code is the room's code.
@@ -144,12 +176,17 @@ func (o *Online) IsReady() (local, remote bool) {
 	return o.ready >= n, o.opponent != 0 && o.readyFrom[o.opponent] >= n
 }
 
-// Finished reports whether the current match has ended: its last tick is confirmed by both players' inputs, the opponent forfeited, or a desync ended it.
+// Finished reports whether the current match has ended: its last tick is confirmed by both players' inputs, a player forfeited, or a desync ended it.
 func (o *Online) Finished() bool {
 	if o.Session == nil {
 		return false
 	}
-	return o.Forfeit || o.Desync != nil && gamedebug.Enabled() || o.Sim.Over() && int64(o.Sim.OverTick) <= o.Session.ConfirmedTick()+1
+	return o.Forfeit || o.Forfeited() || o.Desync != nil && gamedebug.Enabled() || o.Sim.Over() && int64(o.Sim.OverTick) <= o.Session.ConfirmedTick()+1
+}
+
+// Forfeited reports that the opponent won the current match by forfeit, because the local player's input stopped reaching it for longer than the disconnect timeout. When Forfeit is set too, both timed out on each other and neither won.
+func (o *Online) Forfeited() bool {
+	return o.Session != nil && o.forfeitedMatch == o.match
 }
 
 // Waiting reports whether the match is held up waiting for the opponent's input.
@@ -185,8 +222,15 @@ func (o *Online) Stats() netplay.RollbackStats {
 	return o.Session.Stats()
 }
 
-// Step runs one tick: it reads the network, follows the opponent joining and leaving, starts a match both players are ready for and steps it with the local input, counting dt toward a forfeit while the opponent's input stays missing.
+// Step runs one tick: it reads the network, follows the opponent joining and leaving, starts a match both players are ready for and steps it with the local input, counting dt toward a forfeit while the opponent's input stays missing. It fails once the local player's own connection to the relay is lost, which is never the opponent's forfeit.
 func (o *Online) Step(bits uint64, dt time.Duration) error {
+	if c, ok := o.tx.(connection); ok && c.State() != netplay.ConnOpen {
+		err := c.Err()
+		if err == nil {
+			err = netplay.ErrDisconnected
+		}
+		return fmt.Errorf("versus: lost the relay: %w", err)
+	}
 	o.router.Poll()
 	o.syncOpponent()
 	if local, remote := o.IsReady(); local && remote && o.State() != StatePlaying {
@@ -201,6 +245,7 @@ func (o *Online) Step(bits uint64, dt time.Duration) error {
 		o.stalled += dt
 		if o.stalled >= o.r.cfg.DisconnectTimeout {
 			o.Forfeit = true
+			_ = o.router.SendRaw(o.opponent, netplay.ChannelReliableOrdered, msgControl, binary.AppendUvarint([]byte{controlForfeit}, uint64(o.match)))
 		}
 		return nil
 	case err != nil:
@@ -227,9 +272,10 @@ func (o *Online) syncOpponent() {
 		if p != o.tx.LocalID() {
 			o.opponent, o.opponentLeft = p, false
 			if o.match > 0 || o.next != nil {
-				// A new opponent counts matches from 1 again, on views of a new router.
+				// A new opponent counts matches from 1 again, on views of a new router, and starts in the lobby rather than on the last opponent's result.
 				o.newRouter()
-				o.match, o.ready, o.next, o.sub = 0, 0, nil, nil
+				o.match, o.ready, o.next, o.sub, o.forfeitedMatch = 0, 0, nil, nil, 0
+				o.Session, o.Sim, o.Forfeit, o.Desync, o.stalled = nil, nil, false, nil, 0
 			}
 			return
 		}

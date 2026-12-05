@@ -1,8 +1,8 @@
 package main
 
 import (
-	_ "embed"
 	"bytes"
+	_ "embed"
 	"fmt"
 	"os"
 	"strings"
@@ -85,6 +85,39 @@ func TestAggressorWinsALocalMatch(t *testing.T) {
 	}
 }
 
+// TestKnockedOutFighterMovesThroughTheOutro checks that the frame data's fighters follow the knockback after a knockout, so the fighter drawn from their boxes flies and lands rather than hanging where it was hit.
+func TestKnockedOutFighterMovesThroughTheOutro(t *testing.T) {
+	r := quickRules(1, 2)
+	r.cfg.OutroTicks = 60
+	m := NewMatch(r)
+	var start [2]float32
+	moved := false
+	for tick := range uint32(2000) {
+		if m.Round > 1 || m.Over() {
+			break
+		}
+		bits := aggressor(tick)
+		m.Step([]netplay.InputFrame{{Tick: tick, Peer: 1, Bits: bits}, {Tick: tick, Peer: 2}})
+		if m.Phase != PhaseRoundOver {
+			continue
+		}
+		for i := range 2 {
+			if f := m.Fighter(i); f.X != float32(m.P[i].X)/sub || f.Y != float32(m.P[i].Y)/sub {
+				t.Fatalf("tick %d of the outro: fighter %d's boxes at %v,%v, the fighter at %v,%v", m.PhaseTicks, i, f.X, f.Y, float32(m.P[i].X)/sub, float32(m.P[i].Y)/sub)
+			}
+		}
+		f := m.Fighter(1)
+		if m.PhaseTicks == 1 {
+			start = [2]float32{f.X, f.Y}
+		} else if f.X != start[0] || f.Y != start[1] {
+			moved = true
+		}
+	}
+	if !moved {
+		t.Fatal("the knocked-out fighter never moved during the outro")
+	}
+}
+
 func TestTimerEndsARoundAtEqualHealthInADraw(t *testing.T) {
 	r := quickRules(1000, 1)
 	r.cfg.RoundSeconds = 5
@@ -160,7 +193,7 @@ func TestSimulationIsDeterministic(t *testing.T) {
 	}, func(a, b string) bool { return a == b })
 }
 
-// checksumGolden is the checksum every 60 ticks of a match played from randomInput's seed 7. Every target go tool nsgo test runs, amd64, arm64 and wasm, must produce it, or players on different machines would desync.
+// checksumGolden is the checksum every 60 ticks of a match played from randomInput's seed 7. Every architecture the game ships to, amd64, arm64 and wasm alike, must produce it, or players on different machines would desync.
 //
 //go:embed testdata/checksums.golden
 var checksumGolden string

@@ -95,6 +95,8 @@ input:
       bindings:
         - kind: key
           key: f3
+        - kind: gamepadButton
+          button: back
   gamepadAxes:
     - name: p1_move_x
       axis: leftX
