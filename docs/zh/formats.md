@@ -2201,6 +2201,8 @@ tracks:
         crossfade: 200ms
 ```
 
+跟随路径的 3D 角色 `move3d` 可使用 `orient: yaw|level|tangent`；默认是 `yaw`，`level` 使用世界向上方向跟随完整的 3D 切线，`tangent` 跟随旋转最小框架和路径点倾斜。`dolly` 片段可使用 `orient: level|tangent`，默认是 `level`。
+
 <!-- format: rooms -->
 ### 房间地图
 

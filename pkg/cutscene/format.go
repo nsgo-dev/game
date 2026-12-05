@@ -319,6 +319,8 @@ type Clip struct {
 	FromFOV *float32 `yaml:"fromFov,omitempty" schema:"exclusiveMinimum=0,exclusiveMaximum=180"`
 	// Path names a Path3D scene object ID followed by a 3D camera "dolly" clip or a 3D actor "move3d" clip.
 	Path string `yaml:"path,omitempty"`
+	// Orient selects how a path-following move3d or dolly clip aligns its rotation. Empty defaults to yaw for move3d and level for dolly.
+	Orient string `yaml:"orient,omitempty" schema:"enum=yaw|level|tangent"`
 	// Radius is the orbit distance (positive) around the target or lookAt center for a 3D camera "orbit" clip.
 	Radius *float32 `yaml:"radius,omitempty" schema:"exclusiveMinimum=0"`
 	// Height is the vertical offset above the orbit center for a 3D camera "orbit" clip; defaults to 0.
@@ -983,12 +985,12 @@ func has3DCameraFields(cl *Clip) bool {
 		cl.FromLookAt != nil || cl.ToLookAt != nil ||
 		cl.FromEuler != nil || cl.ToEuler != nil ||
 		cl.Offset != nil || cl.FOV != nil || cl.FromFOV != nil ||
-		cl.Path != "" || cl.Radius != nil || cl.Height != nil ||
+		cl.Path != "" || cl.Orient != "" || cl.Radius != nil || cl.Height != nil ||
 		cl.StartAngle != nil || cl.EndAngle != nil
 }
 
 func has3DActorFields(cl *Clip) bool {
-	return cl.FromPos != nil || cl.ToPos != nil || cl.Path != "" || cl.FromYaw != nil || cl.ToYaw != nil || has3DActorTransformFields(cl)
+	return cl.FromPos != nil || cl.ToPos != nil || cl.Path != "" || cl.Orient != "" || cl.FromYaw != nil || cl.ToYaw != nil || has3DActorTransformFields(cl)
 }
 
 func has3DActorTransformFields(cl *Clip) bool {
@@ -1023,7 +1025,7 @@ func hasAimOther3DFields(cl *Clip) bool {
 	return cl.Pos != nil || cl.LookAt != nil || cl.Euler != nil ||
 		cl.FromPos != nil || cl.ToPos != nil || cl.FromLookAt != nil || cl.ToLookAt != nil ||
 		cl.FromEuler != nil || cl.ToEuler != nil || cl.FOV != nil || cl.FromFOV != nil ||
-		cl.Path != "" || cl.Radius != nil || cl.Height != nil || cl.StartAngle != nil || cl.EndAngle != nil
+		cl.Path != "" || cl.Orient != "" || cl.Radius != nil || cl.Height != nil || cl.StartAngle != nil || cl.EndAngle != nil
 }
 
 func checkAimClip(cPath, prefix string, cl *Clip) error {
@@ -1092,7 +1094,7 @@ func checkCameraClip(cPath, prefix string, cl *Clip) error {
 		if has2DCameraFields(cl) {
 			return loaderr.Errorf(cPath, "remove 2D camera fields from a 3D shot clip", "%s (camera shot): 2D fields are not valid on 3D shot", prefix)
 		}
-		if cl.FromPos != nil || cl.ToPos != nil || cl.FromLookAt != nil || cl.ToLookAt != nil || cl.FromEuler != nil || cl.ToEuler != nil || cl.FromFOV != nil || cl.Path != "" || cl.Radius != nil || cl.Height != nil || cl.StartAngle != nil || cl.EndAngle != nil {
+		if cl.FromPos != nil || cl.ToPos != nil || cl.FromLookAt != nil || cl.ToLookAt != nil || cl.FromEuler != nil || cl.ToEuler != nil || cl.FromFOV != nil || cl.Path != "" || cl.Orient != "" || cl.Radius != nil || cl.Height != nil || cl.StartAngle != nil || cl.EndAngle != nil {
 			return loaderr.Errorf(cPath, "remove fields that do not belong on a camera shot clip", "%s (camera shot): uses fields belonging to another camera action", prefix)
 		}
 		if cl.Pos == nil {
@@ -1121,7 +1123,7 @@ func checkCameraClip(cPath, prefix string, cl *Clip) error {
 		if has2DCameraFields(cl) {
 			return loaderr.Errorf(cPath, "remove 2D camera fields from a 3D move clip", "%s (camera move): 2D fields are not valid on 3D move", prefix)
 		}
-		if cl.Pos != nil || cl.LookAt != nil || cl.Euler != nil || cl.Path != "" || cl.Radius != nil || cl.Height != nil || cl.StartAngle != nil || cl.EndAngle != nil {
+		if cl.Pos != nil || cl.LookAt != nil || cl.Euler != nil || cl.Path != "" || cl.Orient != "" || cl.Radius != nil || cl.Height != nil || cl.StartAngle != nil || cl.EndAngle != nil {
 			return loaderr.Errorf(cPath, "use fromPos/toPos, fromLookAt/toLookAt, fromEuler/toEuler, target and fromFov/fov on a camera move clip", "%s (camera move): uses fields belonging to another camera action", prefix)
 		}
 		hasTarget := strings.TrimSpace(cl.Target) != ""
@@ -1186,6 +1188,11 @@ func checkCameraClip(cPath, prefix string, cl *Clip) error {
 		if strings.TrimSpace(cl.Path) == "" {
 			return loaderr.Errorf(loaderr.Join(cPath, "path"), "set path to the Path3D scene object id to follow", "%s (camera dolly): requires path", prefix)
 		}
+		switch cl.Orient {
+		case "", "level", "tangent":
+		default:
+			return loaderr.Errorf(loaderr.Join(cPath, "orient"), "set orient to level or tangent on a camera dolly clip", "%s (camera dolly): unknown orient %q (want level or tangent)", prefix, cl.Orient)
+		}
 		hasTarget := strings.TrimSpace(cl.Target) != ""
 		if hasTarget && cl.LookAt != nil {
 			return loaderr.Errorf(cPath, "set at most one of target or lookAt on the camera dolly clip", "%s (camera dolly): cannot set both target and lookAt", prefix)
@@ -1193,11 +1200,14 @@ func checkCameraClip(cPath, prefix string, cl *Clip) error {
 		if cl.Offset != nil && !hasTarget {
 			return loaderr.Errorf(loaderr.Join(cPath, "offset"), "remove offset when target is omitted", "%s (camera dolly): offset is only valid with target", prefix)
 		}
+		if cl.Orient != "" && (hasTarget || cl.LookAt != nil) {
+			return loaderr.Errorf(loaderr.Join(cPath, "orient"), "remove target and lookAt when orient is set on a camera dolly clip", "%s (camera dolly): orient cannot be combined with target or lookAt", prefix)
+		}
 	case ActionUseCamera:
 		if has2DCameraFields(cl) {
 			return loaderr.Errorf(cPath, "remove 2D camera fields from a 3D useCamera clip", "%s (camera useCamera): 2D fields are not valid on useCamera", prefix)
 		}
-		if cl.Pos != nil || cl.LookAt != nil || cl.Euler != nil || cl.FromPos != nil || cl.ToPos != nil || cl.FromLookAt != nil || cl.ToLookAt != nil || cl.FromEuler != nil || cl.ToEuler != nil || cl.Offset != nil || cl.FromFOV != nil || cl.Path != "" || cl.Radius != nil || cl.Height != nil || cl.StartAngle != nil || cl.EndAngle != nil {
+		if cl.Pos != nil || cl.LookAt != nil || cl.Euler != nil || cl.FromPos != nil || cl.ToPos != nil || cl.FromLookAt != nil || cl.ToLookAt != nil || cl.FromEuler != nil || cl.ToEuler != nil || cl.Offset != nil || cl.FromFOV != nil || cl.Path != "" || cl.Orient != "" || cl.Radius != nil || cl.Height != nil || cl.StartAngle != nil || cl.EndAngle != nil {
 			return loaderr.Errorf(cPath, "remove fields other than target and optional fov from a useCamera clip", "%s (camera useCamera): uses fields belonging to another camera action", prefix)
 		}
 		if strings.TrimSpace(cl.Target) == "" {
@@ -1257,6 +1267,17 @@ func checkActorClip(cPath, prefix string, cl *Clip) error {
 			return loaderr.Errorf(cPath, "set toX or toY on the actor patrol clip", "%s (actor patrol): requires toX or toY", prefix)
 		}
 	case ActionMove3D:
+		switch cl.Orient {
+		case "", "yaw", "level", "tangent":
+		default:
+			return loaderr.Errorf(loaderr.Join(cPath, "orient"), "set orient to yaw, level or tangent on a move3d clip", "%s (actor move3d): unknown orient %q (want yaw, level or tangent)", prefix, cl.Orient)
+		}
+		if cl.Orient != "" && cl.Path == "" {
+			return loaderr.Errorf(loaderr.Join(cPath, "orient"), "set path when orient is used on a move3d clip", "%s (actor move3d): orient requires path", prefix)
+		}
+		if cl.Orient != "" && (cl.ToYaw != nil || cl.FromYaw != nil || cl.ToRot != nil || cl.FromRot != nil) {
+			return loaderr.Errorf(loaderr.Join(cPath, "orient"), "remove yaw and rotation fields when orient is set on a move3d clip", "%s (actor move3d): orient cannot be combined with fromYaw, toYaw, fromRot or toRot", prefix)
+		}
 		if cl.FromX != nil || cl.FromY != nil || cl.ToX != nil || cl.ToY != nil || cl.Speed != nil {
 			return loaderr.Errorf(cPath, "remove 2D motion fields (fromX, fromY, toX, toY, speed) from a move3d clip", "%s (actor move3d): 2D motion fields are not valid on move3d", prefix)
 		}
