@@ -606,3 +606,43 @@ tracks:
 		t.Fatalf("hip rotation after Update = %v, want the construction rotation", hip.Local.Rot)
 	}
 }
+
+func TestTimelineChainIKPoleBendsEveryInteriorJointTowardPole(t *testing.T) {
+	doc := &sceneformat.SceneDoc{Version: sceneformat.CurrentVersion, Layers: []sceneformat.LayerDoc{{Name: "world", Objects: []sceneformat.ObjectDoc{
+		{ID: "root", Children: []sceneformat.ObjectDoc{{ID: "j1", Y: 1, Children: []sceneformat.ObjectDoc{{ID: "j2", Y: 1, Children: []sceneformat.ObjectDoc{{ID: "tip", Y: 1}}}}}}},
+		{ID: "goal", X: 1.5, Y: 1.5},
+	}}}}
+	built, err := scenemodel.Build(doc, scene3d.NewNode("root"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := cutscene.Parse([]byte(`version: 2
+kind: timeline
+length: 1s
+tracks:
+  - kind: ik
+    chain: [root, j1, j2, tip]
+    solver: fabrik
+    clips:
+      - start: 0s
+        duration: 1s
+        target: goal
+        pole: [0, 0, 1]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{Scene3D: &cutscene.Scene3DTarget{Built: built}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Seek(time.Second)
+	r, a, b, tip := worldPos(built.Objects["root"]), worldPos(built.Objects["j1"]), worldPos(built.Objects["j2"]), worldPos(built.Objects["tip"])
+	axis := tip.Sub(r)
+	for name, joint := range map[string]math3d.Vec3{"j1": a, "j2": b} {
+		// Pole lies on +Z side of the root-to-tip plane; both interior joints must follow it.
+		if axis.Cross(joint.Sub(r)).Dot(math3d.Vec3{Z: 1}) >= 0 {
+			t.Fatalf("%s did not bend toward pole: root=%v joint=%v tip=%v", name, r, joint, tip)
+		}
+	}
+}
