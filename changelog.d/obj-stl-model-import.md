@@ -1,0 +1,1 @@
+- Scene model paths now accept OBJ (`.obj`) and STL (`.stl`) files alongside glTF; CLI checks and the editor's 3D model field documentation describe the supported formats and loader.
