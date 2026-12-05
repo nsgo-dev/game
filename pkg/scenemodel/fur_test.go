@@ -1,6 +1,7 @@
 package scenemodel
 
 import (
+	"math"
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
@@ -9,7 +10,7 @@ import (
 )
 
 func TestGenerateFurMeshDeterministic(t *testing.T) {
-	base := render3d.Mesh{Positions: []math3d.Vec3{{X: 0, Y: 0, Z: 0}}, Normals: []math3d.Vec3{{X: 0, Y: 1, Z: 0}}}
+	base := render3d.Mesh{Positions: []math3d.Vec3{{X: 0, Y: 0, Z: 0}, {X: 1, Y: 0, Z: 0}, {X: 0, Y: 1, Z: 0}}, Normals: []math3d.Vec3{{X: 0, Y: 1, Z: 0}, {X: 0, Y: 1, Z: 0}, {X: 0, Y: 1, Z: 0}}}
 	f := sceneformat.FurDoc{Version: 2, Count: 3, Seed: 7, Length: 1, RootWidth: .2, Segments: 2}
 	a, err := GenerateFurMesh(base, f)
 	if err != nil {
@@ -53,5 +54,18 @@ func TestGenerateFurMeshRejectsUnindexedRemainder(t *testing.T) {
 	base := render3d.Mesh{Positions: []math3d.Vec3{{}, {X: 1}, {Y: 1}, {Z: 1}}}
 	if _, err := GenerateFurMesh(base, sceneformat.FurDoc{Version: 2, Count: 1, Length: 1, Segments: 1}); err == nil {
 		t.Fatal("expected unindexed remainder error")
+	}
+}
+
+func TestGenerateFurMeshRejectsNonFiniteBase(t *testing.T) {
+	base := render3d.Mesh{Positions: []math3d.Vec3{{}, {X: 1}, {Y: 1}}}
+	base.Positions[1].X = float32(math.NaN())
+	if _, err := GenerateFurMesh(base, sceneformat.FurDoc{Version: 2, Count: 1, Length: 1, Segments: 1}); err == nil {
+		t.Fatal("expected non-finite position error")
+	}
+	base.Positions[1].X = 1
+	base.Normals = []math3d.Vec3{{Y: 1}, {Y: 1}, {Z: float32(math.NaN())}}
+	if _, err := GenerateFurMesh(base, sceneformat.FurDoc{Version: 2, Count: 1, Length: 1, Segments: 1}); err == nil {
+		t.Fatal("expected non-finite normal error")
 	}
 }

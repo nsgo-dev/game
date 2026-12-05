@@ -24,6 +24,16 @@ func GenerateFurMesh(base render3d.Mesh, fur sceneformat.FurDoc) (render3d.Mesh,
 		fur.Droop < 0 || fur.Droop > 1 || fur.NormalJitter < 0 || fur.NormalJitter > 1 {
 		return render3d.Mesh{}, fmt.Errorf("scenemodel: invalid fur settings")
 	}
+	for _, p := range base.Positions {
+		if !finite(p.X, p.Y, p.Z) {
+			return render3d.Mesh{}, fmt.Errorf("scenemodel: fur base mesh has non-finite position")
+		}
+	}
+	for _, n := range base.Normals {
+		if !finite(n.X, n.Y, n.Z) {
+			return render3d.Mesh{}, fmt.Errorf("scenemodel: fur base mesh has non-finite normal")
+		}
+	}
 	if len(base.Positions) == 0 {
 		return render3d.Mesh{}, fmt.Errorf("scenemodel: fur base mesh has no positions")
 	}
