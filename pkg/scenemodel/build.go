@@ -52,6 +52,8 @@ type Material struct {
 	AlphaMode render3d.AlphaMode
 	// AlphaCutoff is the alpha below which a render3d.AlphaMask surface is discarded.
 	AlphaCutoff float32
+	// AlphaHash enables deterministic screen-space dithered alpha coverage.
+	AlphaHash bool
 	// DoubleSided draws the back faces too, lit from the side the viewer sees.
 	DoubleSided bool
 	// UVTransform scales and offsets the texture coordinates every texture is sampled at (uv * Scale + Offset), as a material file's uv block sets it; Renderer applies it per draw, so parts that share a mesh keep sharing it. The zero value is the identity.
@@ -1375,6 +1377,8 @@ func MaterialFromFile(rm *resource.Material) Material {
 		}
 	case "blend":
 		m.AlphaMode = render3d.AlphaBlend
+	case "hash":
+		m.AlphaHash = true
 	case "opaque":
 		m.AlphaMode = render3d.AlphaOpaque
 	default:

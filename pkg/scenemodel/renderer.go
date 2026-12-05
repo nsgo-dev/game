@@ -223,6 +223,9 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front_facing: bool) -> @locatio
 	// Sample in uniform control flow, before the cutout's discard.
 	let texel = textureSample(base_tex, base_samp, in.uv);
 	let base = pbr_draw.base_color * texel;
+	if (pbr_draw.emissive.w > 1.5 && base.a <= visibility_dither_threshold(in.clip.xy)) {
+		discard;
+	}
 	if (pbr_draw.pbr_params.z > 0.0 && base.a < pbr_draw.pbr_params.z) {
 		discard;
 	}
@@ -278,6 +281,9 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	// Sample in uniform control flow, before the cutout's discard.
 	let texel = textureSample(base_tex, base_samp, in.uv);
 	let base = pbr_draw.base_color * texel;
+	if (pbr_draw.emissive.w > 1.5 && base.a <= visibility_dither_threshold(in.clip.xy)) {
+		discard;
+	}
 	if (pbr_draw.pbr_params.z > 0.0 && base.a < pbr_draw.pbr_params.z) {
 		discard;
 	}
@@ -1717,6 +1723,8 @@ func drawUniform(d *Drawable, p *Part, layer uint32, fade float32) render3d.PBRD
 	}
 	if m.AlphaMode == render3d.AlphaBlend {
 		u.Emissive.W = 1
+	} else if m.AlphaHash {
+		u.Emissive.W = 2
 	}
 	u.Layer = layer
 	u.Fade = fade

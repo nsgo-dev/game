@@ -1,0 +1,1 @@
+- Map material `alpha.mode: hash` to deterministic screen-space dithered coverage in the 3D renderer.

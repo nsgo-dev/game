@@ -365,3 +365,13 @@ func TestMaterialFromFile(t *testing.T) {
 		t.Fatalf("empty material file = %+v, want opaque white, fully rough", m)
 	}
 }
+
+func TestMaterialFromFileAlphaHash(t *testing.T) {
+	m := scenemodel.MaterialFromFile(&resource.Material{Alpha: resource.AlphaSettings{Mode: "hash"}})
+	if !m.AlphaHash || m.AlphaMode != render3d.AlphaOpaque {
+		t.Fatalf("hash = %+v, want opaque pipeline with hash enabled", m)
+	}
+	if got := scenemodel.DrawPipeline(m); got != 0 {
+		t.Fatalf("hash pipeline = %d, want opaque pipeline", got)
+	}
+}
