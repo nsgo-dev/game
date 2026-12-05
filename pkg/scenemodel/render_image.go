@@ -17,7 +17,7 @@ type RenderImageOptions struct {
 	CameraID      string
 	Shading       Shading
 	MSAA          int
-	// HDR renders the scene into a linear HDR target and resolves it with a PostTarget, which applies the environment's color adjustments and LUT. RenderImage takes this path by itself when the scene sets environment.adjustments; without adjustments it stays within 2/255 per channel of the default in-shader tone map. It needs ShadingLit.
+	// HDR renders the scene into a linear HDR target and resolves it with a PostTarget, which applies the environment's glow, color adjustments and LUT. RenderImage takes this path by itself when the scene sets environment.adjustments or a glow with positive intensity; without them it stays within 2/255 per channel of the default in-shader tone map. It needs ShadingLit; unlit shading draws no glow.
 	HDR bool
 }
 
@@ -59,7 +59,7 @@ func RenderImage(doc *sceneformat.SceneDoc, assets ModelResolver, opts RenderIma
 			return nil, errors.New("scenemodel: scene has no active camera")
 		}
 	}
-	if opts.HDR || (doc.Environment != nil && doc.Environment.Adjustments != nil && opts.Shading == ShadingLit) {
+	if opts.HDR || (opts.Shading == ShadingLit && (built.Environment.HasBloom || doc.Environment != nil && doc.Environment.Adjustments != nil)) {
 		return renderImageHDR(built, cam, opts)
 	}
 	sr := gpu.NewSoftwareRendererWithConfig(opts.Width, opts.Height, gpu.FormatRGBA8Unorm, gpu.FormatDepth24Plus, opts.MSAA)
@@ -135,6 +135,9 @@ func renderImageHDR(built *Built, cam *scene3d.Camera, opts RenderImageOptions) 
 	}
 	enc := dev.BeginEncoder()
 	r.RecordScene(enc, post.RenderPassDesc(r.ClearColor(core.RGB(0x000000))))
+	if err := post.RecordBloom(enc); err != nil {
+		return nil, err
+	}
 	pass := enc.BeginRenderPass(gpu.RenderPassDesc{ColorAttachments: []gpu.ColorAttachment{{LoadOp: gpu.LoadClear, StoreOp: gpu.StoreStore}}})
 	if pass == nil {
 		return nil, errors.New("scenemodel: failed to begin render pass")

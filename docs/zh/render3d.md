@@ -1586,7 +1586,7 @@ if _, err := fvPass.Prepare(dev, cam, float32(w), float32(h), lights, dirShadow,
 
 ## 场景后处理设置
 
-环境文档可设置 `glow`、`ssao` 与 `antialiasing`（`none`、`fxaa`、`msaa2x`、`msaa4x`），相机文档可设置 `dof.focusDistance`、`focusRange` 与 `maxBlur`。解析时会拒绝负数、非有限值和未知的抗锯齿模式。场景格式记录这些设置；`scenemodel` 目前尚未据此构建 `PostStack3D`。`scenemodel` 会把 `glow` 解析为 `Built.Environment.Bloom`：这个 `BloomConfig` 以 `DefaultBloomConfig` 为起点，只用块中写出的字段覆盖（显式写的 `0` 会保留），解析后的强度为正时设置 `Built.Environment.HasBloom`；`scenemodel.Renderer` 目前还不绘制它，需要泛光的调用方自行据此运行 `BloomPass`。`quality.Preset.AllowBloom` 为假时（`quality.Low` 下默认如此，除非预设写了 `bloom: true`），`Environment.ForQuality` 会关闭 `HasBloom`。`scenemodel` 会把 `antialiasing` 解析为 `Built.Environment.Antialiasing`，由调用方创建相应的渲染目标，并把它的采样数传给 `RendererOptions.SampleCount`（[场景模型](scenemodel.md)）。
+环境文档可设置 `glow`、`ssao` 与 `antialiasing`（`none`、`fxaa`、`msaa2x`、`msaa4x`），相机文档可设置 `dof.focusDistance`、`focusRange` 与 `maxBlur`。解析时会拒绝负数、非有限值和未知的抗锯齿模式。场景格式记录这些设置；`scenemodel` 目前尚未据此构建 `PostStack3D`。`scenemodel` 会把 `glow` 解析为 `Built.Environment.Bloom`：这个 `BloomConfig` 以 `DefaultBloomConfig` 为起点，只用块中写出的字段覆盖（显式写的 `0` 会保留），解析后的强度为正时设置 `Built.Environment.HasBloom`；`scenemodel.PostTarget` 在色调映射之前把它作用于线性 HDR 颜色，`RenderImage` 对带泛光的场景使用这条路径，编辑器视口和直接使用的 `scenemodel.Renderer` 不绘制泛光（[场景模型](scenemodel.md#hdr-后处理目标与调色)）。`quality.Preset.AllowBloom` 为假时（`quality.Low` 下默认如此，除非预设写了 `bloom: true`），`Environment.ForQuality` 会关闭 `HasBloom`。`scenemodel` 会把 `antialiasing` 解析为 `Built.Environment.Antialiasing`，由调用方创建相应的渲染目标，并把它的采样数传给 `RendererOptions.SampleCount`（[场景模型](scenemodel.md)）。
 
 ## 色彩分级、LUT、自动曝光与 SSR
 

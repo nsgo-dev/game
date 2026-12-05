@@ -149,6 +149,7 @@ r, err := scenemodel.NewRenderer(cx, dev, built, scenemodel.RendererOptions{
 // each frame
 r.PrepareScene(cam)
 r.RecordScene(frame, post.RenderPassDesc(r.ClearColor(core.RGB(0x000000))))
+post.RecordBloom(frame)
 pass := frame.BeginRenderPass(gpu.RenderPassDesc{})
 post.Resolve(pass)
 pass.End()
@@ -156,7 +157,9 @@ pass.End()
 
 Under `LinearOutput`, `ClearColor` returns the linear `sky: color` color and `DrawSky` redraws it at full float precision, so the background goes through the same grade as the geometry. The scene pass stores its depth, so later passes can sample `DepthTexture()` (multisampled when `SampleCount` is above 1). `RenderPassDesc` and `Resolve` allocate nothing in steady state, and `Resize` follows the view's size. Without adjustments, the result stays within 2/255 per channel of the in-shader tone map for every operator, sky and fog. The editor viewport and a plain `Renderer` keep the in-shader tone map.
 
-`RenderImage` takes this path when the scene sets `environment.adjustments`, or always with `RenderImageOptions.HDR`; it refuses unlit shading and an MSAA count the HDR target cannot match rather than render ungraded. Auto exposure, bloom, SSAO, depth of field and SSR are not wired to scene files yet; `environment.glow` is only resolved into `Built.Environment.Bloom` and `HasBloom` ([render3d](render3d.md)).
+When `Built.Environment.HasBloom` is true (a `glow` block with a positive resolved intensity, see [render3d](render3d.md)), the `PostTarget` also owns a `render3d.BloomPass` configured with `Built.Environment.Bloom` and a second HDR texture: `RecordBloom(frame)`, called after the scene pass and before the pass `Resolve` draws in, adds the glow to the linear HDR color, and `Resolve` tone-maps the result. `threshold` therefore compares against linear radiance, and values above 1 select only HDR surfaces (a strongly lit surface, `emissiveMap.strength`, or glTF `KHR_materials_emissive_strength`; plain `emissive` stops at 1 per channel). `Resolve` returns an error when `RecordBloom` was not called since the previous `Resolve`; `RecordBloom` records nothing for a scene without glow, and `HasBloom()` reports which case applies. `Resize` and `Close` cover the glow resources too. To honor a quality preset, build the target from a `Built` whose `Environment` went through `ForQuality`.
+
+`RenderImage` takes this path when the scene sets `environment.adjustments` or has glow (`HasBloom`), or always with `RenderImageOptions.HDR`; it refuses unlit shading under `RenderImageOptions.HDR` and an MSAA count the HDR target cannot match rather than render ungraded, and an unlit render without that option draws no glow. Auto exposure, SSAO, depth of field and SSR are not wired to scene files yet.
 
 ### Shadow settings
 

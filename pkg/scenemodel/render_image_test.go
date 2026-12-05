@@ -2,6 +2,7 @@ package scenemodel_test
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -117,5 +118,107 @@ func TestRenderImageMSAADrawsScene(t *testing.T) {
 	}
 	if multi.RGBAAt(w/2, h/2) == multi.RGBAAt(0, 0) {
 		t.Fatal("msaa 4 center pixel equals the sky, want the box")
+	}
+}
+
+// glowDoc is renderImageDoc without the floor, with a brighter sun and a dark sky, so the lit box is the only surface above an HDR threshold and every pixel around its silhouette is sky.
+func glowDoc(glow *sceneformat.GlowDoc) *sceneformat.SceneDoc {
+	doc := renderImageDoc(false)
+	doc.Environment.Sky.Color = "#101010"
+	doc.Environment.Glow = glow
+	objs := doc.Layers[0].Objects[:0]
+	for _, o := range doc.Layers[0].Objects {
+		switch o.ID {
+		case "floor":
+			continue
+		case "sun":
+			o.Light.Intensity = sceneformat.Float32(8)
+		}
+		objs = append(objs, o)
+	}
+	doc.Layers[0].Objects = objs
+	return doc
+}
+
+// glowAt is a full-resolution glow with a hard cutoff at threshold, intensity 2 and a 3-pixel radius.
+func glowAt(threshold float32) *sceneformat.GlowDoc {
+	return &sceneformat.GlowDoc{
+		Intensity: sceneformat.Float32(2),
+		Threshold: sceneformat.Float32(threshold),
+		SoftKnee:  sceneformat.Float32(0),
+		Radius:    sceneformat.Int(3),
+		HalfRes:   sceneformat.Bool(false),
+	}
+}
+
+func TestRenderImageAppliesEnvironmentGlow(t *testing.T) {
+	const w, h = 96, 64
+	for _, msaa := range []int{1, 4} {
+		t.Run(fmt.Sprintf("msaa%d", msaa), func(t *testing.T) {
+			// The same HDR path without glow, so the only difference is the bloom pass.
+			plain, err := scenemodel.RenderImage(glowDoc(nil), nil, scenemodel.RenderImageOptions{Width: w, Height: h, MSAA: msaa, HDR: true})
+			if err != nil {
+				t.Fatalf("RenderImage without glow: %v", err)
+			}
+			// A threshold above 1 selects only HDR radiance, which an image tone-mapped to 8 bits no longer has.
+			glowing, err := scenemodel.RenderImage(glowDoc(glowAt(1.5)), nil, scenemodel.RenderImageOptions{Width: w, Height: h, MSAA: msaa})
+			if err != nil {
+				t.Fatalf("RenderImage with glow: %v", err)
+			}
+			sky := plain.RGBAAt(0, 0)
+			if c := glowing.RGBAAt(0, 0); c != sky {
+				t.Fatalf("corner pixel far from the box = %v with glow, want the sky %v", c, sky)
+			}
+			halo := 0
+			for y := range h {
+				for x := range w {
+					p, g := plain.RGBAAt(x, y), glowing.RGBAAt(x, y)
+					if p == sky && int(g.R)+int(g.G)+int(g.B) > int(p.R)+int(p.G)+int(p.B)+6 {
+						halo++
+					}
+				}
+			}
+			if halo == 0 {
+				t.Fatal("no sky pixel next to the box got brighter: the glow drew no halo outside the silhouette")
+			}
+		})
+	}
+}
+
+func TestRenderImageGlowRespectsThreshold(t *testing.T) {
+	const w, h = 96, 64
+	plain, err := scenemodel.RenderImage(glowDoc(nil), nil, scenemodel.RenderImageOptions{Width: w, Height: h, HDR: true})
+	if err != nil {
+		t.Fatalf("RenderImage without glow: %v", err)
+	}
+	// Nothing in the scene reaches this threshold, so the bloom pass adds nothing.
+	high, err := scenemodel.RenderImage(glowDoc(glowAt(1000)), nil, scenemodel.RenderImageOptions{Width: w, Height: h})
+	if err != nil {
+		t.Fatalf("RenderImage with a high threshold: %v", err)
+	}
+	if !bytes.Equal(plain.Pix, high.Pix) {
+		t.Fatal("a glow threshold above every pixel changed the frame")
+	}
+}
+
+func TestRenderImageGlowEdgeCases(t *testing.T) {
+	const w, h = 48, 32
+	// A scene without an environment block is valid and has no glow.
+	noEnv := renderImageDoc(false)
+	noEnv.Environment = nil
+	if _, err := scenemodel.RenderImage(noEnv, nil, scenemodel.RenderImageOptions{Width: w, Height: h}); err != nil {
+		t.Fatalf("RenderImage without environment: %v", err)
+	}
+	// Unlit shading draws display colors and no glow, as the editor's unlit view does.
+	unlit, err := scenemodel.RenderImage(glowDoc(nil), nil, scenemodel.RenderImageOptions{Width: w, Height: h, Shading: scenemodel.ShadingUnlit})
+	if err != nil {
+		t.Fatalf("RenderImage unlit: %v", err)
+	}
+	unlitGlow, err := scenemodel.RenderImage(glowDoc(glowAt(0)), nil, scenemodel.RenderImageOptions{Width: w, Height: h, Shading: scenemodel.ShadingUnlit})
+	if err != nil {
+		t.Fatalf("RenderImage unlit with glow: %v", err)
+	}
+	if !bytes.Equal(unlit.Pix, unlitGlow.Pix) {
+		t.Fatal("unlit shading drew the environment glow")
 	}
 }

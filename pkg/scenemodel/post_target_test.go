@@ -466,3 +466,48 @@ func TestPostTargetDeterministicOnFullAndNoGPUComputeProfiles(t *testing.T) {
 		t.Errorf("the graded view differs from RenderImage by %d at (%d, %d)", d, x, y)
 	}
 }
+
+func TestPostTargetGlowNeedsRecordBloomAndSurvivesResize(t *testing.T) {
+	built := buildDoc(t, glowDoc(glowAt(1.5)), nil)
+	if !built.Environment.HasBloom {
+		t.Fatal("Built.Environment.HasBloom = false for a glow with positive intensity")
+	}
+	f := newPostFrame(t, built, postW, postH, gpu.FormatDepth24Plus)
+	if !f.post.HasBloom() {
+		t.Fatal("PostTarget.HasBloom = false for a glowing environment")
+	}
+	dev := f.sr.Device()
+	record := func(bloom bool) error {
+		enc := dev.BeginEncoder()
+		f.r.RecordScene(enc, f.post.RenderPassDesc(f.r.ClearColor(core.RGB(0x000000))))
+		if bloom {
+			if err := f.post.RecordBloom(enc); err != nil {
+				t.Fatalf("RecordBloom: %v", err)
+			}
+		}
+		pass := enc.BeginRenderPass(gpu.RenderPassDesc{ColorAttachments: []gpu.ColorAttachment{{LoadOp: gpu.LoadClear, StoreOp: gpu.StoreStore}}})
+		err := f.post.Resolve(pass)
+		pass.End()
+		dev.Submit(enc.Finish())
+		f.sr.WaitIdle()
+		return err
+	}
+	if err := record(false); err == nil {
+		t.Fatal("Resolve without RecordBloom succeeded, want an error")
+	}
+	if err := record(true); err != nil {
+		t.Fatalf("Resolve after RecordBloom: %v", err)
+	}
+	if err := f.post.Resize(postW/2, postH/2); err != nil {
+		t.Fatalf("Resize: %v", err)
+	}
+	if err := f.post.Resize(postW, postH); err != nil {
+		t.Fatalf("Resize back: %v", err)
+	}
+	if err := record(true); err != nil {
+		t.Fatalf("Resolve after Resize: %v", err)
+	}
+	if err := f.sr.LastError(); err != nil {
+		t.Fatalf("software renderer: %v", err)
+	}
+}

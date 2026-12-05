@@ -149,6 +149,7 @@ r, err := scenemodel.NewRenderer(cx, dev, built, scenemodel.RendererOptions{
 // 每帧
 r.PrepareScene(cam)
 r.RecordScene(frame, post.RenderPassDesc(r.ClearColor(core.RGB(0x000000))))
+post.RecordBloom(frame)
 pass := frame.BeginRenderPass(gpu.RenderPassDesc{})
 post.Resolve(pass)
 pass.End()
@@ -156,7 +157,9 @@ pass.End()
 
 在 `LinearOutput` 下，`ClearColor` 返回 `sky: color` 的线性颜色，`DrawSky` 再以完整浮点精度重绘它，因此背景和几何体经过同一套调色。场景通道会保存深度，后续通道可以采样 `DepthTexture()`（`SampleCount` 大于 1 时为多重采样纹理）。`RenderPassDesc` 和 `Resolve` 在稳态下不分配内存，`Resize` 随视图尺寸调整。没有调整时，对每种算子、天空和雾效，结果与着色器内色调映射的差异每通道不超过 2/255。编辑器视口和直接使用的 `Renderer` 保留着色器内色调映射。
 
-场景设置了 `environment.adjustments` 时 `RenderImage` 走这条路径，设置 `RenderImageOptions.HDR` 时总是走；遇到无光照着色或 HDR 目标无法匹配的 MSAA 采样数时，它返回错误，而不是输出未调色的画面。自动曝光、泛光、SSAO、景深和 SSR 尚未接入场景文件；`environment.glow` 目前只会解析到 `Built.Environment.Bloom` 与 `HasBloom`（[render3d](render3d.md)）。
+当 `Built.Environment.HasBloom` 为真（`glow` 块解析后的强度为正，见 [render3d](render3d.md)）时，`PostTarget` 还持有一个以 `Built.Environment.Bloom` 配置的 `render3d.BloomPass` 和第二张 HDR 纹理：在场景通道之后、`Resolve` 所在的通道之前调用 `RecordBloom(frame)`，它把泛光叠加到线性 HDR 颜色上，`Resolve` 再对结果做色调映射。因此 `threshold` 与线性辐亮度比较，大于 1 的阈值只选中 HDR 表面（强光照亮的表面、`emissiveMap.strength` 或 glTF `KHR_materials_emissive_strength`；普通 `emissive` 每通道最多为 1）。自上次 `Resolve` 以来没有调用 `RecordBloom` 时，`Resolve` 返回错误；没有泛光的场景中 `RecordBloom` 不录制任何内容，`HasBloom()` 报告属于哪种情况。`Resize` 和 `Close` 同样处理泛光资源。要遵循画质预设，请用 `Environment` 经过 `ForQuality` 处理的 `Built` 创建该目标。
+
+场景设置了 `environment.adjustments` 或带有泛光（`HasBloom`）时 `RenderImage` 走这条路径，设置 `RenderImageOptions.HDR` 时总是走；在 `RenderImageOptions.HDR` 下遇到无光照着色，或遇到 HDR 目标无法匹配的 MSAA 采样数时，它返回错误，而不是输出未调色的画面；不带该选项的无光照渲染不绘制泛光。自动曝光、SSAO、景深和 SSR 尚未接入场景文件。
 
 ### 阴影设置
 
