@@ -463,6 +463,43 @@
       ],
       "additionalProperties": false
     },
+    "IKLimit": {
+      "description": "IKLimit constrains one joint of an \"ik\" track relative to its local rotation at NewTimelinePlayer, after the two-bone solve. With Axis it is a hinge; without it, a swing cone.",
+      "type": "object",
+      "properties": {
+        "joint": {
+          "description": "Joint is the scene object ID of the limited joint, the track's upper or lower.",
+          "type": "string",
+          "minLength": 1
+        },
+        "axis": {
+          "description": "Axis is the hinge axis [x, y, z] in the joint's local space (non-zero, need not be unit length); the rotation about it is clamped to [Min, Max] and any rotation off it is removed. Omit it for a swing cone.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "min": {
+          "description": "Min is a hinge's lowest angle in degrees, -180 to Max (defaults to -180); a swing cone refuses it.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "max": {
+          "description": "Max is a hinge's highest angle in degrees, Min to 180, or a swing cone's largest total swing in degrees, above 0 and at most 180.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "required": [
+        "joint",
+        "max"
+      ],
+      "additionalProperties": false
+    },
     "Marker": {
       "description": "Marker is one timed signal cue on a \"signal\" timeline track.",
       "type": "object",
@@ -538,6 +575,13 @@
         "end": {
           "description": "End is the scene object ID of the end of an \"ik\" track's chain (the ankle or wrist), a direct child of Lower, which the track places on the goal; its own rotation is left alone (required on \"ik\" tracks, refused on others).",
           "type": "string"
+        },
+        "limits": {
+          "description": "Limits constrains the local rotations of upper and lower on an \"ik\" track, at most one entry per joint (optional on \"ik\" tracks, refused on others).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/IKLimit"
+          }
         },
         "group": {
           "description": "Group is the default mixer group for audio clips on a \"sound\" or \"music\" track (defaults to \"sfx\" for sound and \"music\" for music).",
