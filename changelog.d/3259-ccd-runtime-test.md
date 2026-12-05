@@ -1,0 +1,1 @@
+- test(cutscene): cover CCD chain playback and bone-length preservation

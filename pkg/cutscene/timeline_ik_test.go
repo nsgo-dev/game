@@ -151,6 +151,45 @@ tracks:
 	assertVec3Near(t, "chain target", first, math3d.Vec3{X: 1.4, Y: 1.1}, 2e-3)
 }
 
+func TestTimelineChainIKCCDReachesTargetAndPreservesLengths(t *testing.T) {
+	doc := &sceneformat.SceneDoc{Version: sceneformat.CurrentVersion, Layers: []sceneformat.LayerDoc{{Name: "world", Objects: []sceneformat.ObjectDoc{
+		{ID: "root", Children: []sceneformat.ObjectDoc{{ID: "j1", Y: 1, Children: []sceneformat.ObjectDoc{{ID: "j2", Y: 1, Children: []sceneformat.ObjectDoc{{ID: "tip", Y: 1}}}}}}},
+		{ID: "goal", X: 1.4, Y: 1.1},
+	}}}}
+	built, err := scenemodel.Build(doc, scene3d.NewNode("root"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const text = `version: 2
+kind: timeline
+length: 1s
+tracks:
+  - kind: ik
+    chain: [root, j1, j2, tip]
+    solver: ccd
+    iterations: 64
+    tolerance: 0.0001
+    clips:
+      - {start: 0s, duration: 1s, target: goal}
+`
+	p, err := cutscene.Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl, err := cutscene.NewTimelinePlayer(p, cutscene.TimelineTarget{Scene3D: &cutscene.Scene3DTarget{Built: built}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl.Seek(time.Second)
+	n := built.Objects
+	assertVec3Near(t, "ccd chain tip", worldPos(n["tip"]), worldPos(n["goal"]), 2e-3)
+	for _, pair := range [][2]string{{"root", "j1"}, {"j1", "j2"}, {"j2", "tip"}} {
+		if got := worldPos(n[pair[1]]).Sub(worldPos(n[pair[0]])).Len(); math.Abs(float64(got-1)) > 2e-3 {
+			t.Fatalf("%s-%s length = %v, want 1", pair[0], pair[1], got)
+		}
+	}
+}
+
 func TestTimelineIKFollowsAnAncestorMovedByAnActorTrack(t *testing.T) {
 	const doc = `version: 2
 kind: timeline
