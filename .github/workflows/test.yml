@@ -374,6 +374,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.list.outputs.matrix }}
+      serve: ${{ steps.list.outputs.serve }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -393,6 +394,16 @@ jobs:
           } | jq -cs '{include: .}' > "$RUNNER_TEMP/matrix.json"
           cat "$RUNNER_TEMP/matrix.json"
           echo "matrix=$(cat "$RUNNER_TEMP/matrix.json")" >> "$GITHUB_OUTPUT"
+          # A template with serve.go is its own server (-serve), so template-servers also builds it for Linux desktop and WebAssembly, where serve_js.go stands in.
+          for dir in template/*/template; do
+            [ -f "$dir/serve.go" ] || continue
+            name="${dir#template/}"
+            for target in linux_x64 web; do
+              jq -cn --arg template "${name%/template}" --arg dir "$dir" --arg target "$target" '{$template, $dir, $target}'
+            done
+          done | jq -cs '{include: .}' > "$RUNNER_TEMP/serve.json"
+          cat "$RUNNER_TEMP/serve.json"
+          echo "serve=$(cat "$RUNNER_TEMP/serve.json")" >> "$GITHUB_OUTPUT"
 
   # One entry per template from template-list; dir is the template directory of the template's module.
   templates:
@@ -460,13 +471,13 @@ jobs:
           GOWORK=off "$game_bin" playtest -out "$RUNNER_TEMP/playtest-2.report.yaml" -recordings "$RUNNER_TEMP/playtest-recordings"
           diff -u "$RUNNER_TEMP/playtest-1.report.yaml" "$RUNNER_TEMP/playtest-2.report.yaml"
 
-  coop2d-builds:
-    name: Build the coop2d template (${{ matrix.target }})
-    needs: scope
+  # One entry per template with serve.go and target from template-list's serve matrix.
+  template-servers:
+    name: Build the ${{ matrix.template }} template (${{ matrix.target }})
+    needs: [template-list, scope]
     strategy:
       fail-fast: false
-      matrix:
-        target: [linux_x64, web]
+      matrix: ${{ fromJSON(needs.template-list.outputs.serve) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -481,27 +492,29 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-          cache-dependency-path: template/coop2d/template/go.sum
+          cache-dependency-path: ${{ matrix.dir }}/go.sum
       - name: Make NSGo's pinned downloads ready
         if: needs.scope.outputs.full == 'true' && matrix.target == 'linux_x64'
         uses: ./.github/actions/nsgo-downloads
         with:
           files: appimage-runtime
-          go-mod: template/coop2d/template/go.mod.tmpl
-      - name: Test and build coop2d
+          go-mod: ${{ matrix.dir }}/go.mod.tmpl
+      - name: Test and build the template
         if: needs.scope.outputs.full == 'true'
         env:
           GOWORK: "off"
+          TEMPLATE: ${{ matrix.template }}
+          TEMPLATE_DIR: ${{ matrix.dir }}
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          dir="$RUNNER_TEMP/coop2d-${TARGET}"
-          cp -R template/coop2d/template "$dir"
-          sed 's|{{.Module}}|example.com/coop2dgame|' "$dir/go.mod.tmpl" > "$dir/go.mod"
+          dir="$RUNNER_TEMP/${TEMPLATE}-${TARGET}"
+          cp -R "$TEMPLATE_DIR" "$dir"
+          sed "s|{{.Module}}|example.com/${TEMPLATE}game|" "$dir/go.mod.tmpl" > "$dir/go.mod"
           rm "$dir/go.mod.tmpl"
           cd "$dir"
           go tool nsgo test ./...
-          go tool nsgo build -target "$TARGET" -output "$RUNNER_TEMP/coop2d-build-${TARGET}" .
+          go tool nsgo build -target "$TARGET" -output "$RUNNER_TEMP/${TEMPLATE}-build-${TARGET}" .
 
   # Verifies that a template's .gitattributes keeps canonical YAML files on LF when checked out on Windows with Git for Windows' default core.autocrlf=true.
   templates-windows:
