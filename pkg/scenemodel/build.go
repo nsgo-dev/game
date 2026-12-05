@@ -965,21 +965,21 @@ type gltfObject struct {
 func gltfCameraDoc(gc *gltf.Camera) sceneformat.Camera3DDoc {
 	doc := sceneformat.Camera3DDoc{Projection: sceneformat.ProjectionKind(gc.Type)}
 	near, far := gc.ZNear, gc.ZFar
-	if near > 0 {
+	if near > 0 && math.IsInf(float64(near), 0) == false && math.IsNaN(float64(near)) == false {
 		doc.Near = &near
 	}
-	if far > 0 {
+	if far > 0 && math.IsInf(float64(far), 0) == false && math.IsNaN(float64(far)) == false {
 		doc.Far = &far
 	}
 	switch gc.Type {
 	case gltf.CameraOrthographic:
 		h := 2 * gc.YMag
-		if h > 0 {
+		if h > 0 && math.IsInf(float64(h), 0) == false && math.IsNaN(float64(h)) == false {
 			doc.OrthoHeight = &h
 		}
 	case gltf.CameraPerspective:
 		deg := float32(gc.YFOV * 180 / math.Pi)
-		if deg > 0 {
+		if deg > 0 && math.IsInf(float64(deg), 0) == false && math.IsNaN(float64(deg)) == false {
 			doc.FOV = &deg
 		}
 	}
