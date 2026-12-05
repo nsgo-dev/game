@@ -38,3 +38,17 @@ func TestGenerateFurMeshRejectsInvalid(t *testing.T) {
 		t.Fatal("expected invalid base error")
 	}
 }
+
+func TestGenerateFurMeshRejectsOutOfRangeLimits(t *testing.T) {
+	base := render3d.Mesh{Positions: []math3d.Vec3{{X: 0, Y: 0, Z: 0}}}
+	for name, fur := range map[string]sceneformat.FurDoc{
+		"count":    {Version: 2, Count: 200001, Length: 1, Segments: 1},
+		"segments": {Version: 2, Count: 1, Length: 1, Segments: 17},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := GenerateFurMesh(base, fur); err == nil {
+				t.Fatal("expected out-of-range settings error")
+			}
+		})
+	}
+}
