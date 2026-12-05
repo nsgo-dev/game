@@ -6,7 +6,7 @@
 //   - "flip": the same with Flip set.
 //   - "act", for an effect a character acts out: the performance (pixelfx.EachActFrame, 60 fps), at the first frame whose time reaches 25%, 50% and 75% of the way from the first pose to the end (two loops for a loop).
 //
-// A reference is <case>-<frame>.png in pkg/pixelfx/testdata/ref/<category>/<name>, the effect's ID under the references, frame the 0-based frame index in three digits. The references are a module of their own (pkg/pixelfx/testdata/go.mod), so a downloaded copy of github.com/nsgo-dev/game lacks them and the parity tests skip there; Ref finds them from this file's path, whatever the test's working directory.
+// A reference is <case>-<frame>.png in pkg/pixelfx/testdata/ref/<category>/<name>, the effect's ID under the references, frame the 0-based frame index in three digits. The references are a module of their own (pkg/pixelfx/testdata/go.mod), so a downloaded copy of github.com/nsgo-dev/game lacks them and the parity tests skip there; Ref finds them by walking up from the test's working directory, which go test sets to the package directory under pkg/pixelfx.
 package pixelfxtest
 
 import (
@@ -17,7 +17,6 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -172,13 +171,24 @@ func ReadPNG(path string) (w, h int, pix []byte, err error) {
 	return w, h, pix, nil
 }
 
-// root is the pkg/pixelfx directory, found from this file's path (pkg/pixelfx/internal/pixelfxtest) so that it does not depend on the test's working directory.
+// root is the pkg/pixelfx directory, found by walking up from the working directory to the first directory named pixelfx that holds testdata/go.mod. go test runs each test in its package directory (pkg/pixelfx or one of its effect subpackages), so this holds under -trimpath, where runtime.Caller reports module-relative paths. root is empty when no such directory is found, and Ref then skips.
 var root = func() string {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		panic("pixelfxtest: cannot locate pkg/pixelfx")
+	wd, err := os.Getwd()
+	if err != nil {
+		return ""
 	}
-	return filepath.Join(filepath.Dir(file), "..", "..")
+	for dir := wd; ; dir = filepath.Dir(dir) {
+		if filepath.Base(dir) == "pixelfx" {
+			if _, err := os.Stat(filepath.Join(dir, "testdata", "go.mod")); err == nil {
+				return dir
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+	}
+	return ""
 }()
 
 // Ref returns the path of elems under pkg/pixelfx/testdata/ref. It skips t when the references are not there, as in a downloaded copy of the module, which leaves out the nested module pkg/pixelfx/testdata; a single reference missing from a checkout still fails the test that reads it.

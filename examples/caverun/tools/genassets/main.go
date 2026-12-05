@@ -24,7 +24,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -59,10 +58,8 @@ func main() {
 	fmt.Printf("generated Cave Run assets in %s (title) and %s (resources)\n", *titleDir, *outDir)
 }
 
+// defaultDir is examples/caverun/<sub> relative to the working directory: the generator runs from the repository root, as Usage shows.
 func defaultDir(sub string) string {
-	if _, file, _, ok := runtime.Caller(0); ok {
-		return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", sub))
-	}
 	return filepath.Join("examples", "caverun", sub)
 }
 
