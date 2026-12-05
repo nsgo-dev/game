@@ -106,6 +106,8 @@ const (
 	TrackIK TrackKind = "ik"
 	// TrackAim turns a 3D scene object to face a moving target object or world point.
 	TrackAim TrackKind = "aim"
+	// TrackSimulation replays a deterministic 3D rigid-body simulation over timeline time.
+	TrackSimulation TrackKind = "simulation"
 )
 
 // SkipBehavior controls whether an unfired signal marker still fires when the player skips the cutscene.
@@ -238,13 +240,13 @@ func (e Easing) At(u float64) float64 {
 	}
 }
 
-// Track is one lane on a timeline cutscene (camera, actor, dialogue, sound, music, signal, activation, animation, control, ik or a registered custom kind) holding timed clips or signal markers.
+// Track is one lane on a timeline cutscene (camera, actor, dialogue, sound, music, signal, activation, animation, control, ik, aim, simulation or a registered custom kind) holding timed clips or signal markers.
 type Track struct {
 	// ID optionally identifies the track for tools and editors; non-empty track IDs must be unique within the cutscene.
 	ID string `yaml:"id,omitempty"`
 	// Name is an optional human-readable display label for the track.
 	Name string `yaml:"name,omitempty"`
-	// Kind selects what the track drives: "camera", "actor", "dialogue", "sound", "music", "signal", "activation", "animation", "control", "ik" or a registered "<namespace>.<name>" track kind.
+	// Kind selects what the track drives: "camera", "actor", "dialogue", "sound", "music", "signal", "activation", "animation", "control", "ik", "aim", "simulation" or a registered "<namespace>.<name>" track kind.
 	Kind TrackKind `yaml:"kind" schema:"required,minLength=1"`
 	// Target is the scene object ID driven by an "actor", "activation" or "animation" track (required for those kinds), or an optional target object ID on a "control" or custom track.
 	Target string `yaml:"target,omitempty"`
@@ -366,7 +368,7 @@ type Clip struct {
 	EaseIn Duration `yaml:"easeIn,omitempty"`
 	// EaseOut is the blend-out duration at the end of an "animation", "ik" or custom track clip, as a Go duration string such as "200ms".
 	EaseOut Duration `yaml:"easeOut,omitempty"`
-	// Hold keeps the clip's final pose after an "animation" or custom track clip ends instead of restoring the pre-clip values.
+	// Hold keeps the clip's final pose after an "animation", "simulation" or custom track clip ends instead of restoring the pre-clip values (for a simulation clip, the bodies' initial snapshot pose).
 	Hold bool `yaml:"hold,omitempty"`
 	// TargetPos is the world point [x, y, z] an "ik" or "aim" clip uses instead of a target object.
 	TargetPos *[3]float32 `yaml:"targetPos,omitempty,flow"`
@@ -682,7 +684,7 @@ func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, acto
 	var customSpec TrackKindSpec
 	isCustom := false
 	switch tr.Kind {
-	case TrackCamera, TrackActor, TrackDialogue, TrackSound, TrackMusic, TrackSignal, TrackActivation, TrackAnimation, TrackControl, TrackIK, TrackAim:
+	case TrackCamera, TrackActor, TrackDialogue, TrackSound, TrackMusic, TrackSignal, TrackActivation, TrackAnimation, TrackControl, TrackIK, TrackAim, TrackSimulation:
 	default:
 		if spec, ok := LookupTrackKind(tr.Kind); ok {
 			customSpec = spec
@@ -696,8 +698,8 @@ func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, acto
 		} else {
 			return loaderr.Errorf(
 				loaderr.Join(tPath, "kind"),
-				"set kind to camera, actor, dialogue, sound, music, signal, activation, animation, control, ik, aim or a registered <namespace>.<name> kind",
-				"cutscene: track %d: unknown kind %q (want camera, actor, dialogue, sound, music, signal, activation, animation, control, ik, aim or a registered <namespace>.<name> kind)", ti, tr.Kind,
+				"set kind to camera, actor, dialogue, sound, music, signal, activation, animation, control, ik, aim, simulation or a registered <namespace>.<name> kind",
+				"cutscene: track %d: unknown kind %q (want camera, actor, dialogue, sound, music, signal, activation, animation, control, ik, aim, simulation or a registered <namespace>.<name> kind)", ti, tr.Kind,
 			)
 		}
 	}
@@ -733,6 +735,10 @@ func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, acto
 		}
 	case TrackAim:
 		if err := checkAimTrack(ti, tr, seen2D, seen3D); err != nil {
+			return err
+		}
+	case TrackSimulation:
+		if err := checkSimulationTrack(ti, tr, seen2D, seen3D); err != nil {
 			return err
 		}
 	default:
@@ -966,6 +972,8 @@ func checkClip(ti, ci int, tr *Track, cl *Clip, length time.Duration, clipIDs ma
 		return checkIKClip(cPath, prefix, cl)
 	case TrackAim:
 		return checkAimClip(cPath, prefix, cl)
+	case TrackSimulation:
+		return checkSimulationClip(cPath, prefix, cl)
 	}
 	return nil
 }
@@ -1416,6 +1424,30 @@ func checkIKTrack(ti int, tr *Track, seen2D, seen3D *bool) error {
 		return loaderr.Errorf(loaderr.Join(tPath, "kind"), "use ik tracks only in a 3D cutscene, or remove the 2D actions", "cutscene: track %d (ik): ik tracks are 3D only and the cutscene uses 2D actions", ti)
 	}
 	*seen3D = true
+	return nil
+}
+
+// checkSimulationTrack checks a simulation track: no target, and no 2D actions anywhere in the cutscene.
+func checkSimulationTrack(ti int, tr *Track, seen2D, seen3D *bool) error {
+	tPath := loaderr.Path("tracks", ti)
+	if tr.Target != "" {
+		return loaderr.Errorf(loaderr.Join(tPath, "target"), "remove target from a simulation track", "cutscene: track %d (simulation): target is not valid on simulation tracks", ti)
+	}
+	if *seen2D {
+		return loaderr.Errorf(loaderr.Join(tPath, "kind"), "use simulation tracks only in a 3D cutscene, or remove the 2D actions", "cutscene: track %d (simulation): simulation tracks are 3D only and the cutscene uses 2D actions", ti)
+	}
+	*seen3D = true
+	return nil
+}
+
+// checkSimulationClip checks a simulation clip: a duration of at most 60s and no field other than start, duration and hold.
+func checkSimulationClip(cPath, prefix string, cl *Clip) error {
+	if cl.Duration > Duration(60*time.Second) {
+		return loaderr.Errorf(loaderr.Join(cPath, "duration"), "keep simulation clips at or below 60s", "%s (simulation): duration %v exceeds the 60s simulation limit", prefix, time.Duration(cl.Duration))
+	}
+	if cl.Easing != "" || cl.Action != "" || has2DCameraFields(cl) || hasAny3DFields(cl) || cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop || cl.Animation != "" || cl.EaseIn != 0 || cl.EaseOut != 0 || cl.Target != "" || cl.TargetPos != nil || cl.Pole != nil || cl.Axis != "" || cl.Cutscene != "" || cl.Particles != "" || len(cl.Custom) > 0 {
+		return loaderr.Errorf(cPath, "keep only start, duration and hold on a simulation clip", "%s (simulation): uses fields belonging to another track kind", prefix)
+	}
 	return nil
 }
 

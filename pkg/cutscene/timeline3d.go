@@ -271,7 +271,7 @@ func lerpAngleRad(from, to float32, t float64) float32 {
 func cutsceneHasDimensions(c Cutscene) (has2D, has3D bool) {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
-		if tr.Kind == TrackIK || tr.Kind == TrackAim {
+		if tr.Kind == TrackIK || tr.Kind == TrackAim || tr.Kind == TrackSimulation {
 			has3D = true
 		}
 		for ci := range tr.Clips {
@@ -492,6 +492,9 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 			if err := p.initAimTrack(ti, tr, hasScene3D); err != nil {
 				return err
 			}
+		case TrackSimulation:
+			// The format accepts simulation tracks ahead of their evaluator (#3264); refuse them here so a file never plays without its simulated motion.
+			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (simulation): TimelinePlayer does not play simulation tracks yet", ti))
 		}
 	}
 	return nil
@@ -502,6 +505,9 @@ func firstDimensionMismatchError(c Cutscene, sceneIs3D bool) error {
 		tr := &c.Tracks[ti]
 		if !sceneIs3D && tr.Kind == TrackIK {
 			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (ik): ik tracks are not valid in a 2D scene", ti))
+		}
+		if !sceneIs3D && tr.Kind == TrackSimulation {
+			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (simulation): simulation tracks are not valid in a 2D scene", ti))
 		}
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
@@ -519,7 +525,7 @@ func firstDimensionMismatchError(c Cutscene, sceneIs3D bool) error {
 func first3DVersionError(c Cutscene, version int) error {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
-		if tr.Kind == TrackIK || tr.Kind == TrackAim {
+		if tr.Kind == TrackIK || tr.Kind == TrackAim || tr.Kind == TrackSimulation {
 			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (%s): %s tracks require a version 4+ 3D scene, got scene version %d", ti, tr.Kind, tr.Kind, version))
 		}
 		for ci := range tr.Clips {

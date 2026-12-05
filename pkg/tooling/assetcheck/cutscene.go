@@ -35,6 +35,8 @@ type sceneCutsceneInfo struct {
 	version int
 	is3D    bool
 	objects map[string]sceneObjInfo
+	// hasBody3D reports whether any object in the scene has a body3d component.
+	hasBody3D bool
 }
 
 func cutsceneClipName(cl *cutscene.Clip, ci int) string {
@@ -204,6 +206,10 @@ func (c *checker) checkCutscene(p string) {
 			if sInfo != nil {
 				c.checkIKTrack(p, doc.Scene, sInfo, tr, tIdx, lineAt)
 			}
+		case cutscene.TrackSimulation:
+			if sInfo != nil {
+				c.checkSimulationTrack(p, doc.Scene, sInfo, tIdx, lineAt)
+			}
 		case cutscene.TrackControl:
 			if tr.Target != "" && sInfo != nil {
 				if _, ok := sInfo.objects[tr.Target]; !ok {
@@ -242,6 +248,19 @@ func (c *checker) checkCutscene(p string) {
 				}
 			}
 		}
+	}
+}
+
+// checkSimulationTrack checks a simulation track against its cutscene's scene: the scene must be a version 4+ 3D scene, and a scene with no body3d object gets a warning because the track would have nothing to simulate.
+func (c *checker) checkSimulationTrack(p, scene string, sInfo *sceneCutsceneInfo, tIdx string, lineAt func(...string) int) {
+	line := lineAt("tracks", tIdx, "kind")
+	switch {
+	case sInfo.version < 4:
+		c.problem(p, line, "cutscene simulation track: simulation tracks require a version 4+ 3D scene, but %q is version %d", scene, sInfo.version)
+	case !sInfo.is3D:
+		c.problem(p, line, "cutscene simulation track: simulation tracks cannot run in 2D scene %q", scene)
+	case !sInfo.hasBody3D:
+		c.warning(p, line, "cutscene simulation track: scene %q has no body3d object to simulate", scene)
 	}
 }
 
@@ -407,6 +426,7 @@ func (c *checker) loadSceneCutsceneInfo(scenePath, proj string) *sceneCutsceneIn
 		doc = resolved
 	}
 	objs := make(map[string]sceneObjInfo)
+	hasBody3D := false
 	for li := range doc.Layers {
 		sceneformat.WalkObjects(doc.Layers[li].Objects, func(o, po *sceneformat.ObjectDoc) bool {
 			info := sceneObjInfo{
@@ -418,13 +438,17 @@ func (c *checker) loadSceneCutsceneInfo(scenePath, proj string) *sceneCutsceneIn
 			}
 			info.scale = [3]float32{o.EffectiveScaleX(), o.EffectiveScaleY(), o.EffectiveScaleZ()}
 			objs[o.ID] = info
+			if _, ok := o.Components[sceneformat.Body3DComponentName]; ok {
+				hasBody3D = true
+			}
 			return true
 		})
 	}
 	info := &sceneCutsceneInfo{
-		version: doc.Version,
-		is3D:    cutscene.SceneIs3D(doc),
-		objects: objs,
+		version:   doc.Version,
+		is3D:      cutscene.SceneIs3D(doc),
+		objects:   objs,
+		hasBody3D: hasBody3D,
 	}
 	c.sceneInfo[scenePath] = info
 	return info

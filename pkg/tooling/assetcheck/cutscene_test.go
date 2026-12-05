@@ -700,3 +700,53 @@ tracks:
 		t.Fatalf("problems:\n%v\nwant:\n%v", got, want)
 	}
 }
+
+func TestCheckCutsceneSimulationTracks(t *testing.T) {
+	const bodyScene = `version: 4
+layers:
+  - name: world
+    objects:
+      - id: crate
+        mesh: box
+        "y": 4
+        components:
+          body3d:
+            version: 1
+            kind: dynamic
+`
+	cutsceneFor := func(scene string) []byte {
+		return []byte("version: 2\nkind: timeline\nscene: " + scene + "\nlength: 2s\ntracks:\n  - kind: simulation\n    clips:\n      - {start: 0s, duration: 2s}\n")
+	}
+	fsys := fstest.MapFS{
+		"nsgo.yaml":                         {Data: []byte("name: test\n")},
+		"scenes/bodies.scene.yaml":          {Data: []byte(bodyScene)},
+		"scenes/rig.scene.yaml":             {Data: []byte(testIKScene)},
+		"scenes/level_01.scene.yaml":        {Data: []byte(testCutsceneScene)},
+		"cutscenes/valid.cutscene.yaml":     {Data: cutsceneFor("scenes/bodies.scene.yaml")},
+		"cutscenes/no_bodies.cutscene.yaml": {Data: cutsceneFor("scenes/rig.scene.yaml")},
+		"cutscenes/in_2d.cutscene.yaml":     {Data: cutsceneFor("scenes/level_01.scene.yaml")},
+	}
+	rep, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var problems, warnings []string
+	for _, p := range rep.Problems {
+		problems = append(problems, p.String())
+	}
+	for _, w := range rep.Warnings {
+		warnings = append(warnings, w.String())
+	}
+	wantProblems := []string{
+		`cutscenes/in_2d.cutscene.yaml:6: cutscene simulation track: simulation tracks require a version 4+ 3D scene, but "scenes/level_01.scene.yaml" is version 2`,
+	}
+	wantWarnings := []string{
+		`cutscenes/no_bodies.cutscene.yaml:6: cutscene simulation track: scene "scenes/rig.scene.yaml" has no body3d object to simulate`,
+	}
+	if !slices.Equal(problems, wantProblems) {
+		t.Fatalf("problems:\n%v\nwant:\n%v", problems, wantProblems)
+	}
+	if !slices.Equal(warnings, wantWarnings) {
+		t.Fatalf("warnings:\n%v\nwant:\n%v", warnings, wantWarnings)
+	}
+}
