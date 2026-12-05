@@ -29,6 +29,7 @@ use (
 	./template/idle
 	./template/match3
 	./template/merge2d
+	./template/metroidvania2d
 	./template/tap2d
 	./template/physics2d
 	./template/platformer2d

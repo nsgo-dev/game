@@ -1,0 +1,116 @@
+version: 1
+rooms:
+  - id: a_canopy
+    name: Canopy
+    area: hollow
+    x: 0
+    "y": 0
+    width: 320
+    height: 192
+    links: [a_loft]
+  - id: a_loft
+    name: Loft
+    area: hollow
+    x: 320
+    "y": 0
+    width: 320
+    height: 192
+    links: [a_spire, a_hall]
+  - id: a_spire
+    name: Spire
+    area: hollow
+    x: 640
+    "y": 0
+    width: 320
+    height: 192
+  - id: a_entry
+    name: Entry
+    area: hollow
+    x: 0
+    "y": 192
+    width: 320
+    height: 192
+    links: [a_hall]
+  - id: a_hall
+    name: Hall
+    area: hollow
+    x: 320
+    "y": 192
+    width: 320
+    height: 192
+    links: [a_shrine]
+  - id: a_shrine
+    name: Shrine
+    area: hollow
+    x: 640
+    "y": 192
+    width: 320
+    height: 192
+    links: [b_gate]
+  - id: b_flue
+    name: Flue
+    area: deep
+    x: 960
+    "y": 0
+    width: 320
+    height: 192
+    links: [b_crown]
+  - id: b_crown
+    name: Crown
+    area: deep
+    x: 1280
+    "y": 0
+    width: 320
+    height: 192
+    links: [b_core, b_forge]
+  - id: b_core
+    name: Core
+    area: deep
+    x: 1600
+    "y": 0
+    width: 320
+    height: 192
+  - id: b_gate
+    name: Gate
+    area: deep
+    x: 960
+    "y": 192
+    width: 320
+    height: 192
+    links: [b_forge]
+  - id: b_forge
+    name: Forge
+    area: deep
+    x: 1280
+    "y": 192
+    width: 320
+    height: 192
+    links: [b_vault]
+  - id: b_vault
+    name: Vault
+    area: deep
+    x: 1600
+    "y": 192
+    width: 320
+    height: 192
+markers:
+  - id: entry_save
+    kind: save
+    room: a_entry
+    x: 120
+    "y": 344
+  - id: loft_save
+    kind: save
+    room: a_loft
+    x: 456
+    "y": 168
+  - id: ember_save
+    kind: save
+    room: b_gate
+    x: 1032
+    "y": 344
+  - id: heart_lantern
+    kind: goal
+    room: b_core
+    x: 1800
+    "y": 168

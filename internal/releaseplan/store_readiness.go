@@ -33,6 +33,7 @@ const (
 var defaultTemplateTitles = map[string]bool{
 	"starter game":     true,
 	"platformer game":  true,
+	"metroidvania game": true,
 	"shmup game":       true,
 	"roguelike game":   true,
 	"fighting game":    true,

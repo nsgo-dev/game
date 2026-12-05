@@ -5,14 +5,15 @@ import { repoTreeUrl } from '../links.ts'
 import type { ShowcaseEntry } from './showcase.ts'
 import cover0 from "../../../template/template/store/media/gallery-1280x720.png"
 import cover5 from "../../../template/fighting2d/template/store/media/gallery-1280x720.png"
-import cover10 from "../../../template/physics2d/template/store/media/gallery-1280x720.png"
-import cover11 from "../../../template/platformer2d/template/store/media/gallery-1280x720.png"
-import cover15 from "../../../template/roguelike2d/template/store/media/gallery-1280x720.png"
-import cover16 from "../../../template/rpg2d/template/store/media/gallery-1280x720.png"
-import cover17 from "../../../template/rts2d/template/store/media/gallery-1280x720.png"
-import cover19 from "../../../template/shmup2d/template/store/media/gallery-720x1280.png"
-import cover21 from "../../../template/tap2d/template/store/media/gallery-720x1280.png"
-import cover22 from "../../../template/towerdefense2d/template/store/media/gallery-1280x720.png"
+import cover10 from "../../../template/metroidvania2d/template/store/media/gallery-1280x720.png"
+import cover11 from "../../../template/physics2d/template/store/media/gallery-1280x720.png"
+import cover12 from "../../../template/platformer2d/template/store/media/gallery-1280x720.png"
+import cover16 from "../../../template/roguelike2d/template/store/media/gallery-1280x720.png"
+import cover17 from "../../../template/rpg2d/template/store/media/gallery-1280x720.png"
+import cover18 from "../../../template/rts2d/template/store/media/gallery-1280x720.png"
+import cover20 from "../../../template/shmup2d/template/store/media/gallery-720x1280.png"
+import cover22 from "../../../template/tap2d/template/store/media/gallery-720x1280.png"
+import cover23 from "../../../template/towerdefense2d/template/store/media/gallery-1280x720.png"
 
 export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
   {
@@ -348,6 +349,40 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     license: "Apache-2.0",
   },
   {
+    id: "template-metroidvania2d",
+    title: {
+      en: "Metroidvania",
+      zh: "银河恶魔城",
+      "zh-tw": "銀河惡魔城",
+      ja: "Metroidvania",
+      ko: "Metroidvania",
+      es: "Metroidvania",
+      fr: "Metroidvania",
+      de: "Metroidvania",
+      pt: "Metroidvania",
+      ru: "Metroidvania",
+    },
+    description: {
+      en: "A metroidvania: twelve rooms in two areas, a double jump and a dash that open gates, gaps and cracked walls, save points that keep progress, a minimap and a world map of explored rooms",
+      zh: "银河恶魔城游戏：两个区域共十二个房间，二段跳与冲刺能力开启闸门、深坑与裂墙，存档点保存进度，并带小地图与已探索房间的世界地图",
+      "zh-tw": "銀河惡魔城遊戲：兩個區域共十二個房間，二段跳與衝刺能力開啟閘門、深坑與裂牆，存檔點儲存進度，並帶小地圖與已探索房間的世界地圖",
+      ja: "A metroidvania: twelve rooms in two areas, a double jump and a dash that open gates, gaps and cracked walls, save points that keep progress, a minimap and a world map of explored rooms",
+      ko: "A metroidvania: twelve rooms in two areas, a double jump and a dash that open gates, gaps and cracked walls, save points that keep progress, a minimap and a world map of explored rooms",
+      es: "A metroidvania: twelve rooms in two areas, a double jump and a dash that open gates, gaps and cracked walls, save points that keep progress, a minimap and a world map of explored rooms",
+      fr: "A metroidvania: twelve rooms in two areas, a double jump and a dash that open gates, gaps and cracked walls, save points that keep progress, a minimap and a world map of explored rooms",
+      de: "A metroidvania: twelve rooms in two areas, a double jump and a dash that open gates, gaps and cracked walls, save points that keep progress, a minimap and a world map of explored rooms",
+      pt: "A metroidvania: twelve rooms in two areas, a double jump and a dash that open gates, gaps and cracked walls, save points that keep progress, a minimap and a world map of explored rooms",
+      ru: "A metroidvania: twelve rooms in two areas, a double jump and a dash that open gates, gaps and cracked walls, save points that keep progress, a minimap and a world map of explored rooms",
+    },
+    author: "NSGo",
+    kind: "template",
+    tags: ["Platformer", "Metroidvania", "Exploration"],
+    targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
+    sourceUrl: repoTreeUrl("template/metroidvania2d/template"),
+    cover: cover10,
+    license: "Apache-2.0",
+  },
+  {
     id: "template-physics2d",
     title: {
       en: "Physics",
@@ -378,7 +413,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Puzzle", "Physics", "Casual"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/physics2d/template"),
-    cover: cover10,
+    cover: cover11,
     license: "Apache-2.0",
   },
   {
@@ -412,7 +447,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Platformer"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/platformer2d/template"),
-    cover: cover11,
+    cover: cover12,
     license: "Apache-2.0",
   },
   {
@@ -545,7 +580,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Roguelike"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/roguelike2d/template"),
-    cover: cover15,
+    cover: cover16,
     license: "Apache-2.0",
   },
   {
@@ -579,7 +614,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["RPG"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/rpg2d/template"),
-    cover: cover16,
+    cover: cover17,
     license: "Apache-2.0",
   },
   {
@@ -613,7 +648,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["RTS"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/rts2d/template"),
-    cover: cover17,
+    cover: cover18,
     license: "Apache-2.0",
   },
   {
@@ -680,7 +715,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Shooter", "Portrait"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/shmup2d/template"),
-    cover: cover19,
+    cover: cover20,
     license: "Apache-2.0",
   },
   {
@@ -747,7 +782,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Arcade", "Endless", "One-Touch", "Portrait"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/tap2d/template"),
-    cover: cover21,
+    cover: cover22,
     license: "Apache-2.0",
   },
   {
@@ -781,7 +816,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Tower Defense"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/towerdefense2d/template"),
-    cover: cover22,
+    cover: cover23,
     license: "Apache-2.0",
   },
   {

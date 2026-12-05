@@ -1,0 +1,15 @@
+version: 1
+abilities:
+  - id: double_jump
+    name: Updraft Feather
+    pickup: feather
+    enables:
+      air_jumps: 1
+      air_jump_speed: 270
+  - id: dash
+    name: Ember Dash
+    pickup: ember
+    enables:
+      dash_speed: 340
+      dash_time: 180ms
+      dash_cooldown: 450ms

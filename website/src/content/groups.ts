@@ -18,6 +18,7 @@ const SIDEBAR_GROUPS: readonly { key: Exclude<GroupKey, 'other'>; slugs: readonl
       'template-survivors2d',
       'template-visualnovel',
       'template-platformer2d',
+      'template-metroidvania2d',
       'template-rpg2d',
       'template-roguelike2d',
       'template-towerdefense2d',

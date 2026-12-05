@@ -4,7 +4,7 @@ Start with the template closest to the game you want, then combine the packages 
 
 ## Platformer and metroidvania
 
-Start with [platformer2d](template-platformer2d.md) or [Cave Run](https://github.com/nsgo-dev/game/tree/main/examples/caverun). Use [`platformer`](platformer.md) for coyote time and wall jumps, [`rooms`](rooms.md) for room transitions, [`worldmap`](worldmap.md) for discovery, [`save`](save.md) for checkpoints and [`undo`](undo.md) for reversible map interactions. A metroidvania still needs its own ability gates, combat and content pipeline.
+Start with [platformer2d](template-platformer2d.md) or [Cave Run](https://github.com/nsgo-dev/game/tree/main/examples/caverun). Use [`platformer`](platformer.md) for coyote time and wall jumps, [`rooms`](rooms.md) for room transitions, [`worldmap`](worldmap.md) for discovery, [`save`](save.md) for checkpoints and [`undo`](undo.md) for reversible map interactions. For a metroidvania, start with [metroidvania2d](template-metroidvania2d.md): ability gates, a double jump and a dash, save points and a world map over two areas; combat is still the game's own.
 
 ## Top-down RPG
 

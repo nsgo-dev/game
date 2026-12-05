@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/template.v1.json
+version: 1
+id: metroidvania2d
+title:
+  en: Metroidvania
+  zh: 银河恶魔城
+summary:
+  en: 'A metroidvania: twelve rooms in two areas, a double jump and a dash that open gates, gaps and cracked walls, save points that keep progress, a minimap and a world map of explored rooms'
+  zh: 银河恶魔城游戏：两个区域共十二个房间，二段跳与冲刺能力开启闸门、深坑与裂墙，存档点保存进度，并带小地图与已探索房间的世界地图
+genre: platformer
+dimension: 2d
+orientation: landscape
+players:
+  min: 1
+  max: 1
+  local: true
+inputs: [keyboard, gamepad, touch]
+platforms: [desktop, web, mobile]
+controls:
+  en: Keyboard, gamepad, or touch controls.
+  zh: 支持键盘、手柄或触屏操作。
+tags: [platformer, metroidvania, exploration]
+cover: store/media/gallery-1280x720.png

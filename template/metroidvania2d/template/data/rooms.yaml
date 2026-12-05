@@ -1,0 +1,78 @@
+version: 1
+transition:
+  kind: slide
+  duration: 350ms
+  easing: easeInOut
+rooms:
+  - id: a_canopy
+    name: Canopy
+    x: 0
+    "y": 0
+    width: 320
+    height: 192
+  - id: a_loft
+    name: Loft
+    x: 320
+    "y": 0
+    width: 320
+    height: 192
+  - id: a_spire
+    name: Spire
+    x: 640
+    "y": 0
+    width: 320
+    height: 192
+  - id: a_entry
+    name: Entry
+    x: 0
+    "y": 192
+    width: 320
+    height: 192
+  - id: a_hall
+    name: Hall
+    x: 320
+    "y": 192
+    width: 320
+    height: 192
+  - id: a_shrine
+    name: Shrine
+    x: 640
+    "y": 192
+    width: 320
+    height: 192
+  - id: b_flue
+    name: Flue
+    x: 960
+    "y": 0
+    width: 320
+    height: 192
+  - id: b_crown
+    name: Crown
+    x: 1280
+    "y": 0
+    width: 320
+    height: 192
+  - id: b_core
+    name: Core
+    x: 1600
+    "y": 0
+    width: 320
+    height: 192
+  - id: b_gate
+    name: Gate
+    x: 960
+    "y": 192
+    width: 320
+    height: 192
+  - id: b_forge
+    name: Forge
+    x: 1280
+    "y": 192
+    width: 320
+    height: 192
+  - id: b_vault
+    name: Vault
+    x: 1600
+    "y": 192
+    width: 320
+    height: 192

@@ -4,7 +4,7 @@
 
 ## 平台跳跃与银河恶魔城
 
-从 [platformer2d](template-platformer2d.md) 或 [Cave Run](https://github.com/nsgo-dev/game/tree/main/examples/caverun) 开始。[`platformer`](platformer.md) 提供土狼时间和蹬墙跳，[`rooms`](rooms.md) 处理房间切换，[`worldmap`](worldmap.md) 管理发现，[`save`](save.md) 保存检查点，[`undo`](undo.md) 支持可逆地图操作。银河恶魔城仍需自己实现能力门、战斗和内容管线。
+从 [platformer2d](template-platformer2d.md) 或 [Cave Run](https://github.com/nsgo-dev/game/tree/main/examples/caverun) 开始。[`platformer`](platformer.md) 提供土狼时间和蹬墙跳，[`rooms`](rooms.md) 处理房间切换，[`worldmap`](worldmap.md) 管理发现，[`save`](save.md) 保存检查点，[`undo`](undo.md) 支持可逆地图操作。银河恶魔城从 [metroidvania2d](template-metroidvania2d.md) 开始：两个区域里的能力门、二段跳和冲刺、存档点与世界地图；战斗仍需游戏自己实现。
 
 ## 俯视角 RPG
 

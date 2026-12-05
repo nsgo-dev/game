@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
+version: 1
+locale: zh
+strings:
+  ability.dash: 余烬冲刺
+  ability.double_jump: 上升气流之羽
+  area.deep: 余烬深渊
+  area.hollow: 苔藓洞穴
+  controller.disconnected: 手柄已断开
+  controller.reconnect: 重新连接手柄，或按下另一只手柄的任意按键或键盘上的任意键以继续。
+  end.hint: R、回车或 Start
+  end.playAgain: 再玩一次
+  end.sparks: '{total} 个火花中收集了 {count} 个'
+  end.title: 心之灯笼再次燃起
+  found.dash: 余烬冲刺：冲破裂墙、越过深坑
+  found.double_jump: 上升气流之羽：可在空中再跳一次
+  hud.health: 生命 {count}/{max}
+  hud.pause: 地图
+  hud.sparks: 火花 {count}/{total}
+  notice.loadFailed: 存档无法读取，已开始新游戏
+  notice.map: 获得地图
+  notice.saveFailed: 无法保存游戏
+  notice.saved: 已保存
+  notice.wall: 墙壁崩塌了
+  pause.abilities: 能力：{list}
+  pause.explored: '{area}：已探索 {visited}/{total} 个房间'
+  pause.newGame: 新游戏
+  pause.noAbilities: 尚无能力
+  pause.resume: 继续
+  pause.title: 地图
