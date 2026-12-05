@@ -1352,6 +1352,12 @@ func checkControlClip(cPath, prefix string, cl *Clip) error {
 	if hasCut && (cl.Target != "" || cl.OffsetX != 0 || cl.OffsetY != 0 || cl.Offset != nil) {
 		return loaderr.Errorf(cPath, "remove target, offsetX and offsetY from a nested cutscene control clip", "%s (control cutscene): target and offset are only valid on particle control clips", prefix)
 	}
+	if hasPart && cl.Offset != nil {
+		return loaderr.Errorf(loaderr.Join(cPath, "offset"), "remove offset from a 2D particle control clip", "%s (control particles): offset is only valid on particles3d clips", prefix)
+	}
+	if hasPart3D && (cl.OffsetX != 0 || cl.OffsetY != 0) {
+		return loaderr.Errorf(cPath, "remove offsetX and offsetY from a 3D particle control clip", "%s (control particles3d): offsetX and offsetY are only valid on 2D particle clips", prefix)
+	}
 	if cl.Target != "" && strings.TrimSpace(cl.Target) == "" {
 		return loaderr.Errorf(loaderr.Join(cPath, "target"), "set target to a non-blank scene object id or omit it", "%s (control): target cannot be blank", prefix)
 	}

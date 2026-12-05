@@ -290,3 +290,14 @@ func BenchmarkParse(b *testing.B) {
 		}
 	}
 }
+
+func TestControlParticle3DOffsetValidation(t *testing.T) {
+	base := cutscene.Cutscene{Version: 2, Kind: cutscene.KindTimeline, Length: cutscene.Duration(time.Second), Tracks: []cutscene.Track{{Kind: cutscene.TrackControl, Clips: []cutscene.Clip{{Duration: cutscene.Duration(time.Second), Particles3D: "fx/a.yaml"}}}}}
+	cases := []struct { name string; mutate func(*cutscene.Clip); want string }{
+		{"offsetX", func(c *cutscene.Clip) { c.OffsetX = 1 }, "offsetX"},
+		{"offsetY", func(c *cutscene.Clip) { c.OffsetY = 1 }, "offsetY"},
+	}
+	for _, tc := range cases { t.Run(tc.name, func(t *testing.T) { c := base; tc.mutate(&c.Tracks[0].Clips[0]); if err := cutscene.Validate(c); err == nil || !strings.Contains(err.Error(), tc.want) { t.Fatalf("Validate = %v", err) } }) }
+	c := base; c.Tracks[0].Clips[0].Particles3D = "   "; if err := cutscene.Validate(c); err == nil || !strings.Contains(err.Error(), "particles3d") { t.Fatalf("blank path Validate = %v", err) }
+	c = base; c.Tracks[0].Clips[0].Particles3D = ""; c.Tracks[0].Clips[0].Particles = "fx/a.yaml"; c.Tracks[0].Clips[0].Offset = &[3]float32{1, 0, 0}; if err := cutscene.Validate(c); err == nil || !strings.Contains(err.Error(), "offset") { t.Fatalf("2D offset Validate = %v", err) }
+}
