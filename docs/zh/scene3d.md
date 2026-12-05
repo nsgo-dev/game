@@ -179,6 +179,8 @@ layers:
 
 场景对象可包含 `decal`、`particles3d`、`label3d`、`sprite3d` 与 `path3d` 记录。校验会检查项目相对资源路径、有限且非负的尺寸与范围、正数精灵帧网格、支持的广告牌模式以及至少两个有限的路径点。路径使用带进出控制柄和倾斜的显式点，标签与精灵在文本中保存纹理/字体路径及广告牌设置，便于确定性工具处理。运行时构建和渲染仍留待后续实现。
 
+`game check` 会解析场景对象引用的每个 `*.particles3d.yaml` 文件，文件格式错误或缺失时在对应的 `particles3d.file` 行报告。用 `game mv` 或在编辑器中移动该文件时，场景、预制体、覆盖项和嵌套对象中的 `particles3d.file` 都会随之改写，编辑器中已打开的场景也一样。
+
 ## 3D 在屏可见性通知器（`VisibleOnScreenNotifier3D`）
 
 `VisibleOnScreenNotifier3D` 追踪 3D `Node` 的世界空间包围盒（取节点自身 `LocalBounds` 或显式设置的 `LocalBounds`）是否处于传入 `Update(cams ...*Camera)` 的任一相机视野内（也可通过 `UpdateView` 传入自定义视图投影矩阵）。可选的 `BeginDistance` / `EndDistance` 按相机距离约束可见性，`Margin` 在离开视野时提供单向迟滞带，防止位于视锥边界的对象反复抖动。状态在触发 `OnEnter` / `OnExit` 回调前即提交，确保重入回调看到一致状态且不会重复触发，稳态 `Update` 零堆分配。

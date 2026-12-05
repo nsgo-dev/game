@@ -86,6 +86,7 @@ const (
 	FieldStates              = "states"
 	FieldClip                = "clip"
 	FieldParticles           = "particles"
+	FieldParticles3D         = "particles3d"
 	FieldSkyHDR              = "sky hdr"
 	FieldColorLUT            = "color lut"
 	FieldReflectionProbe     = "reflection probe cubemap"
@@ -952,6 +953,7 @@ func (p *Project) prefabRefs(f *File, doc *yaml.Node) {
 	p.animatorRefs(f, field(doc, "components"))
 	p.ref(f, field(field(doc, "particles"), "file"), FieldParticles)
 	p.ref(f, field(field(doc, "particles"), "effect"), FieldParticles)
+	p.ref(f, field(field(doc, "particles3d"), "file"), FieldParticles3D)
 	p.skeletalComponentRef(f, doc)
 	p.soundEmitterRefs(f, doc)
 	p.componentFieldRefs(f, field(doc, "components"))
@@ -1521,6 +1523,7 @@ func (p *Project) sceneRefs(f *File, doc *yaml.Node) {
 		p.animatorRefs(f, field(kv[1], "components"))
 		p.ref(f, field(field(kv[1], "particles"), "file"), FieldParticles)
 		p.ref(f, field(field(kv[1], "particles"), "effect"), FieldParticles)
+		p.ref(f, field(field(kv[1], "particles3d"), "file"), FieldParticles3D)
 		p.ref(f, field(field(kv[1], "reflectionProbe"), "cubemap"), FieldReflectionProbe)
 		p.ref(f, field(field(kv[1], "lightProbeGrid"), "data"), FieldLightProbeGrid)
 		p.skeletalComponentRef(f, kv[1])
@@ -1599,6 +1602,7 @@ func (p *Project) objectRefs(f *File, objs *yaml.Node, depth int) {
 		p.animatorRefs(f, field(o, "components"))
 		p.ref(f, field(field(o, "particles"), "file"), FieldParticles)
 		p.ref(f, field(field(o, "particles"), "effect"), FieldParticles)
+		p.ref(f, field(field(o, "particles3d"), "file"), FieldParticles3D)
 		p.ref(f, field(field(o, "reflectionProbe"), "cubemap"), FieldReflectionProbe)
 		p.ref(f, field(field(o, "lightProbeGrid"), "data"), FieldLightProbeGrid)
 		p.skeletalComponentRef(f, o)
@@ -1615,6 +1619,7 @@ func (p *Project) objectRefs(f *File, objs *yaml.Node, depth int) {
 			p.animatorRefs(f, field(kv[1], "components"))
 			p.ref(f, field(field(kv[1], "particles"), "file"), FieldParticles)
 			p.ref(f, field(field(kv[1], "particles"), "effect"), FieldParticles)
+			p.ref(f, field(field(kv[1], "particles3d"), "file"), FieldParticles3D)
 			p.ref(f, field(field(kv[1], "reflectionProbe"), "cubemap"), FieldReflectionProbe)
 			p.ref(f, field(field(kv[1], "lightProbeGrid"), "data"), FieldLightProbeGrid)
 			p.skeletalComponentRef(f, kv[1])
