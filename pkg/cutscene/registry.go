@@ -80,6 +80,7 @@ var builtinTrackKinds = []TrackKind{
 	TrackControl,
 	TrackIK,
 	TrackAim,
+	TrackDriver,
 }
 
 // IsBuiltinTrackKind reports whether kind is one of the built-in timeline track kinds.

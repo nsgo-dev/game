@@ -200,6 +200,12 @@ func (c *checker) checkCutscene(p string) {
 					}
 				}
 			}
+		case cutscene.TrackDriver:
+			if sInfo != nil {
+				if _, ok := sInfo.objects[tr.Target]; !ok {
+					c.problem(p, lineAt("tracks", tIdx, "target"), "cutscene driver target %q: scene %q has no object %q", tr.Target, doc.Scene, tr.Target)
+				}
+			}
 		case cutscene.TrackIK:
 			if sInfo != nil {
 				c.checkIKTrack(p, doc.Scene, sInfo, tr, tIdx, lineAt)

@@ -144,11 +144,14 @@ tracks:
 | `activation` | `id`、`name`、`kind`、`target`（场景对象 ID）、`clips` | 仅包含时间字段（`start`、`duration`）；目标对象仅在片段期间可见（3D 场景中即目标的 `scene3d.Node.Visible`）。 |
 | `animation` | `id`、`name`、`kind`、`target`（场景对象 ID）、`clips` | `animation`（`resource.Animation` 文件路径），可选 `easeIn`、`easeOut`、`easing` 与 `hold`（为 `false` 时在片段结束后恢复原值）。3D 场景中，`x`、`y`、`posZ`、`rotX`、`rotY`、`rotZ`、`scaleX`、`scaleY` 与 `scaleZ` 同时驱动目标的 `scene3d.Node`。 |
 | `control` | `id`、`name`、`kind`，可选 `target`、`clips` | 在 `cutscene`（嵌套时间轴过场动画路径，防循环且上限为 `MaxNestingDepth`）与 `particles`（2D 粒子定义路径，可选片段 `target`、`offsetX`、`offsetY`）中二选一。 |
+| `driver` | `id`、`name`、`kind`、`target`（场景对象 ID）、`property`、`expr`，可选 `vars`、`clips` | 仅包含时间字段的片段，可选 `easeIn`、`easeOut`、`easing` 与 `hold`。格式已经就位，但在求值实现之前 `NewTimelinePlayer` 会拒绝 driver 轨道。 |
 | `ik`（3D，场景 v4+） | `id`、`name`、`kind`、`upper`、`lower`、`end`（场景对象 ID，每个都是前一个的子对象）、`clips` | 在 `target`（场景对象 ID）与 `targetPos`（`[x, y, z]` 世界坐标点）中二选一，`pole`（中间关节弯向的 `[x, y, z]` 世界坐标点），可选 `easeIn`、`easeOut`、`easing`。见下文“两段骨骼 IK 轨道（3D）”。 |
 | `aim`（3D，场景 v4+） | `id`、`name`、`kind`、`target`（场景对象 ID）、`clips` | 在 `target` 与 `targetPos` 中二选一，可选 `offset`、`axis: full|yaw`、`easeIn`、`easeOut`、`easing`。使对象的 -Z 轴朝向目标。 |
 | `<namespace>.<name>` | `id`、`name`、`kind`，可选 `target`、`clips` | 通过 `cutscene.RegisterTrackKind(spec)` 注册；片段参数写在 `custom:` 下（确定性键序），可选 `easeIn`、`easeOut`、`easing` 与 `hold`。 |
 
 `kind: aim` 轨道在每次 `Update` 与 `Seek` 中让场景对象的本地 -Z 轴朝向移动目标或世界坐标点。`axis: yaw` 只绕 +Y 旋转，保留俯仰与滚转；对象与目标必须是 3D 场景对象，且不能把自身或子对象作为目标。
+
+`driver` 轨道用一个数值型 `pkg/expr` 表达式设置其 `target` 的某个通道，例如 `property: rotZ` 搭配 `expr: "-cart.x / 0.5"`。`property` 取 `x`、`y`、`posZ`、`originX`、`originY`、`rotation`、`rotX`、`rotY`、`rotZ`、`scaleX`、`scaleY`、`scaleZ`、`alpha` 或 `<component>.<field>` 之一。`vars` 把符合标识符规则的别名映射到 `<objectID>.<channel>` 引用，用于 `front-hub` 这类表达式无法直接书写的对象 ID；别名 `t`、`local`、`self` 与 `pi` 为保留名。`Parse` 拒绝缺少 `target`、`property` 或 `expr` 的 driver 轨道，也拒绝未知的 property、`expr` 中的语法错误（错误信息给出列号）、格式不正确的 `vars` 项以及 `markers`；它同样拒绝属于其他轨道类型的片段字段，以及其他轨道类型上的 `property`、`expr` 或 `vars`。目前只有格式：对于含 driver 轨道的过场动画，`NewTimelinePlayer` 在 `tracks[i].kind` 处返回包装了 `errors.ErrUnsupported` 的错误，不会在悄悄跳过该轨道的情况下播放。`game check` 会检查 driver 的 `target` 是否存在于场景中。
 
 ### 3D 时间轴过场动画（版本 4+ 场景）
 
