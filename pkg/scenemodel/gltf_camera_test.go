@@ -1,0 +1,32 @@
+package scenemodel
+
+import (
+	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"math"
+	"testing"
+)
+
+func TestGltfCameraDoc(t *testing.T) {
+	gc := &gltf.Camera{Type: gltf.CameraPerspective, YFOV: math.Pi / 2, ZNear: .2, ZFar: 50}
+	d := gltfCameraDoc(gc)
+	if d.EffectiveProjection() != sceneformat.ProjectionPerspective || math.Abs(float64(d.EffectiveFOV()-90)) > .001 {
+		t.Fatalf("perspective conversion: %+v", d)
+	}
+	gc = &gltf.Camera{Type: gltf.CameraOrthographic, YMag: 8, ZNear: .1, ZFar: 20}
+	d = gltfCameraDoc(gc)
+	if d.EffectiveProjection() != sceneformat.ProjectionOrthographic || d.EffectiveOrthoHeight() != 8 {
+		t.Fatalf("orthographic conversion: %+v", d)
+	}
+}
+
+func TestGltfCameraDocDefaultsInvalidValues(t *testing.T) {
+	d := gltfCameraDoc(&gltf.Camera{Type: gltf.CameraPerspective})
+	if d.Near != nil || d.Far != nil || d.FOV != nil {
+		t.Fatalf("zero perspective values should use scene defaults: %+v", d)
+	}
+	d = gltfCameraDoc(&gltf.Camera{Type: gltf.CameraOrthographic})
+	if d.Near != nil || d.Far != nil || d.OrthoHeight != nil {
+		t.Fatalf("zero orthographic values should use scene defaults: %+v", d)
+	}
+}

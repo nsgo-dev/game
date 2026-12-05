@@ -243,3 +243,10 @@ A model's import sidecar can record clip slices and material remaps beside the g
 ### Pipeline warm-up
 
 `NewRenderer` compiles through the pipeline cache attached to the device, and attaches one with `render3d.AttachPipelineCache` when the device has none, so a second launch reads the compiled pipelines from `cx.CacheDir()/pipelines`. A cache the game attached first is kept and shared by every renderer on the device. Construct the renderer during loading so its built-in lit pipeline is compiled before the first frame. If a game switches to `ShadingUnlit`, set `RendererOptions.PrecompileUnlit` so `NewRenderer` creates that set too and `SetShading` compiles nothing during play. `PipelineCacheStats` reports the cache's hits, misses and compilations.
+
+### Static fur strands
+Objects may declare `fur` (version 2) with a deterministic strand count, seed, length, widths, colors, segments, droop and normal jitter. Fur is authored on mesh or model objects and is generated deterministically at build time.
+
+### glTF cameras
+
+When a glTF model node references a camera, `scenemodel.Build` imports it as a 3D camera attached to that node. Perspective cameras preserve their vertical field of view and clipping planes; orthographic cameras preserve their vertical extent. The camera receives a deterministic object ID (`<object>/<node name>`, or `camera_<index>` for unnamed nodes), so callers can select it through `Built.Cameras` or `RenderImageOptions.CameraID`. Missing optional glTF values use the scene camera defaults.
