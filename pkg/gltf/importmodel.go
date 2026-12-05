@@ -81,6 +81,18 @@ func importOBJ(fsys fs.FS, path string, data []byte) (*Document, error) {
 		if err != nil {
 			return nil, fmt.Errorf("gltf: parse MTL %s: %w", mtlPath, err)
 		}
+		// Resolve texture references while the source filesystem and path are
+		// available. The importer currently embeds material colours; rejecting a
+		// missing map here prevents silently producing an incomplete model.
+		for name, material := range materials.Lib {
+			if material.MapKd == "" {
+				continue
+			}
+			texturePath := pathpkg.Join(pathpkg.Dir(mtlPath), material.MapKd)
+			if _, readErr := fs.ReadFile(fsys, texturePath); readErr != nil {
+				return nil, fmt.Errorf("gltf: MTL %s material %q references missing texture %s: %w", mtlPath, name, texturePath, readErr)
+			}
+		}
 	}
 	meshes := make([]importedMesh, 0, len(obj.Groups))
 	for i, group := range obj.Groups {
@@ -108,7 +120,7 @@ func importOBJ(fsys fs.FS, path string, data []byte) (*Document, error) {
 		}
 		meshes = append(meshes, importedMesh{name: pathpkg.Base(path), primitives: []importedPrimitive{{indices: idx}}})
 	}
-	return encodeImported(path, positions, normals, uvs, meshes)
+	return encodeImported(path, positions, normals, uvs, meshes, fsys, pathpkg.Dir(path))
 }
 
 func importSTL(data []byte, path string) (*Document, error) {
@@ -133,7 +145,7 @@ func importSTL(data []byte, path string) (*Document, error) {
 	if len(positions) == 0 {
 		return nil, fmt.Errorf("gltf: STL %s has no triangles", path)
 	}
-	return encodeImported(path, positions, normals, nil, []importedMesh{{name: pathpkg.Base(path), primitives: []importedPrimitive{{indices: indices}}}})
+	return encodeImported(path, positions, normals, nil, []importedMesh{{name: pathpkg.Base(path), primitives: []importedPrimitive{{indices: indices}}}}, nil, "")
 }
 
 type byteReader struct {
@@ -169,7 +181,7 @@ func (r *byteReader) Seek(off int64, whence int) (int64, error) {
 	return n, nil
 }
 
-func encodeImported(name string, positions, normals [][3]float32, uvs [][2]float32, meshes []importedMesh) (*Document, error) {
+func encodeImported(name string, positions, normals [][3]float32, uvs [][2]float32, meshes []importedMesh, fsys fs.FS, dir string) (*Document, error) {
 	if len(normals) != len(positions) {
 		return nil, fmt.Errorf("gltf: imported model %s has mismatched normals", name)
 	}
@@ -215,6 +227,8 @@ func encodeImported(name string, positions, normals [][3]float32, uvs [][2]float
 		uvAcc = addAccessor(encodeVec2(uvs), len(uvs), "VEC2", 5126)
 	}
 	mats := []map[string]any{}
+	images := []map[string]any{}
+	textures := []map[string]any{}
 	nodes := []map[string]any{}
 	glMeshes := []map[string]any{}
 	for _, m := range meshes {
@@ -232,7 +246,24 @@ func encodeImported(name string, positions, normals [][3]float32, uvs [][2]float
 			pm := map[string]any{"attributes": attrs, "indices": ia}
 			if p.material != nil {
 				mi := len(mats)
-				mats = append(mats, objMaterial(*p.material))
+				mat := objMaterial(*p.material)
+				if fsys != nil && p.material.MapKd != "" {
+					texPath := pathpkg.Join(dir, p.material.MapKd)
+					raw, e := fs.ReadFile(fsys, texPath)
+					if e != nil {
+						return nil, fmt.Errorf("gltf: OBJ texture %s: %w", texPath, e)
+					}
+					mime := "image/png"
+					if strings.EqualFold(pathpkg.Ext(texPath), ".jpg") || strings.EqualFold(pathpkg.Ext(texPath), ".jpeg") {
+						mime = "image/jpeg"
+					}
+					ii := len(images)
+					images = append(images, map[string]any{"uri": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw), "mimeType": mime})
+					ti := len(textures)
+					textures = append(textures, map[string]any{"source": ii})
+					mat["pbrMetallicRoughness"].(map[string]any)["baseColorTexture"] = map[string]any{"index": ti}
+				}
+				mats = append(mats, mat)
 				pm["material"] = mi
 			}
 			prims = append(prims, pm)
@@ -246,7 +277,7 @@ func encodeImported(name string, positions, normals [][3]float32, uvs [][2]float
 			v[i] = i
 		}
 		return v
-	}()}}, "nodes": nodes, "meshes": glMeshes, "accessors": accessors, "bufferViews": views, "buffers": []any{map[string]any{"byteLength": len(buf), "uri": "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(buf)}}, "materials": mats}
+	}()}}, "nodes": nodes, "meshes": glMeshes, "accessors": accessors, "bufferViews": views, "buffers": []any{map[string]any{"byteLength": len(buf), "uri": "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(buf)}}, "materials": mats, "images": images, "textures": textures}
 	jsonData, err := json.Marshal(root)
 	if err != nil {
 		return nil, err

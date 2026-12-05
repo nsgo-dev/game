@@ -43,3 +43,28 @@ func TestLoadModelFSKeepsGLTFLoader(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLoadModelFSMissingOBJTexture(t *testing.T) {
+	fsys := fstest.MapFS{
+		"models/tri.obj": {Data: []byte("mtllib tri.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl red\nf 1 2 3\n")},
+		"models/tri.mtl": {Data: []byte("newmtl red\nmap_Kd missing.png\n")},
+	}
+	if _, err := LoadModelFS(fsys, "models/tri.obj"); err == nil {
+		t.Fatal("expected missing texture error")
+	}
+}
+
+func TestLoadModelFSOBJMapKdEmbedsTexture(t *testing.T) {
+	fsys := fstest.MapFS{"m.obj": {Data: []byte("mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl x\nf 1 2 3\n")}, "m.mtl": {Data: []byte("newmtl x\nmap_Kd tex.jpg\n")}, "tex.jpg": {Data: []byte{0xff, 0xd8, 0xff}}}
+	doc, err := LoadModelFS(fsys, "m.obj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Images) != 1 || doc.Images[0].MimeType != "image/jpeg" {
+		t.Fatalf("images=%+v", doc.Images)
+	}
+	ref := doc.Materials[0].BaseColorTexture
+	if ref == nil || len(doc.Textures) != 1 || ref.TextureIndex != 0 {
+		t.Fatalf("texture ref=%+v textures=%+v", ref, doc.Textures)
+	}
+}
