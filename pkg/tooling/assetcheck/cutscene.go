@@ -201,8 +201,9 @@ func (c *checker) checkCutscene(p string) {
 				}
 			}
 		case cutscene.TrackCopy:
-			// Parse accepts the reserved copy track format, but NewTimelinePlayer refuses it until the player evaluates copy tracks, so report it here instead of passing a cutscene that cannot play.
-			c.problem(p, lineAt("tracks", tIdx, "kind"), "cutscene copy track: cutscene.TimelinePlayer does not evaluate copy tracks yet, so this cutscene cannot play")
+			if sInfo != nil {
+				c.checkCopyTrack(p, doc.Scene, sInfo, tr, tIdx, lineAt)
+			}
 		case cutscene.TrackIK:
 			if sInfo != nil {
 				c.checkIKTrack(p, doc.Scene, sInfo, tr, tIdx, lineAt)
@@ -296,6 +297,41 @@ func (c *checker) checkIKTrack(p, scene string, sInfo *sceneCutsceneInfo, tr *cu
 			seen[id] = true
 			if id == tr.Upper {
 				c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "target"), "cutscene clip %q: ik target %q is part of the chain it poses (at or below upper %q)", cutsceneClipName(cl, ci), cl.Target, tr.Upper)
+				break
+			}
+		}
+	}
+}
+
+// checkCopyTrack checks a copy track against its scene as cutscene.NewTimelinePlayer does: a version 4+ 3D scene that has the constrained object and every clip's source, and no source that is the object or below it.
+func (c *checker) checkCopyTrack(p, scene string, sInfo *sceneCutsceneInfo, tr *cutscene.Track, tIdx string, lineAt func(...string) int) {
+	if sInfo.version < 4 {
+		c.problem(p, lineAt("tracks", tIdx, "kind"), "cutscene copy track: copy tracks require a version 4+ 3D scene, but %q is version %d", scene, sInfo.version)
+		return
+	}
+	if !sInfo.is3D {
+		c.problem(p, lineAt("tracks", tIdx, "kind"), "cutscene copy track: copy tracks cannot run in 2D scene %q", scene)
+		return
+	}
+	_, targetOK := sInfo.objects[tr.Target]
+	if !targetOK {
+		c.problem(p, lineAt("tracks", tIdx, "target"), "cutscene copy target %q: scene %q has no object %q", tr.Target, scene, tr.Target)
+	}
+	for ci := range tr.Clips {
+		cl := &tr.Clips[ci]
+		cIdx := strconv.Itoa(ci)
+		if _, ok := sInfo.objects[cl.Target]; !ok {
+			c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "target"), "cutscene copy source %q: scene %q has no object %q", cl.Target, scene, cl.Target)
+			continue
+		}
+		if !targetOK {
+			continue
+		}
+		seen := make(map[string]bool)
+		for id := cl.Target; id != "" && !seen[id]; id = sInfo.objects[id].parent {
+			seen[id] = true
+			if id == tr.Target {
+				c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "target"), "cutscene clip %q: copy source %q is the object %q or below it", cutsceneClipName(cl, ci), cl.Target, tr.Target)
 				break
 			}
 		}

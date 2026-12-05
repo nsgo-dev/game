@@ -701,19 +701,52 @@ tracks:
 	}
 }
 
-func TestCheckCutsceneCopyTrackCannotPlayYet(t *testing.T) {
-	const copyCutscene = `version: 2
+func TestCheckCutsceneCopyTracks(t *testing.T) {
+	const valid = `version: 2
 kind: timeline
+scene: scenes/rig.scene.yaml
 length: 1s
 tracks:
   - kind: copy
-    target: lamp
+    target: hip
     clips:
-      - {start: 0s, duration: 1s, target: cart, location: xz}
+      - {start: 0s, duration: 1s, target: body, location: xz}
+`
+	const broken = `version: 2
+kind: timeline
+scene: scenes/rig.scene.yaml
+length: 1s
+tracks:
+  - kind: copy
+    target: gone
+    clips:
+      - {start: 0s, duration: 1s, target: body, location: xz}
+  - kind: copy
+    target: hip
+    clips:
+      - {start: 0s, duration: 1s, target: missing, location: xz}
+  - kind: copy
+    target: hip
+    clips:
+      - {id: below, start: 0s, duration: 1s, target: ankle, rotation: "y"}
+`
+	const in2D = `version: 2
+kind: timeline
+scene: scenes/level_01.scene.yaml
+length: 1s
+tracks:
+  - kind: copy
+    target: door
+    clips:
+      - {start: 0s, duration: 1s, target: knight, location: x}
 `
 	fsys := fstest.MapFS{
-		"nsgo.yaml":                    {Data: []byte("name: test\n")},
-		"cutscenes/copy.cutscene.yaml": {Data: []byte(copyCutscene)},
+		"nsgo.yaml":                      {Data: []byte("name: test\n")},
+		"scenes/rig.scene.yaml":          {Data: []byte(testIKScene)},
+		"scenes/level_01.scene.yaml":     {Data: []byte(testCutsceneScene)},
+		"cutscenes/valid.cutscene.yaml":  {Data: []byte(valid)},
+		"cutscenes/broken.cutscene.yaml": {Data: []byte(broken)},
+		"cutscenes/in_2d.cutscene.yaml":  {Data: []byte(in2D)},
 	}
 	rep, err := assetcheck.Check(fsys)
 	if err != nil {
@@ -723,7 +756,12 @@ tracks:
 	for _, p := range rep.Problems {
 		got = append(got, p.String())
 	}
-	want := []string{`cutscenes/copy.cutscene.yaml:5: cutscene copy track: cutscene.TimelinePlayer does not evaluate copy tracks yet, so this cutscene cannot play`}
+	want := []string{
+		`cutscenes/broken.cutscene.yaml:7: cutscene copy target "gone": scene "scenes/rig.scene.yaml" has no object "gone"`,
+		`cutscenes/broken.cutscene.yaml:13: cutscene copy source "missing": scene "scenes/rig.scene.yaml" has no object "missing"`,
+		`cutscenes/broken.cutscene.yaml:17: cutscene clip "below": copy source "ankle" is the object "hip" or below it`,
+		`cutscenes/in_2d.cutscene.yaml:6: cutscene copy track: copy tracks require a version 4+ 3D scene, but "scenes/level_01.scene.yaml" is version 2`,
+	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("problems:\n%v\nwant:\n%v", got, want)
 	}

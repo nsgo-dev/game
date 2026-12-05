@@ -271,7 +271,7 @@ func lerpAngleRad(from, to float32, t float64) float32 {
 func cutsceneHasDimensions(c Cutscene) (has2D, has3D bool) {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
-		if tr.Kind == TrackIK || tr.Kind == TrackAim {
+		if tr.Kind == TrackIK || tr.Kind == TrackAim || tr.Kind == TrackCopy {
 			has3D = true
 		}
 		for ci := range tr.Clips {
@@ -381,7 +381,7 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 				resolveID(tr.Upper)
 				resolveID(tr.Lower)
 				resolveID(tr.End)
-			case TrackAim:
+			case TrackAim, TrackCopy:
 				resolveID(tr.Target)
 			}
 			for ci := range tr.Clips {
@@ -492,6 +492,10 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 			if err := p.initAimTrack(ti, tr, hasScene3D); err != nil {
 				return err
 			}
+		case TrackCopy:
+			if err := p.initCopyTrack(ti, tr, hasScene3D); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -500,8 +504,8 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 func firstDimensionMismatchError(c Cutscene, sceneIs3D bool) error {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
-		if !sceneIs3D && tr.Kind == TrackIK {
-			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (ik): ik tracks are not valid in a 2D scene", ti))
+		if !sceneIs3D && (tr.Kind == TrackIK || tr.Kind == TrackCopy) {
+			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (%s): %s tracks are not valid in a 2D scene", ti, tr.Kind, tr.Kind))
 		}
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
@@ -519,7 +523,7 @@ func firstDimensionMismatchError(c Cutscene, sceneIs3D bool) error {
 func first3DVersionError(c Cutscene, version int) error {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
-		if tr.Kind == TrackIK || tr.Kind == TrackAim {
+		if tr.Kind == TrackIK || tr.Kind == TrackAim || tr.Kind == TrackCopy {
 			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (%s): %s tracks require a version 4+ 3D scene, got scene version %d", ti, tr.Kind, tr.Kind, version))
 		}
 		for ci := range tr.Clips {
@@ -711,8 +715,8 @@ func (p *TimelinePlayer) applyPose3D(at time.Duration, notify bool, gen uint64) 
 		return
 	}
 
-	// 2b. Aim tracks and solve ik tracks in file order over what actors, animations and activations left, so cameras see the posed objects.
-	p.evalAim(at)
+	// 2b. Aim and copy tracks in one file-ordered pass, then ik tracks in file order, over what actors, animations and activations left, so ik chains and cameras see the posed objects.
+	p.evalAimAndCopy(at)
 	p.evalIK(at)
 
 	// 3. Evaluate 3D camera tracks and optional BlendOut.

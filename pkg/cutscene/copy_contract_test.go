@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
 )
@@ -88,16 +89,17 @@ func TestCopyTrackIsBuiltin(t *testing.T) {
 	}
 }
 
-func TestCopyTrackPlayerRefusesUntilEvaluated(t *testing.T) {
+func TestCopyTrackPlayerAcceptsWithoutScene(t *testing.T) {
 	c, err := Parse([]byte(copyContractYAML))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = NewTimelinePlayer(c, TimelineTarget{})
-	var fe *TimelineFieldError
-	if !errors.As(err, &fe) || fe.Field != "tracks[0].kind" || !strings.Contains(err.Error(), "does not evaluate copy tracks") {
-		t.Fatalf("NewTimelinePlayer error = %v, want a tracks[0].kind refusal of the copy track", err)
+	p, err := NewTimelinePlayer(c, TimelineTarget{})
+	if err != nil {
+		t.Fatalf("NewTimelinePlayer: %v", err)
 	}
+	// With no scene the copy track's objects do not resolve, so seeking evaluates nothing and must not panic.
+	p.Seek(2 * time.Second)
 }
 
 func TestCopyTrackContractRejects(t *testing.T) {

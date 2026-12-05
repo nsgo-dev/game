@@ -128,6 +128,7 @@ type TimelinePlayer struct {
 	customClips      []*customClipRuntime
 	ikTracks         []ikTrackRuntime
 	aimTracks        []aimTrackRuntime
+	copyTracks       []copyTrackRuntime
 	touchedOrder     []string
 
 	// Live playback state.
@@ -227,12 +228,6 @@ func newTimelinePlayer(c Cutscene, target TimelineTarget, nesting *nestingState)
 	}
 	if c.EffectiveKind() != KindTimeline {
 		return nil, timelineFieldError("kind", "cutscene: video cutscene cannot be played with TimelinePlayer")
-	}
-	// The copy track's file format is defined and checked, but the player does not evaluate it yet, so it refuses the track rather than play the cutscene without the constraint.
-	for ti := range c.Tracks {
-		if c.Tracks[ti].Kind == TrackCopy {
-			return nil, timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (copy): TimelinePlayer does not evaluate copy tracks yet", ti))
-		}
 	}
 	has2D, has3D := cutsceneHasDimensions(c)
 	p := &TimelinePlayer{
@@ -643,6 +638,7 @@ func (p *TimelinePlayer) applyPose(at time.Duration, notify, fromSeek bool) {
 		// Restore base snapshots for objects and nodes touched by animation, activation or ik tracks before actors and animations write over them.
 		p.restoreIKJoints()
 		p.restoreAimTracks()
+		p.restoreCopyTracks()
 		for _, id := range p.touchedOrder {
 			p.restoreObjectSnapshot(id)
 			if snap := p.initObjects[id]; snap != nil && snap.touchedByAnimation {

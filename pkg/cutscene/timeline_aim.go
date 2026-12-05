@@ -11,6 +11,7 @@ import (
 
 type aimTrackRuntime struct {
 	track    *Track
+	index    int
 	resolved bool
 }
 
@@ -38,7 +39,7 @@ func (p *TimelinePlayer) initAimTrack(ti int, tr *Track, hasScene3D bool) error 
 			return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "target"), fmt.Sprintf("cutscene: track %d clip %d (aim): target %q is the object or a descendant of the object it aims", ti, ci, cl.Target))
 		}
 	}
-	p.aimTracks = append(p.aimTracks, aimTrackRuntime{track: tr, resolved: resolved})
+	p.aimTracks = append(p.aimTracks, aimTrackRuntime{track: tr, index: ti, resolved: resolved})
 	return nil
 }
 
@@ -61,29 +62,27 @@ func (p *TimelinePlayer) restoreAimTracks() {
 	}
 }
 
-func (p *TimelinePlayer) evalAim(at time.Duration) {
-	for i := range p.aimTracks {
-		rt := &p.aimTracks[i]
-		if !rt.resolved {
-			continue
-		}
-		for ci := range rt.track.Clips {
-			cl := &rt.track.Clips[ci]
-			start := time.Duration(cl.Start)
-			dur := time.Duration(cl.Duration)
-			end := start + dur
-			if at < start {
-				break
-			}
-			if at >= end && (at != p.length || end != p.length) {
-				continue
-			}
-			weight := clipBlendWeight(at-start, dur, time.Duration(cl.EaseIn), time.Duration(cl.EaseOut), cl.Easing)
-			if weight > 0 {
-				p.solveAim(rt.track, cl, weight, at)
-			}
+// evalAimTrack applies the aim clip of rt active at at, if any; evalAimAndCopy calls it in file order together with the copy tracks.
+func (p *TimelinePlayer) evalAimTrack(rt *aimTrackRuntime, at time.Duration) {
+	if !rt.resolved {
+		return
+	}
+	for ci := range rt.track.Clips {
+		cl := &rt.track.Clips[ci]
+		start := time.Duration(cl.Start)
+		dur := time.Duration(cl.Duration)
+		end := start + dur
+		if at < start {
 			break
 		}
+		if at >= end && (at != p.length || end != p.length) {
+			continue
+		}
+		weight := clipBlendWeight(at-start, dur, time.Duration(cl.EaseIn), time.Duration(cl.EaseOut), cl.Easing)
+		if weight > 0 {
+			p.solveAim(rt.track, cl, weight, at)
+		}
+		break
 	}
 }
 
