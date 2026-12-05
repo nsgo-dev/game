@@ -23,8 +23,10 @@ type l10nIndex struct {
 }
 
 type sceneObjInfo struct {
-	hasCamera bool
-	hasPath3D bool
+	hasCamera    bool
+	modelCameras map[string]bool
+	model        bool
+	hasPath3D    bool
 	// parent is the ID of the object's parent object, or "" at the top of a layer.
 	parent string
 	// scale is the object's local scale (scaleX, scaleY, scaleZ, each 1 when unset).
@@ -35,6 +37,19 @@ type sceneCutsceneInfo struct {
 	version int
 	is3D    bool
 	objects map[string]sceneObjInfo
+}
+
+// hasModelCamera reports whether target names a camera on a glTF node of a model object, written "<object>/<node>" as scenemodel registers it. An object from an instanced scene has an ID with a '/' in it ("<instance>/<id>") and a glTF node name may contain one too, so every split is tried, the longest object ID first.
+func (s *sceneCutsceneInfo) hasModelCamera(target string) bool {
+	for i := len(target) - 1; i > 0; i-- {
+		if target[i] != '/' {
+			continue
+		}
+		if o, ok := s.objects[target[:i]]; ok && o.model && o.modelCameras[target[i+1:]] {
+			return true
+		}
+	}
+	return false
 }
 
 func cutsceneClipName(cl *cutscene.Clip, ci int) string {
@@ -130,6 +145,10 @@ func (c *checker) checkCutscene(p string) {
 				checkClipDim(tIdx, cIdx, cl, ci)
 				if cl.Target != "" && sInfo != nil {
 					obj, exists := sInfo.objects[cl.Target]
+					if !exists && cl.Action == cutscene.ActionUseCamera && sInfo.hasModelCamera(cl.Target) {
+						exists = true
+						obj = sceneObjInfo{hasCamera: true}
+					}
 					if !exists {
 						c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "target"), "cutscene camera target %q: scene %q has no object %q", cl.Target, doc.Scene, cl.Target)
 					} else if cl.Action == cutscene.ActionUseCamera && !obj.hasCamera {
@@ -412,6 +431,67 @@ func (c *checker) loadSceneCutsceneInfo(scenePath, proj string) *sceneCutsceneIn
 			info := sceneObjInfo{
 				hasCamera: o.Camera != nil,
 				hasPath3D: o.Path3D != nil,
+			}
+			if o.Model != "" && o.ModelMesh == "" {
+				modelPath, resolveErr := resolve(proj, o.Model)
+				if resolveErr != nil {
+					modelPath = ""
+				}
+				if modelPath != "" {
+					if model := c.loadModel(modelPath); model != nil {
+						info.model = true
+						info.modelCameras = make(map[string]bool)
+						allowed := func(ni int) bool {
+							if o.ModelNode == "" {
+								return true
+							}
+							root := -1
+							for i := range model.Nodes {
+								if model.Nodes[i].Name == o.ModelNode {
+									root = i
+									break
+								}
+							}
+							if root < 0 {
+								return false
+							}
+							seen := map[int]bool{root: true}
+							stack := []int{root}
+							for len(stack) > 0 {
+								cur := stack[len(stack)-1]
+								stack = stack[:len(stack)-1]
+								for _, child := range model.Nodes[cur].Children {
+									if !seen[child] {
+										seen[child] = true
+										stack = append(stack, child)
+									}
+								}
+							}
+							return seen[ni]
+						}
+						for ni := range model.Nodes {
+							n := &model.Nodes[ni]
+							if allowed(ni) && n.Camera >= 0 && n.Camera < len(model.Cameras) {
+								name := strings.TrimSpace(n.Name)
+								duplicate := false
+								if name != "" {
+									for oi := range model.Nodes {
+										if oi != ni && model.Nodes[oi].Camera >= 0 && strings.TrimSpace(model.Nodes[oi].Name) == name {
+											duplicate = true
+											break
+										}
+									}
+									if !duplicate {
+										info.modelCameras[name] = true
+									}
+								}
+								if name == "" || duplicate {
+									info.modelCameras[fmt.Sprintf("#%d", ni)] = true
+								}
+							}
+						}
+					}
+				}
 			}
 			if po != nil {
 				info.parent = po.ID
