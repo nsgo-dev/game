@@ -267,13 +267,13 @@ func TestSceneSchemaV4Shape(t *testing.T) {
 		if def == nil {
 			t.Fatalf("version 4 lacks %s", name)
 		}
-		for _, key := range []string{"light", "camera", "reflectionProbe", "lightProbeGrid", "fogVolume"} {
+		for _, key := range []string{"light", "camera", "reflectionProbe", "lightProbeGrid", "fogVolume", "smokeDomain"} {
 			if p := def.Property(key); p == nil || p.Description == "" {
 				t.Errorf("version 4 %s.%s = %+v, want one with a description", name, key, p)
 			}
 		}
 	}
-	for _, name := range []string{"EnvironmentDoc", "SkyDoc", "FogDoc", "LightDoc", "Camera3DDoc", "ReflectionProbeDoc", "LightProbeGridDoc", "FogVolumeDoc"} {
+	for _, name := range []string{"EnvironmentDoc", "SkyDoc", "FogDoc", "LightDoc", "Camera3DDoc", "ReflectionProbeDoc", "LightProbeGridDoc", "FogVolumeDoc", "SmokeDomainDoc", "SmokeFireDoc", "SmokeSourceDoc"} {
 		def := s.Definitions[name]
 		if def == nil || def.Description == "" {
 			t.Fatalf("version 4 definition %s = %+v, want one with a description", name, def)

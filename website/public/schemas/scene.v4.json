@@ -2912,6 +2912,14 @@
             }
           ]
         },
+        "smokeDomain": {
+          "description": "SmokeDomain optionally attaches a smoke and fire simulation domain filling this object's local box, sized by its 3D transform and scale. Version 4.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SmokeDomainDoc"
+            }
+          ]
+        },
         "csg": {
           "description": "CSG optionally makes this object a constructive-solid-geometry primitive, or a combiner of its CSG children.",
           "allOf": [
@@ -3554,6 +3562,14 @@
           "allOf": [
             {
               "$ref": "#/definitions/FogVolumeDoc"
+            }
+          ]
+        },
+        "smokeDomain": {
+          "description": "SmokeDomain replaces the smoke and fire simulation domain attached to the object as a whole. Version 4.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SmokeDomainDoc"
             }
           ]
         },
@@ -4718,6 +4734,178 @@
       "required": [
         "kind"
       ],
+      "additionalProperties": false
+    },
+    "SmokeDomainDoc": {
+      "description": "SmokeDomainDoc configures a smoke and fire simulation domain attached to an object (ObjectDoc.SmokeDomain). The domain is the object's local [-0.5, 0.5]^3 box, placed and sized by the object's 3D transform and scale. Version 4.",
+      "type": "object",
+      "properties": {
+        "resolution": {
+          "description": "Resolution is the number of simulation cells along the domain's longest axis, from 2 to 128; the other axes get cells in proportion to their length.",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 128
+        },
+        "stepRate": {
+          "description": "StepRate is the number of fixed simulation steps per second; 0 defaults to 24. Must be finite and non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "substeps": {
+          "description": "Substeps splits every step into this many equal solver substeps; 0 defaults to 1. Must be non-negative.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "seed": {
+          "description": "Seed seeds the generator behind any noise the solver uses, so the same document always simulates the same way.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "boundary": {
+          "description": "Boundary selects SmokeBoundaryClosed (\"closed\") or SmokeBoundaryOpen (\"open\"); empty defaults to closed.",
+          "type": "string",
+          "enum": [
+            "closed",
+            "open"
+          ]
+        },
+        "buoyancy": {
+          "description": "Buoyancy is the upward force per unit of smoke density; must be finite and non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "heatBuoyancy": {
+          "description": "HeatBuoyancy is the upward force per unit of temperature; must be finite and non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "vorticity": {
+          "description": "Vorticity is the vorticity confinement strength that keeps small swirls alive; must be finite and non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "dissipation": {
+          "description": "Dissipation is the fraction of smoke density lost per second; must be finite and non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "cooling": {
+          "description": "Cooling is the fraction of temperature lost per second; must be finite and non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "density": {
+          "description": "Density is the volumetric extinction in inverse world units per unit of simulated smoke density; must be finite and non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "color": {
+          "description": "Color is the optional CSS scattering albedo color of the smoke (sRGB); empty defaults to \"#ffffff\".",
+          "type": "string"
+        },
+        "anisotropy": {
+          "description": "Anisotropy is the Henyey-Greenstein scattering phase asymmetry in [-1, 1] (0 is isotropic, positive favors forward scattering).",
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "fire": {
+          "description": "Fire optionally makes hot cells emit light.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SmokeFireDoc"
+            }
+          ]
+        },
+        "sources": {
+          "description": "Sources lists the objects that inject smoke, heat and velocity into the domain.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SmokeSourceDoc"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SmokeFireDoc": {
+      "description": "SmokeFireDoc makes a smoke domain glow where it is hot (SmokeDomainDoc.Fire).",
+      "type": "object",
+      "properties": {
+        "ignition": {
+          "description": "Ignition is the temperature above which cells emit light; must be finite and non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "emissionRamp": {
+          "description": "EmissionRamp lists CSS colors (sRGB) spread evenly from the ignition temperature to the hottest temperature, mapping temperature to emitted light.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SmokeSourceDoc": {
+      "description": "SmokeSourceDoc injects smoke, heat and velocity into a smoke domain from the region of another scene object (SmokeDomainDoc.Sources).",
+      "type": "object",
+      "properties": {
+        "object": {
+          "description": "Object is the ID of the scene object whose 3D transform and scale place the source; required. Moving that object, for example with a cutscene actor track, moves the source.",
+          "type": "string"
+        },
+        "shape": {
+          "description": "Shape selects SmokeSourceSphere (\"sphere\") or SmokeSourceBox (\"box\"); empty defaults to sphere.",
+          "type": "string",
+          "enum": [
+            "sphere",
+            "box"
+          ]
+        },
+        "rate": {
+          "description": "Rate is the smoke density added per second inside the source region; must be finite and non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "temperature": {
+          "description": "Temperature is the temperature the source sets inside its region; must be finite and non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "velocity": {
+          "description": "Velocity is the velocity in world units per second the source adds inside its region; every component must be finite.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "start": {
+          "description": "Start is the scene time in seconds at which the source starts emitting; must be finite and non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "end": {
+          "description": "End is the scene time in seconds at which the source stops emitting; 0 emits forever, otherwise it must be finite and greater than Start.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
       "additionalProperties": false
     },
     "SoundEmitterDoc": {

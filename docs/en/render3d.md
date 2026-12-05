@@ -1581,6 +1581,45 @@ In version 4 YAML scenes, attach `fogVolume` to any 3D object (sized by `scaleX`
 | --- | --- |
 | ![Courtyard before local fog volumes](../screenshots/fog-volumes/before.png) | ![Courtyard with local fog volumes](../screenshots/fog-volumes/after.png) |
 
+## Smoke domains (scene format)
+
+Version 4 YAML scenes can attach `smokeDomain` to a 3D object to declare a smoke and fire simulation domain. The domain fills the object's local `[-0.5, 0.5]^3` box, placed and sized by its transform and `scaleX`/`scaleY`/`scaleZ`, like `fogVolume`. So far only the scene format carries the block: `sceneformat` parses, validates, clones, merges, overrides and re-encodes it, and `scenemodel` neither simulates nor draws it yet (#3272).
+
+```yaml
+- id: plume
+  y: 1.5
+  scaleX: 2
+  scaleY: 3
+  scaleZ: 2
+  smokeDomain:
+    resolution: 64        # cells along the longest axis, 2 to 128
+    stepRate: 24          # fixed steps per second; 0 means 24
+    substeps: 1           # 0 means 1
+    seed: 7
+    boundary: open        # closed (default) | open
+    buoyancy: 1
+    heatBuoyancy: 2
+    vorticity: 0.3
+    dissipation: 0.2
+    cooling: 1.5
+    density: 4
+    color: '#9a9a9a'      # empty means '#ffffff'
+    anisotropy: 0         # [-1, 1]
+    fire:
+      ignition: 0.6
+      emissionRamp: ['#000000', '#ff5a10', '#ffd27a']
+    sources:
+      - object: fire-source   # another object of the scene
+        shape: sphere         # sphere (default) | box
+        rate: 2
+        temperature: 1
+        velocity: [0, 0.5, 0]
+        start: 0              # seconds
+        end: 0                # 0 emits forever
+```
+
+`resolution` is required and counts cells along the domain's longest axis; the other axes get cells in proportion to their length, so a domain has at most 128^3 = 2^21 cells. `buoyancy`, `heatBuoyancy`, `vorticity`, `dissipation`, `cooling`, `density`, a source's `rate`, `temperature` and `start`, and `fire.ignition` must be finite and non-negative; a source's `velocity` must be finite, and a non-zero `end` must be greater than `start`. Every source names an object of the scene by its ID, checked once the scene no longer instances or inherits other scene files. An override's `smokeDomain` replaces the whole block, and a three-way merge treats the block as one value, so different edits to it on both sides conflict.
+
 ## Scene light shadow settings
 
 Scene lights can carry `shadow.bias`, `normalBias`, `opacity` (in `[0, 1]`), `softness`, `cascades` (in `[0, 4]`) and `maxDistance`, plus `fade.begin`, `fade.length`, `fade.shadow` and a `projector` cookie texture on spot lights, given as a slash-separated path from the project root. The parser rejects projectors on directional and point lights. Parsing refuses a value that is negative, not finite or out of range, and names the field at fault. `scenemodel.Renderer` reads `bias`, `normalBias`, `opacity` and `maxDistance` ([Scene model](scenemodel.md#shadow-settings)); it does not read `softness`, `cascades`, the `fade` settings or `projector` yet, which the scene format records for the renderer.

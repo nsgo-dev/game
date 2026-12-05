@@ -656,6 +656,8 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 						sz := [3]float32{8, 4, 8}
 						cnt := [3]int{2, 2, 2}
 						e.Set(reflect.ValueOf(sceneformat.LightProbeGridDoc{Size: &sz, Counts: &cnt, Data: "probes/room.probes.yaml"}))
+					case reflect.TypeFor[sceneformat.SmokeDomainDoc]():
+						e.Set(reflect.ValueOf(sceneformat.SmokeDomainDoc{Resolution: 8, StepRate: 24}))
 					case reflect.TypeFor[sceneformat.FogVolumeDoc]():
 						e.Set(reflect.ValueOf(sceneformat.FogVolumeDoc{Shape: sceneformat.FogVolumeBox, Density: sceneformat.Float32(0.3), Color: "#9aa", Emission: "#000", HeightFalloff: 0.5, EdgeFade: 0.2}))
 					case reflect.TypeFor[sceneformat.DecalDoc]():

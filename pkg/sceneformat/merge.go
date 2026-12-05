@@ -1388,6 +1388,7 @@ func (m *sceneMerger) mergeObjectOverrideFields(st *sideTracker, ctx conflictCtx
 		ReflectionProbe:  m.mergeReflectionProbe(st, ctx, fn("reflectionProbe"), b.ReflectionProbe, o.ReflectionProbe, t.ReflectionProbe),
 		LightProbeGrid:   m.mergeLightProbeGrid(st, ctx, fn("lightProbeGrid"), b.LightProbeGrid, o.LightProbeGrid, t.LightProbeGrid),
 		FogVolume:        m.mergeFogVolume(st, ctx, fn("fogVolume"), b.FogVolume, o.FogVolume, t.FogVolume),
+		SmokeDomain:      m.mergeSmokeDomain(st, ctx, fn("smokeDomain"), b.SmokeDomain, o.SmokeDomain, t.SmokeDomain),
 		CSG:              mergeScene3DPtr(m, st, ctx, fn("csg"), b.CSG, o.CSG, t.CSG),
 		Sound:            mergePtr(m, st, ctx, fn("sound"), b.Sound, o.Sound, t.Sound),
 		SoundZone:        mergePtr(m, st, ctx, fn("soundZone"), b.SoundZone, o.SoundZone, t.SoundZone),
@@ -1974,6 +1975,13 @@ func (m *sceneMerger) mergeFogVolume(st *sideTracker, ctx conflictCtx, prefix st
 		Anisotropy:    mergeScalar(m, st, ctx, prefix+".anisotropy", b.Anisotropy, ours.Anisotropy, theirs.Anisotropy),
 	}
 }
+
+// mergeSmokeDomain merges a smoke domain as one value: a change on one side wins, and changes on both sides that differ conflict. Sources have no IDs to match list entries by, so a field-by-field merge could not tell an edited source from a replaced one.
+func (m *sceneMerger) mergeSmokeDomain(st *sideTracker, ctx conflictCtx, field string, base, ours, theirs *SmokeDomainDoc) *SmokeDomainDoc {
+	// mergeScene3DPtr copies the struct only; Clone copies its slices too.
+	return mergeScene3DPtr(m, st, ctx, field, base, ours, theirs).Clone()
+}
+
 func (m *sceneMerger) mergeAnyMap(st *sideTracker, ctx conflictCtx, prefix string, base, ours, theirs map[string]any) map[string]any {
 	keys := unionKeys(base, ours, theirs)
 	if len(keys) == 0 {
@@ -2599,6 +2607,7 @@ func (m *sceneMerger) mergeObjectFields(st *sideTracker, ctx conflictCtx, b, o, 
 		ReflectionProbe:  m.mergeReflectionProbe(st, ctx, "reflectionProbe", b.ReflectionProbe, o.ReflectionProbe, t.ReflectionProbe),
 		LightProbeGrid:   m.mergeLightProbeGrid(st, ctx, "lightProbeGrid", b.LightProbeGrid, o.LightProbeGrid, t.LightProbeGrid),
 		FogVolume:        m.mergeFogVolume(st, ctx, "fogVolume", b.FogVolume, o.FogVolume, t.FogVolume),
+		SmokeDomain:      m.mergeSmokeDomain(st, ctx, "smokeDomain", b.SmokeDomain, o.SmokeDomain, t.SmokeDomain),
 		CSG:              mergeScene3DPtr(m, st, ctx, "csg", b.CSG, o.CSG, t.CSG),
 		Sound:            mergePtr(m, st, ctx, "sound", b.Sound, o.Sound, t.Sound),
 		SoundZone:        mergePtr(m, st, ctx, "soundZone", b.SoundZone, o.SoundZone, t.SoundZone),
@@ -3228,6 +3237,7 @@ func objectOverrideEqual(a, b ObjectOverride) bool {
 		reflectionProbeEqual(a.ReflectionProbe, b.ReflectionProbe) &&
 		lightProbeGridEqual(a.LightProbeGrid, b.LightProbeGrid) &&
 		fogVolumeEqual(a.FogVolume, b.FogVolume) &&
+		reflect.DeepEqual(a.SmokeDomain, b.SmokeDomain) &&
 		reflect.DeepEqual(a.CSG, b.CSG) &&
 		ptrEqual(a.Sound, b.Sound) &&
 		ptrEqual(a.SoundZone, b.SoundZone) &&
@@ -3297,6 +3307,7 @@ func objectOwnEqual(a, b *ObjectDoc) bool {
 		reflectionProbeEqual(a.ReflectionProbe, b.ReflectionProbe) &&
 		lightProbeGridEqual(a.LightProbeGrid, b.LightProbeGrid) &&
 		fogVolumeEqual(a.FogVolume, b.FogVolume) &&
+		reflect.DeepEqual(a.SmokeDomain, b.SmokeDomain) &&
 		reflect.DeepEqual(a.CSG, b.CSG) &&
 		ptrEqual(a.Sound, b.Sound) &&
 		ptrEqual(a.SoundZone, b.SoundZone) &&
@@ -3475,6 +3486,7 @@ func cloneObjectOverride(o ObjectOverride) ObjectOverride {
 		ReflectionProbe:  o.ReflectionProbe.Clone(),
 		LightProbeGrid:   o.LightProbeGrid.Clone(),
 		FogVolume:        o.FogVolume.Clone(),
+		SmokeDomain:      o.SmokeDomain.Clone(),
 		CSG:              cloneScene3D(o.CSG),
 		Sound:            clonePtr(o.Sound),
 		SoundZone:        clonePtr(o.SoundZone),
@@ -3529,6 +3541,7 @@ func cloneObjectOwn(o *ObjectDoc) *ObjectDoc {
 	cp.ReflectionProbe = o.ReflectionProbe.Clone()
 	cp.LightProbeGrid = o.LightProbeGrid.Clone()
 	cp.FogVolume = o.FogVolume.Clone()
+	cp.SmokeDomain = o.SmokeDomain.Clone()
 	cp.CSG = cloneScene3D(o.CSG)
 	cp.Sound = clonePtr(o.Sound)
 	cp.SoundZone = clonePtr(o.SoundZone)

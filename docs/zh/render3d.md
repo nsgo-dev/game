@@ -1581,6 +1581,45 @@ if _, err := fvPass.Prepare(dev, cam, float32(w), float32(h), lights, dirShadow,
 | --- | --- |
 | ![添加局部雾体积前的庭院场景](../screenshots/fog-volumes/before.png) | ![添加局部雾体积后的庭院场景](../screenshots/fog-volumes/after.png) |
 
+## 烟雾域（场景格式）
+
+版本 4 的 YAML 场景可以为 3D 对象附加 `smokeDomain`，声明一个烟雾与火焰模拟域。模拟域填满对象局部的 `[-0.5, 0.5]^3` 盒体，位置和尺寸由对象的变换以及 `scaleX`/`scaleY`/`scaleZ` 决定，与 `fogVolume` 相同。目前只有场景格式支持这个块：`sceneformat` 会解析、校验、克隆、合并、覆盖并重新编码它，`scenemodel` 还不会模拟或绘制它（#3272）。
+
+```yaml
+- id: plume
+  y: 1.5
+  scaleX: 2
+  scaleY: 3
+  scaleZ: 2
+  smokeDomain:
+    resolution: 64        # 最长轴上的单元数，2 到 128
+    stepRate: 24          # 每秒固定步数；0 表示 24
+    substeps: 1           # 0 表示 1
+    seed: 7
+    boundary: open        # closed（默认）| open
+    buoyancy: 1
+    heatBuoyancy: 2
+    vorticity: 0.3
+    dissipation: 0.2
+    cooling: 1.5
+    density: 4
+    color: '#9a9a9a'      # 留空表示 '#ffffff'
+    anisotropy: 0         # [-1, 1]
+    fire:
+      ignition: 0.6
+      emissionRamp: ['#000000', '#ff5a10', '#ffd27a']
+    sources:
+      - object: fire-source   # 场景中的另一个对象
+        shape: sphere         # sphere（默认）| box
+        rate: 2
+        temperature: 1
+        velocity: [0, 0.5, 0]
+        start: 0              # 秒
+        end: 0                # 0 表示一直发射
+```
+
+`resolution` 必填，表示模拟域最长轴上的单元数；其他轴按长度比例分配单元，因此一个模拟域最多有 128^3 = 2^21 个单元。`buoyancy`、`heatBuoyancy`、`vorticity`、`dissipation`、`cooling`、`density`，源的 `rate`、`temperature`、`start`，以及 `fire.ignition` 必须是有限的非负数；源的 `velocity` 必须是有限值，非零的 `end` 必须大于 `start`。每个源都按 ID 指向场景中的一个对象，在场景不再实例化或继承其他场景文件后检查。覆盖中的 `smokeDomain` 会整体替换这个块；三方合并把整个块当作一个值，两边对它做了不同修改时会产生冲突。
+
 ## 场景光源阴影设置
 
 场景光源可包含 `shadow.bias`、`normalBias`、`opacity`（取值 `[0, 1]`）、`softness`、`cascades`（取值 `[0, 4]`）与 `maxDistance`，以及 `fade.begin`、`fade.length`、`fade.shadow` 和聚光灯使用的 `projector` 投影纹理（以项目根目录为起点、用斜杠分隔路径）。解析器会拒绝方向光和点光设置投影纹理。解析时会拒绝负数、非有限值或超出范围的值，并指出出错的字段。`scenemodel.Renderer` 会读取 `bias`、`normalBias`、`opacity` 与 `maxDistance`（[场景模型](scenemodel.md#阴影设置)）；`softness`、`cascades`、`fade` 各项设置与 `projector` 目前尚未读取，场景格式只为渲染器记录它们。
