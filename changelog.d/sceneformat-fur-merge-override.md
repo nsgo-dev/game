@@ -1,0 +1,1 @@
+- Fix sceneformat fur merges to preserve independent parameter edits and apply fur-only object overrides.

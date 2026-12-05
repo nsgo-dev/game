@@ -919,6 +919,22 @@ type DecalDoc struct {
 	Layers int `yaml:"layers,omitempty" schema:"minimum=0"`
 }
 
+// FurDoc describes deterministic static fur or hair strands rooted on an object mesh.
+type FurDoc struct {
+	Version         int     `yaml:"version" schema:"required,enum=2"`
+	Count           int     `yaml:"count" schema:"required,minimum=1,maximum=200000"`
+	Seed            uint64  `yaml:"seed,omitempty"`
+	Length          float32 `yaml:"length" schema:"required,exclusiveMinimum=0"`
+	LengthVariation float32 `yaml:"lengthVariation,omitempty" schema:"minimum=0,maximum=1"`
+	RootWidth       float32 `yaml:"rootWidth,omitempty" schema:"minimum=0"`
+	TipWidth        float32 `yaml:"tipWidth,omitempty" schema:"minimum=0"`
+	RootColor       string  `yaml:"rootColor,omitempty"`
+	TipColor        string  `yaml:"tipColor,omitempty"`
+	Segments        int     `yaml:"segments,omitempty" schema:"minimum=1,maximum=16"`
+	Droop           float32 `yaml:"droop,omitempty" schema:"minimum=0,maximum=1"`
+	NormalJitter    float32 `yaml:"normalJitter,omitempty" schema:"minimum=0,maximum=1"`
+}
+
 // Particles3DRef places a 3D particle emitter resource (ObjectDoc.Particles3D). The scene format records it; Build does not create an emitter from it yet.
 type Particles3DRef struct {
 	// File is the slash-separated path from the project root to the particle emitter resource. Required.
@@ -1077,6 +1093,8 @@ type ObjectDoc struct {
 	Lightmap *LightmapDoc `yaml:"lightmap,omitempty"`
 	// Decal optionally projects a texture from this object onto nearby geometry.
 	Decal *DecalDoc `yaml:"decal,omitempty"`
+	// Fur optionally adds deterministic static strands to this object.
+	Fur *FurDoc `yaml:"fur,omitempty"`
 	// Particles3D optionally attaches a 3D particle emitter resource to this object.
 	Particles3D *Particles3DRef `yaml:"particles3d,omitempty"`
 	// Label3D optionally draws world-space text at this object.
@@ -1212,6 +1230,8 @@ type ObjectOverride struct {
 	Lightmap *LightmapDoc `yaml:"lightmap,omitempty"`
 	// Decal replaces the decal the object projects.
 	Decal *DecalDoc `yaml:"decal,omitempty"`
+	// Fur replaces the deterministic static fur attached to the object.
+	Fur *FurDoc `yaml:"fur,omitempty"`
 	// Particles3D replaces the 3D particle emitter attached to the object.
 	Particles3D *Particles3DRef `yaml:"particles3d,omitempty"`
 	// Label3D replaces the world-space text the object draws.
@@ -2544,6 +2564,36 @@ func validateCSGChildren(p []string, where string, o *ObjectDoc) error {
 }
 
 func validateScene3DAttachments(path []string, where string, o *ObjectDoc) error {
+	if f := o.Fur; f != nil {
+		if f.Version != 2 {
+			return fieldErr(at(path, "fur", "version"), "sceneformat: %s fur version must be 2", where)
+		}
+		if f.Count < 1 || f.Count > 200000 {
+			return fieldErr(at(path, "fur", "count"), "sceneformat: %s fur count %d must be in [1, 200000]", where, f.Count)
+		}
+		if !isFinite(f.Length) || f.Length <= 0 {
+			return fieldErr(at(path, "fur", "length"), "sceneformat: %s fur length must be finite and positive", where)
+		}
+		if !isFinite(f.LengthVariation) || f.LengthVariation < 0 || f.LengthVariation > 1 {
+			return fieldErr(at(path, "fur", "lengthVariation"), "sceneformat: %s fur lengthVariation must be in [0, 1]", where)
+		}
+		if !isFinite(f.RootWidth) || f.RootWidth < 0 || !isFinite(f.TipWidth) || f.TipWidth < 0 {
+			return fieldErr(at(path, "fur"), "sceneformat: %s fur widths must be finite and non-negative", where)
+		}
+		if f.Segments < 1 || f.Segments > 16 {
+			return fieldErr(at(path, "fur", "segments"), "sceneformat: %s fur segments must be in [1, 16]", where)
+		}
+		if !isFinite(f.Droop) || f.Droop < 0 || f.Droop > 1 || !isFinite(f.NormalJitter) || f.NormalJitter < 0 || f.NormalJitter > 1 {
+			return fieldErr(at(path, "fur"), "sceneformat: %s fur droop and normalJitter must be in [0, 1]", where)
+		}
+		for _, c := range []struct{ name, value string }{{"rootColor", f.RootColor}, {"tipColor", f.TipColor}} {
+			if c.value != "" {
+				if _, err := core.ParseColor(c.value); err != nil {
+					return fieldErr(at(path, "fur", c.name), "sceneformat: %s fur %s: %w", where, c.name, err)
+				}
+			}
+		}
+	}
 	if d := o.Decal; d != nil {
 		if d.Texture == "" || !validFilePath(d.Texture) {
 			return fieldErr(at(path, "decal", "texture"), "sceneformat: %s decal texture %q must be a project-relative path", where, d.Texture)
