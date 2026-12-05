@@ -1,0 +1,1 @@
+- `sceneformat`: scene version 4 objects can declare deterministic automatic envelope skinning with `skin.joints`, `radius`, and `subdivisions`, validated and preserved through resolve and merge.

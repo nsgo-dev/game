@@ -975,6 +975,16 @@ type Path3DPoint struct {
 	Tilt float32 `yaml:"tilt,omitempty"`
 }
 
+// SkinDoc describes automatic envelope skinning of a mesh to scene joints.
+type SkinDoc struct {
+	// Joints lists scene object IDs in chain order.
+	Joints []string `yaml:"joints" schema:"required,minItems=1"`
+	// Radius is the envelope radius in world units; zero selects a mesh-derived default.
+	Radius float32 `yaml:"radius,omitempty" schema:"minimum=0"`
+	// Subdivisions adds rings along primitive Y axis for deformation.
+	Subdivisions int `yaml:"subdivisions,omitempty" schema:"minimum=0"`
+}
+
 // ObjectDoc is one entity or visual object placed on a layer.
 type ObjectDoc struct {
 	// ID uniquely identifies the object across the entire scene.
@@ -1007,6 +1017,8 @@ type ObjectDoc struct {
 	Depth float32 `yaml:"depth,omitempty" schema:"minimum=0"`
 	// Mesh optionally names the built-in primitive the object draws in 3D: "box", "sphere", "plane", "capsule" or "cylinder" (MeshPrimitives lists them, and package scenemodel builds them). It cannot be combined with Model; scale the object to size the primitive.
 	Mesh string `yaml:"mesh,omitempty" schema:"enum=box|sphere|plane|capsule|cylinder"`
+	// Skin optionally binds this mesh to scene joints with automatic envelope weights. Requires Mesh or CSG and cannot be combined with Model. Version 4.
+	Skin *SkinDoc `yaml:"skin,omitempty"`
 	// Model optionally names the glTF 2.0 model the object draws in 3D, a .gltf or .glb file named by its slash-separated path from the project root, such as "models/crate.glb". Without ModelNode or ModelMesh the object draws every node of the model's default scene; package scenemodel loads it through a ModelResolver. Version 2.
 	Model string `yaml:"model,omitempty"`
 	// ModelNode optionally names one node of Model, the first with that name in the file, which the object draws with its descendants in place of the whole model; the object's own transform replaces the node's. It requires Model and cannot be combined with ModelMesh. Version 2.
@@ -1141,6 +1153,8 @@ type ObjectOverride struct {
 	Depth *float32 `yaml:"depth,omitempty" schema:"minimum=0"`
 	// Mesh replaces the built-in 3D primitive the object draws; "" removes it, as an override that gives the object a Model in place of a primitive must.
 	Mesh *string `yaml:"mesh,omitempty" schema:"enum=|box|sphere|plane|capsule|cylinder"`
+	// Skin replaces automatic skinning configuration. Version 4.
+	Skin *SkinDoc `yaml:"skin,omitempty"`
 	// Model replaces the glTF model the object draws, a slash-separated path from the project root.
 	Model *string `yaml:"model,omitempty"`
 	// ModelNode replaces the node of the model the object draws.
@@ -2255,6 +2269,39 @@ func validateObject(version int, path []string, where string, o *ObjectDoc) erro
 	for _, f := range transform {
 		if !isFinite(f.v) {
 			return fieldErr(at(path, f.field), "sceneformat: %s has non-finite transform", where)
+		}
+	}
+	if o.Skin != nil {
+		if version < 4 {
+			return fieldErr(at(path, "skin"), "sceneformat: %s: skin needs version 4, not %d", where, version)
+		}
+		if len(o.Skin.Joints) == 0 {
+			return fieldErr(at(path, "skin", "joints"), "sceneformat: %s skin requires at least one joint", where)
+		}
+		seen := map[string]bool{}
+		for i, j := range o.Skin.Joints {
+			if j == "" {
+				return fieldErr(at(path, "skin", "joints", strconv.Itoa(i)), "sceneformat: %s skin joint ID is empty", where)
+			}
+			if seen[j] {
+				return fieldErr(at(path, "skin", "joints", strconv.Itoa(i)), "sceneformat: %s skin joint %q is repeated", where, j)
+			}
+			seen[j] = true
+		}
+		if len(o.Skin.Joints) > 64 {
+			return fieldErr(at(path, "skin", "joints"), "sceneformat: %s skin has too many joints", where)
+		}
+		if !isFinite(o.Skin.Radius) || o.Skin.Radius < 0 {
+			return fieldErr(at(path, "skin", "radius"), "sceneformat: %s skin radius must be finite and non-negative", where)
+		}
+		if o.Skin.Subdivisions < 0 {
+			return fieldErr(at(path, "skin", "subdivisions"), "sceneformat: %s skin subdivisions must be non-negative", where)
+		}
+		if o.Model != "" {
+			return fieldErr(at(path, "skin"), "sceneformat: %s skin cannot be combined with model", where)
+		}
+		if o.Mesh == "" && o.CSG == nil {
+			return fieldErr(at(path, "skin"), "sceneformat: %s skin requires mesh or csg", where)
 		}
 	}
 	if version < 4 && o.Terrain != "" {
