@@ -243,3 +243,7 @@ world.Root().RemoveChild(projNode)
 ### 管线预热
 
 `NewRenderer` 通过设备上已连接的管线缓存编译；设备没有缓存时，它用 `render3d.AttachPipelineCache` 连接一个，因此第二次启动会从 `cx.CacheDir()/pipelines` 读取已编译的管线。游戏先连接的缓存会被保留，并由该设备上的所有渲染器共用。在加载阶段构造渲染器，使内置的 lit 管线在第一帧前完成编译。如果游戏会切换到 `ShadingUnlit`，设置 `RendererOptions.PrecompileUnlit`，让 `NewRenderer` 一并创建这组管线，游戏过程中的 `SetShading` 就不会再编译。`PipelineCacheStats` 报告缓存的命中、未命中与编译次数。
+
+### glTF 动画导出契约
+
+场景导出器可以在编码前用 `gltf.Animation.ValidateForExport` 验证采样动画。它要求动画有名称且至少有一个通道；每个通道要求目标节点非负，路径为 translation、rotation、scale 或 weights 且步长符合该路径（依次为 3、4、3，weights 为任意正数），插值为 LINEAR、STEP 或 CUBICSPLINE，至少有一个关键帧，时间有限、非负且严格递增，值都是有限数，值的个数等于关键帧数乘以步长（CUBICSPLINE 再乘 3）。它不会对照目标网格的变形目标数检查 weights 的步长。采样由调用方负责，此函数不会修改或重新排序通道。
