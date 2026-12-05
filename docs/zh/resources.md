@@ -403,7 +403,7 @@ w.WatchResources(lib, func(path string, err error) {
 
 ### 3D 材质贴图与模式
 
-材质资源支持可选的 `normalMap`、`ormMap`（或单独的 `metallicMap` 与 `roughnessMap`）、`emissiveMap`、`alpha`、`cull`、`depth`、`uv`、`filter`、`repeat`、`vertexColors`、`shading` 与 `toon` 字段。纹理路径必须相对于项目根目录，并在 `resource.Parse` 时校验。`scenemodel` 会把各类贴图、`filter`、`repeat`、`uv.scale` 与 `uv.offset` 映射到它构建的材质上（见 [scenemodel](scenemodel.md)）；其余字段（包括 `uv.triplanar`）会被校验，但目前还不会被绘制。`alpha.mode` 支持 `opaque`、`cutout`、`hash` 和 `blend`，`shading` 支持 `pbr`、`unlit` 和 `toon`。
+材质资源支持可选的 `normalMap`、`ormMap`（或单独的 `metallicMap` 与 `roughnessMap`）、`emissiveMap`、`alpha`、`cull`、`depth`、`uv`、`filter`、`repeat`、`vertexColors`、`shading` 与 `toon` 字段。纹理路径必须相对于项目根目录，并在 `resource.Parse` 时校验。`scenemodel` 会把各类贴图、`alpha`、`filter`、`repeat`、`uv.scale` 与 `uv.offset` 映射到它构建的材质上（见 [scenemodel](scenemodel.md)）；其余字段（包括 `uv.triplanar`）会被校验，但目前还不会被绘制。`alpha.mode` 支持 `opaque`、`cutout`、`hash` 和 `blend`。在 3D 中，`opaque` 无论 alpha 为多少都把表面画成不透明；`cutout` 丢弃 alpha（基础色、不透明度与纹理相乘）低于 `alpha.cutoff`（未设置时为 `0.5`）的像素，其余画成不透明；`blend` 即使在 `opacity: 1` 时也把表面混合到其后方的内容上，因此纹理的 alpha 会生效。省略 mode 时，基础色 alpha 乘以 `opacity` 小于 1 则混合绘制，否则画成不透明。`hash` 目前还不会被绘制，行为与省略 mode 相同。`alpha.cutoff` 只对 `cutout` 生效。`shading` 支持 `pbr`、`unlit` 和 `toon`。
 
 ## 插件资源类型
 

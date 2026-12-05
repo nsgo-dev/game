@@ -40,7 +40,7 @@ type TextureMap struct {
 
 // AlphaSettings controls alpha interpretation for a 3D material.
 type AlphaSettings struct {
-	// Mode is opaque, cutout, hash or blend; empty is opaque.
+	// Mode is opaque, cutout, hash or blend. Empty keeps the inference from opacity: in 3D (scenemodel.MaterialFromFile) the surface blends when the base color's alpha times the opacity is below 1 and is opaque otherwise. scenemodel does not draw hash yet and treats it like an empty mode.
 	Mode string `yaml:"mode,omitempty"`
 	// Cutoff is the alpha below which a cutout surface is discarded, from 0 to 1.
 	Cutoff *float32 `yaml:"cutoff,omitempty"`

@@ -1356,7 +1356,7 @@ func (b *builder) fileMaterial(path string) (Material, uint32, materialKey, erro
 	return m, b.materialID(key), key, nil
 }
 
-// MaterialFromFile converts a material file into a Material without its texture: the base color and emissive CSS colors converted from sRGB to linear light, the base color's alpha times the opacity, render3d.AlphaBlend when that alpha is below 1, the metalness, roughness and double-sidedness as written, and uv.scale and uv.offset as the UVTransform, an unset scale being [1, 1]. uv.triplanar is not drawn. Its 2D blend mode does not apply in 3D, and a 3D surface is always lit, so Unlit is not used either.
+// MaterialFromFile converts a material file into a Material without its texture: the base color and emissive CSS colors converted from sRGB to linear light, the base color's alpha times the opacity, the alpha mode alpha.mode names (opaque is render3d.AlphaOpaque, cutout is render3d.AlphaMask at alpha.cutoff, 0.5 when unset, and blend is render3d.AlphaBlend; an omitted mode, or hash, which is not drawn yet, is render3d.AlphaBlend when that alpha is below 1 and render3d.AlphaOpaque otherwise), the metalness, roughness and double-sidedness as written, and uv.scale and uv.offset as the UVTransform, an unset scale being [1, 1]. uv.triplanar is not drawn. Its 2D blend mode does not apply in 3D, and a 3D surface is always lit, so Unlit is not used either.
 func MaterialFromFile(rm *resource.Material) Material {
 	r, g, bl, a := rm.Color().Components()
 	m := Material{
@@ -1368,6 +1368,18 @@ func MaterialFromFile(rm *resource.Material) Material {
 		DoubleSided: rm.DoubleSided,
 	}
 	if m.BaseColor.W < 1 {
+		m.AlphaMode = render3d.AlphaBlend
+	}
+	// An explicit alpha.mode overrides the inference from the base color's alpha. hash has no dithered path in the renderer yet (#3215), so it keeps the inference rather than turning into a hard cutout.
+	switch rm.Alpha.Mode {
+	case "opaque":
+		m.AlphaMode = render3d.AlphaOpaque
+	case "cutout":
+		m.AlphaMode = render3d.AlphaMask
+		if rm.Alpha.Cutoff != nil {
+			m.AlphaCutoff = *rm.Alpha.Cutoff
+		}
+	case "blend":
 		m.AlphaMode = render3d.AlphaBlend
 	}
 	if rm.UV.Scale != [2]float32{} || rm.UV.Offset != [2]float32{} {

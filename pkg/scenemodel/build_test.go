@@ -354,3 +354,36 @@ func TestMaterialFromFile(t *testing.T) {
 		t.Fatalf("empty material file = %+v, want opaque white, fully rough", m)
 	}
 }
+
+// TestMaterialFromFileAlphaModes checks #3215's table: an explicit alpha.mode overrides the inference from opacity, cutout takes alpha.cutoff (0.5 when unset), and an omitted mode or hash keeps the inference. DrawPipeline puts cutout in the opaque pipeline and blend in the blended one.
+func TestMaterialFromFileAlphaModes(t *testing.T) {
+	half, full, cutoff := float32(0.5), float32(1), float32(0.2)
+	for _, tc := range []struct {
+		name       string
+		opacity    float32
+		alpha      resource.AlphaSettings
+		want       render3d.AlphaMode
+		wantCutoff float32
+		pipeline   uint32
+	}{
+		{"omitted opaque", full, resource.AlphaSettings{}, render3d.AlphaOpaque, 0.5, 0},
+		{"omitted translucent", half, resource.AlphaSettings{}, render3d.AlphaBlend, 0.5, 2},
+		{"opaque below 1", half, resource.AlphaSettings{Mode: "opaque"}, render3d.AlphaOpaque, 0.5, 0},
+		{"cutout with cutoff", half, resource.AlphaSettings{Mode: "cutout", Cutoff: &cutoff}, render3d.AlphaMask, 0.2, 0},
+		{"cutout default cutoff", full, resource.AlphaSettings{Mode: "cutout"}, render3d.AlphaMask, 0.5, 0},
+		{"blend at 1", full, resource.AlphaSettings{Mode: "blend"}, render3d.AlphaBlend, 0.5, 2},
+		{"blend below 1", half, resource.AlphaSettings{Mode: "blend"}, render3d.AlphaBlend, 0.5, 2},
+		{"hash opaque", full, resource.AlphaSettings{Mode: "hash", Cutoff: &cutoff}, render3d.AlphaOpaque, 0.5, 0},
+		{"hash translucent", half, resource.AlphaSettings{Mode: "hash"}, render3d.AlphaBlend, 0.5, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := scenemodel.MaterialFromFile(&resource.Material{Opacity: &tc.opacity, Alpha: tc.alpha})
+			if m.AlphaMode != tc.want || m.AlphaCutoff != tc.wantCutoff {
+				t.Fatalf("AlphaMode, AlphaCutoff = %v, %v, want %v, %v", m.AlphaMode, m.AlphaCutoff, tc.want, tc.wantCutoff)
+			}
+			if got := scenemodel.DrawPipeline(m); got != tc.pipeline {
+				t.Fatalf("DrawPipeline = %d, want %d", got, tc.pipeline)
+			}
+		})
+	}
+}
