@@ -660,6 +660,8 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 						e.Set(reflect.ValueOf(sceneformat.FogVolumeDoc{Shape: sceneformat.FogVolumeBox, Density: sceneformat.Float32(0.3), Color: "#9aa", Emission: "#000", HeightFalloff: 0.5, EdgeFade: 0.2}))
 					case reflect.TypeFor[sceneformat.DecalDoc]():
 						e.Set(reflect.ValueOf(sceneformat.DecalDoc{Texture: "fx/decal.png", Size: [3]float32{1, 1, 1}}))
+					case reflect.TypeFor[sceneformat.FurDoc]():
+						e.Set(reflect.ValueOf(sceneformat.FurDoc{Version: 2, Count: 4, Length: 0.2, Segments: 2}))
 					case reflect.TypeFor[sceneformat.Particles3DRef]():
 						e.Set(reflect.ValueOf(sceneformat.Particles3DRef{File: "fx/smoke.particles3d.yaml"}))
 					case reflect.TypeFor[sceneformat.Label3DDoc]():
