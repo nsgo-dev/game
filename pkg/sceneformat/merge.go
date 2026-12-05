@@ -3840,15 +3840,25 @@ func (m *sceneMerger) mergeStringSlice(st *sideTracker, ctx conflictCtx, field s
 	return slices.Clone(ours)
 }
 
-func mergeSkin(m *sceneMerger, st *sideTracker, ctx any, name string, b, o, t *SkinDoc) *SkinDoc {
+func mergeSkin(m *sceneMerger, st *sideTracker, ctx conflictCtx, name string, b, o, t *SkinDoc) *SkinDoc {
 	if reflect.DeepEqual(o, t) {
+		if !reflect.DeepEqual(o, b) {
+			st.mark(true, true)
+		}
 		return cloneSkin(o)
 	}
 	if reflect.DeepEqual(o, b) {
+		st.mark(false, true)
 		return cloneSkin(t)
 	}
+	if reflect.DeepEqual(t, b) {
+		st.mark(true, false)
+		return cloneSkin(o)
+	}
+	m.addConflict(MergeConflict{Kind: ConflictField, Scope: ctx.scope, Target: ctx.target, Field: name,
+		Message: "both sides changed " + name, Base: toYAMLValue(b), Ours: toYAMLValue(o), Theirs: toYAMLValue(t)})
 	return cloneSkin(o)
 }
-func mergeSkinScalar(m *sceneMerger, st *sideTracker, ctx any, name string, b, o, t *SkinDoc) *SkinDoc {
+func mergeSkinScalar(m *sceneMerger, st *sideTracker, ctx conflictCtx, name string, b, o, t *SkinDoc) *SkinDoc {
 	return mergeSkin(m, st, ctx, name, b, o, t)
 }
