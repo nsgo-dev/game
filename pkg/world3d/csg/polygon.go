@@ -682,3 +682,33 @@ func extrudePath(pts []v2, tris [][3]int, curve math3d.Curve3D, interval float32
 
 	return &Solid{polys: polys}, nil
 }
+
+// Tube describes a round cross-section swept along a 3D curve.
+type Tube struct {
+	Path     math3d.Curve3D
+	Radius   float32
+	Segments int
+	Interval float32
+	Rotation PathRotation
+	Joined   bool
+}
+
+// Build constructs a closed tube solid.
+func (t Tube) Build() (*Solid, error) {
+	if !isFinite32(t.Radius) || t.Radius <= 0 {
+		return nil, fmt.Errorf("%w: tube radius must be positive", ErrInvalidInput)
+	}
+	segments := t.Segments
+	if segments == 0 {
+		segments = 24
+	}
+	if segments < 3 || segments > 256 {
+		return nil, fmt.Errorf("%w: tube segments must be between 3 and 256", ErrInvalidInput)
+	}
+	pts := make([]math3d.Vec2, segments)
+	for i := range pts {
+		a := 2 * math.Pi * float64(i) / float64(segments)
+		pts[i] = math3d.Vec2{X: t.Radius * float32(math.Cos(a)), Y: t.Radius * float32(math.Sin(a))}
+	}
+	return Polygon{Points: pts, Mode: PolygonPath, Path: t.Path, Interval: t.Interval, Rotation: t.Rotation, Joined: t.Joined}.Build()
+}

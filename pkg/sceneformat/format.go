@@ -803,8 +803,8 @@ func (t *TilemapDoc) TileLayer(name string) *TileLayerDoc {
 type CSGDoc struct {
 	// Op is how this node combines with the CSG siblings before it in its parent combiner: "union", "intersection" or "subtract", default "union", on a combiner and a primitive alike. It has no effect on a CSG node that is not inside a combiner, nor on the first CSG child of a combiner, which starts the result; game check reports a value other than "union" in either place.
 	Op string `yaml:"op,omitempty" schema:"enum=union|intersection|subtract"`
-	// Shape is the primitive's shape: "box", "sphere", "cylinder", "cone", "capsule", "plane", "torus", "polygon" or "mesh"; empty makes the node a combiner.
-	Shape string `yaml:"shape,omitempty" schema:"enum=box|sphere|cylinder|cone|capsule|plane|torus|polygon|mesh"`
+	// Shape is the primitive's shape: "box", "sphere", "cylinder", "cone", "capsule", "plane", "torus", "polygon", "tube" or "mesh"; empty makes the node a combiner.
+	Shape string `yaml:"shape,omitempty" schema:"enum=box|sphere|cylinder|cone|capsule|plane|torus|polygon|tube|mesh"`
 	// Size is a box's or plane's width, height and depth; each must be positive for those shapes and finite and non-negative otherwise.
 	Size [3]float32 `yaml:"size,omitempty"`
 	// Radius is a sphere's, cylinder's, cone's, capsule's or torus's (major) radius, and the bottom radius of a cylinder or cone; must be positive for those shapes, except that a cylinder or cone with a positive TopRadius may leave it 0.
@@ -2480,6 +2480,13 @@ func validateCSG(p []string, where string, o *ObjectDoc) error {
 	case "torus":
 		if c.Radius <= 0 || c.TubeRadius <= 0 || c.TubeRadius >= c.Radius {
 			return fieldErr(at(p, "csg"), "sceneformat: %s CSG torus requires 0 < tubeRadius < radius", where)
+		}
+	case "tube":
+		if c.Radius <= 0 {
+			return fieldErr(at(p, "csg", "radius"), "sceneformat: %s CSG tube requires a positive radius", where)
+		}
+		if c.Path == "" {
+			return fieldErr(at(p, "csg", "path"), "sceneformat: %s CSG tube requires a path object ID", where)
 		}
 	case "polygon":
 		if len(c.Points) < 3 {
