@@ -1244,6 +1244,31 @@ func (p *TimelinePlayer) evalCopy2D(at time.Duration) {
 			if strings.Contains(cl.Location, "y") {
 				target.Y += (source.Y - target.Y) * w
 			}
+			if strings.Contains(cl.Rotation, "z") {
+				target.Rotation += (source.Rotation - target.Rotation) * w
+			}
+			if strings.Contains(cl.Scale, "x") || strings.Contains(cl.Scale, "y") {
+				// A missing scale component is the scene format's identity scale.
+				sx, sy := float32(1), float32(1)
+				if source.ScaleX != nil {
+					sx = *source.ScaleX
+				}
+				if source.ScaleY != nil {
+					sy = *source.ScaleY
+				}
+				if target.ScaleX == nil {
+					target.ScaleX = ptrFloat32(1)
+				}
+				if target.ScaleY == nil {
+					target.ScaleY = ptrFloat32(1)
+				}
+				if strings.Contains(cl.Scale, "x") {
+					*target.ScaleX += (sx - *target.ScaleX) * w
+				}
+				if strings.Contains(cl.Scale, "y") {
+					*target.ScaleY += (sy - *target.ScaleY) * w
+				}
+			}
 		}
 	}
 }

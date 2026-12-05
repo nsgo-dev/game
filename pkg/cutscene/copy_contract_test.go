@@ -1,8 +1,10 @@
 package cutscene
 
 import (
+	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCopyTrackContract(t *testing.T) {
@@ -40,5 +42,17 @@ func TestCopyTrackContract(t *testing.T) {
 				t.Fatalf("want %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+func TestCopyTrackRuntimeRotationAndScale(t *testing.T) {
+	target := &sceneformat.ObjectDoc{ID: "target", Rotation: 0.25}
+	sx, sy := float32(2), float32(3)
+	target.ScaleX, target.ScaleY = ptrFloat32(1), ptrFloat32(1)
+	source := &sceneformat.ObjectDoc{ID: "source", Rotation: 1.25, ScaleX: &sx, ScaleY: &sy}
+	p := &TimelinePlayer{docObjects: map[string]*sceneformat.ObjectDoc{"target": target, "source": source}, copyTracks: []*Track{{Target: "target", Clips: []Clip{{Start: 0, Duration: Duration(time.Second), Target: "source", Rotation: "z", Scale: "xy"}}}}}
+	p.evalCopy2D(500 * time.Millisecond)
+	if target.Rotation != 1.25 || *target.ScaleX != 2 || *target.ScaleY != 3 {
+		t.Fatalf("copied pose = rotation %v scale %v,%v", target.Rotation, *target.ScaleX, *target.ScaleY)
 	}
 }
