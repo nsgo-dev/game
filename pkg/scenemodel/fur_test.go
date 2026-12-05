@@ -1,6 +1,7 @@
 package scenemodel
 
 import (
+	"math"
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
@@ -56,5 +57,19 @@ func TestGenerateFurMeshRejectsInvalidVariation(t *testing.T) {
 	_, err := GenerateFurMesh(base, sceneformat.FurDoc{Version: 2, Count: 1, Length: 1, Segments: 1, LengthVariation: 2})
 	if err == nil {
 		t.Fatal("expected invalid variation error")
+	}
+}
+
+func TestGenerateFurMeshRejectsNonFinite(t *testing.T) {
+	base := render3d.Mesh{Positions: []math3d.Vec3{{}}}
+	cases := []sceneformat.FurDoc{
+		{Version: 2, Count: 1, Length: float32(math.NaN()), Segments: 1},
+		{Version: 2, Count: 1, Length: 1, LengthVariation: float32(math.Inf(1)), Segments: 1},
+		{Version: 2, Count: 1, Length: 1, Droop: float32(math.NaN()), Segments: 1},
+	}
+	for i, fur := range cases {
+		if _, err := GenerateFurMesh(base, fur); err == nil {
+			t.Errorf("case %d: expected non-finite value error", i)
+		}
 	}
 }

@@ -1,0 +1,1 @@
+- Reject NaN and infinite fur strand parameters before generating mesh data.
