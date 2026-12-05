@@ -1582,7 +1582,7 @@ if _, err := fvPass.Prepare(dev, cam, float32(w), float32(h), lights, dirShadow,
 
 ## 场景光源阴影设置
 
-场景光源可包含 `shadow.bias`、`normalBias`、`opacity`（取值 `[0, 1]`）、`softness`、`cascades`（取值 `[0, 4]`）与 `maxDistance`，以及 `fade.begin`、`fade.length`、`fade.shadow` 和以项目根目录为起点、用斜杠分隔路径给出的 `projector` 投影纹理。解析时会拒绝负数、非有限值或超出范围的值，并指出出错的字段。`scenemodel.Renderer` 会读取 `bias`、`normalBias`、`opacity` 与 `maxDistance`（[场景模型](scenemodel.md#阴影设置)）；`softness`、`cascades`、`fade` 各项设置与 `projector` 目前尚未读取，场景格式只为渲染器记录它们。
+场景光源可包含 `shadow.bias`、`normalBias`、`opacity`（取值 `[0, 1]`）、`softness`、`cascades`（取值 `[0, 4]`）与 `maxDistance`，以及 `fade.begin`、`fade.length`、`fade.shadow` 和以项目根目录为起点、用斜杠分隔路径给出的 `projector` 投影纹理。解析时会拒绝负数、非有限值或超出范围的值，并指出出错的字段。`scenemodel.Renderer` 会读取 `bias`、`normalBias`、`opacity` 与 `maxDistance`（[场景模型](scenemodel.md#阴影设置)）；`scenemodel` 会对点光源和聚光灯应用 `fade` 设置（[按距离渐隐的场景光源](#按距离渐隐的场景光源)）；`softness`、`cascades` 与 `projector` 目前尚未读取，场景格式只为渲染器记录它们。
 
 ## 场景后处理设置
 
@@ -1625,3 +1625,9 @@ if _, err := fvPass.Prepare(dev, cam, float32(w), float32(h), lights, dirShadow,
 - **光照与阴影剔除掩码**：`DirectionalLight`、`PointLight`、`SpotLight` 与 `ClusterLight` 携带 `LightMask`（灯光组光源还携带 `ShadowMask`），零值默认等同于 `scene3d.LayerAll` 以保持向后兼容。`LightUniforms`、`ClusterLightGPU`、`PBRDrawUniform` 与 `Material` 将掩码与绘制图层打包为 `u32` 位掩码，在 `LitPBRWGSL`、集群/阴影/扩展材质着色器以及 CPU 参考实现（`ShadePointLayered`、`ShadeClusteredPointLayered`）中一致求值。
 - **带迟滞与屏幕门抖动淡出的可见范围**：`VisibilityRange{Begin, End, BeginMargin, EndMargin, Fade}` 在 `Queue.BuildWithOcclusion` 中按相机距离执行剔除（零值表示无限制；`Validate` 拒绝负数、非有限值或 `End < Begin`，`Evaluate` 对非有限距离安全剔除）。当 `Fade` 为 `VisibilityFadeDisabled` 时，`BeginMargin` 与 `EndMargin` 为非零 `ID` 条目提供迟滞死区；为 `VisibilityFadeSelf` 或 `VisibilityFadeDependencies` 时，`ResolvedDraw.Fade` 平滑过渡，片元着色器应用 4x4 Bayer 屏幕门抖动（`VisibilityDitherThreshold`、`VisibilityDitherKeep`），同时保持不透明排序与深度写入不变。
 - **在屏可见性追踪**：`Queue.Visible(id)` 查询条目是否在最近一次构建中存活，`VisibilityTracker` 跨帧比对可见 ID（`UpdatePlan`、`UpdateIDs`、`Entered`、`Exited`、`Visible` 以及防重入的 `Dispatch`），稳态下零堆分配。
+
+### 按距离渐隐的场景光源
+
+场景点光源和聚光灯可以设置 `fade: {begin, length, shadow}`，语义与 Godot `Light3D` 的距离渐隐一致。`scenemodel.LightFade` 把光源到相机的距离换算为两个系数。光照系数为 `1 - smoothstep(begin, begin + length, d)`，`length` 为 0 时在 `begin` 处硬截止，`begin` 与 `length` 都为 0 时恒为 1。阴影系数使用同样的曲线，起点为 `shadow`（`shadow` 为 0 时取 `begin`），并乘以光照系数，因此阴影不会比光源更晚消失；`begin` 与 `length` 都为 0 时，单独设置的 `shadow` 是阴影的硬截止距离。
+
+`Renderer.PrepareScene` 从传入的相机测量距离；`SceneLights`、`LightRig` 与 `ShadowLights` 从当前激活的 3D 相机对象（没有时为世界原点）测量，`LightRigNear` 从传入的位置测量。每个光源的强度乘以其光照系数，系数降到 0 的光源不进入灯光组和集群列表。阴影系数降到 0 的点光源或聚光灯不再投射阴影，阴影槽位交给同类中下一个可见的投影光源；在此之前阴影按完整强度绘制。解析时会拒绝方向光上非零的 `fade`。

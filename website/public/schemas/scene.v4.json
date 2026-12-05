@@ -1206,7 +1206,7 @@
       "additionalProperties": false
     },
     "FadeSettings": {
-      "description": "FadeSettings controls distance-based light and shadow fading (LightDoc.Fade). The scene format records it for the renderer, which does not read it yet.",
+      "description": "FadeSettings controls distance-based light and shadow fading (LightDoc.Fade) for point and spot lights.",
       "type": "object",
       "properties": {
         "begin": {
@@ -1905,7 +1905,7 @@
           ]
         },
         "fade": {
-          "description": "Fade contains optional light and shadow distance fade settings, recorded for the renderer, which does not read them yet.",
+          "description": "Fade contains optional light and shadow distance fade settings for point and spot lights; a directional light must leave it zero.",
           "allOf": [
             {
               "$ref": "#/definitions/FadeSettings"

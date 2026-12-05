@@ -167,7 +167,61 @@ func (b *Built) LightRig() render3d.LightRig {
 	return b.LightRigNear(camPos)
 }
 
-// LightRigNear is [Built.LightRig] using cameraPos to choose the nearest point and spot lights whenever a category exceeds render3d.MaxPointLights (16) or render3d.MaxSpotLights (8). When a category fits within its cap, lights keep document order with shadow casters first.
+// LightFade returns the light and shadow multipliers of a point or spot light at distance d from the camera, following Godot's Light3D distance fade. The light factor is 1 - smoothstep(Begin, Begin+Length, d), a hard cut at Begin when Length is 0, and stays 1 when Begin and Length are both 0. The shadow factor uses the same curve starting at Shadow, or at Begin when Shadow is 0, times the light factor so a shadow never outlives its light; when Begin and Length are both 0 it is a hard cut at Shadow, or 1 when Shadow is 0 too.
+func LightFade(f sceneformat.FadeSettings, d float32) (light, shadow float32) {
+	lightOn := f.Begin != 0 || f.Length != 0
+	if !lightOn && f.Shadow == 0 {
+		return 1, 1
+	}
+	if d < 0 || math.IsNaN(float64(d)) || math.IsInf(float64(d), 0) {
+		d = 0
+	}
+	falloff := func(start float32) float32 {
+		if f.Length == 0 {
+			if d >= start {
+				return 0
+			}
+			return 1
+		}
+		u := (d - start) / f.Length
+		if u <= 0 {
+			return 1
+		}
+		if u >= 1 {
+			return 0
+		}
+		u = u * u * (3 - 2*u)
+		return 1 - u
+	}
+	light = 1
+	if lightOn {
+		light = falloff(f.Begin)
+	}
+	shadowStart := f.Shadow
+	if shadowStart == 0 {
+		shadowStart = f.Begin
+	}
+	shadow = light * falloff(shadowStart)
+	return light, shadow
+}
+
+// activeCameraPos returns the world position of b's active 3D camera object, or the world origin when b has none.
+func (b *Built) activeCameraPos() math3d.Vec3 {
+	if cam, ok := b.ActiveCameraObject(); ok && cam != nil && cam.Node != nil {
+		return cam.Node.WorldTransform().Pos
+	}
+	return math3d.Vec3{}
+}
+
+// localLightFade is LightFade for l at world position pos seen from cameraPos, and 1, 1 for a directional light, which cannot set fade.
+func localLightFade(l *Light, pos, cameraPos math3d.Vec3) (light, shadow float32) {
+	if l.Doc.Kind == sceneformat.LightDirectional {
+		return 1, 1
+	}
+	return LightFade(l.Doc.Fade, pos.Sub(cameraPos).Len())
+}
+
+// LightRigNear is [Built.LightRig] using cameraPos to choose the nearest point and spot lights whenever a category exceeds render3d.MaxPointLights (16) or render3d.MaxSpotLights (8). When a category fits within its cap, lights keep document order with shadow casters first. Point and spot lights are scaled by their LightFade factor at their distance from cameraPos: a light faded to 0 is left out, and a caster whose shadow has faded out is not a shadow caster, so slot 0 keeps matching ShadowLights.
 func (b *Built) LightRigNear(cameraPos math3d.Vec3) render3d.LightRig {
 	return b.lightRigNear(cameraPos, false)
 }
@@ -225,6 +279,13 @@ func (b *Built) lightRigNear(cameraPos math3d.Vec3, skipStatic bool) render3d.Li
 		}
 		col := parseCSSLinearRGB(l.Doc.EffectiveColor())
 		intensity := l.Doc.EffectiveIntensity()
+		lightFade, shadowFade := localLightFade(l, wt.Pos, cameraPos)
+		if lightFade <= 0 {
+			continue
+		}
+		intensity *= lightFade
+		// A caster whose shadow has faded out gives up slot 0, as in shadowLights.
+		casts := l.Doc.Shadows && shadowFade > 0
 
 		switch l.Doc.Kind {
 		case sceneformat.LightDirectional:
@@ -249,8 +310,8 @@ func (b *Built) lightRigNear(cameraPos math3d.Vec3, skipStatic bool) render3d.Li
 				LightMask:  l.Doc.LightMask,
 				ShadowMask: l.Doc.ShadowMask,
 			}
-			rp := rankedPoint{light: pl, shadow: l.Doc.Shadows, order: idx, distSq: wt.Pos.Sub(cameraPos).LenSq()}
-			if l.Doc.Shadows {
+			rp := rankedPoint{light: pl, shadow: casts, order: idx, distSq: wt.Pos.Sub(cameraPos).LenSq()}
+			if casts {
 				ptShadow = append(ptShadow, rp)
 			} else {
 				ptOther = append(ptOther, rp)
@@ -267,8 +328,8 @@ func (b *Built) lightRigNear(cameraPos math3d.Vec3, skipStatic bool) render3d.Li
 				LightMask:      l.Doc.LightMask,
 				ShadowMask:     l.Doc.ShadowMask,
 			}
-			rs := rankedSpot{light: sl, shadow: l.Doc.Shadows, order: idx, distSq: wt.Pos.Sub(cameraPos).LenSq()}
-			if l.Doc.Shadows {
+			rs := rankedSpot{light: sl, shadow: casts, order: idx, distSq: wt.Pos.Sub(cameraPos).LenSq()}
+			if casts {
 				spotShadow = append(spotShadow, rs)
 			} else {
 				spotOther = append(spotOther, rs)
@@ -349,7 +410,7 @@ type sceneLightScratch struct {
 	rigSpots  []render3d.SpotLight
 }
 
-// SceneLights evaluates every visible, enabled light node in b at its current world transform and splits them for clustered forward lighting (render3d.ClusteredLightSystem): rig keeps b.Environment.Ambient, up to render3d.MaxDirectionalLights directional lights (shadow casters first), and at most one shadow-casting point light and one shadow-casting spot light in slot 0 (matching ShadowLights); local holds every other visible point and spot light as a render3d.ClusterLight without truncating at 16 or 8.
+// SceneLights evaluates every visible, enabled light node in b at its current world transform, fading point and spot lights by their distance from the active 3D camera (or the world origin when the scene has none), and splits them for clustered forward lighting (render3d.ClusteredLightSystem): rig keeps b.Environment.Ambient, up to render3d.MaxDirectionalLights directional lights (shadow casters first), and at most one shadow-casting point light and one shadow-casting spot light in slot 0 (matching ShadowLights); local holds every other visible point and spot light as a render3d.ClusterLight without truncating at 16 or 8.
 func (b *Built) SceneLights() (rig render3d.LightRig, local []render3d.ClusterLight) {
 	rig, local, _ = b.appendSceneLights(nil, nil)
 	return rig, local
@@ -357,11 +418,11 @@ func (b *Built) SceneLights() (rig render3d.LightRig, local []render3d.ClusterLi
 
 // appendSceneLights is SceneLights appending local lights onto dst[:0] and returning any validation error from converting a mutated LightDoc.
 func (b *Built) appendSceneLights(dst []render3d.ClusterLight, sc *sceneLightScratch) (render3d.LightRig, []render3d.ClusterLight, error) {
-	return b.appendSceneLightsFiltered(dst, sc, false)
+	return b.appendSceneLightsFiltered(dst, sc, false, b.activeCameraPos())
 }
 
-// appendSceneLightsFiltered is appendSceneLights that, when skipStatic is set, drops ambient light and lights whose contribution is already baked into lightmaps.
-func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, sc *sceneLightScratch, skipStatic bool) (render3d.LightRig, []render3d.ClusterLight, error) {
+// appendSceneLightsFiltered is appendSceneLights fading point and spot lights by their distance from cameraPos that, when skipStatic is set, drops ambient light and lights whose contribution is already baked into lightmaps.
+func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, sc *sceneLightScratch, skipStatic bool, cameraPos math3d.Vec3) (render3d.LightRig, []render3d.ClusterLight, error) {
 	dst = dst[:0]
 	if b == nil {
 		return render3d.LightRig{}, dst, nil
@@ -396,6 +457,13 @@ func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, sc *scene
 		}
 		col := parseCSSLinearRGB(l.Doc.EffectiveColor())
 		intensity := l.Doc.EffectiveIntensity()
+		lightFade, shadowFade := localLightFade(l, wt.Pos, cameraPos)
+		if lightFade <= 0 {
+			continue
+		}
+		intensity *= lightFade
+		// A caster whose shadow has faded out gives up slot 0, as in shadowLights.
+		casts := l.Doc.Shadows && shadowFade > 0
 
 		switch l.Doc.Kind {
 		case sceneformat.LightDirectional:
@@ -420,7 +488,7 @@ func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, sc *scene
 				LightMask:  l.Doc.LightMask,
 				ShadowMask: l.Doc.ShadowMask,
 			}
-			if l.Doc.Shadows && !hasShadowPt {
+			if casts && !hasShadowPt {
 				rig.Point = append(rig.Point, pl)
 				hasShadowPt = true
 				continue
@@ -445,7 +513,7 @@ func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, sc *scene
 				LightMask:      l.Doc.LightMask,
 				ShadowMask:     l.Doc.ShadowMask,
 			}
-			if l.Doc.Shadows && !hasShadowSpot {
+			if casts && !hasShadowSpot {
 				rig.Spot = append(rig.Spot, sl)
 				hasShadowSpot = true
 				continue
@@ -483,9 +551,9 @@ func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, sc *scene
 	return rig, dst, firstErr
 }
 
-// ShadowLights returns the first visible shadow-casting directional, point and spot lights in b, matching slot 0 of each LightRig slice.
+// ShadowLights returns the first visible shadow-casting directional, point and spot lights in b, matching slot 0 of each LightRig slice. Point and spot lights are faded by their distance from the active 3D camera (or the world origin), and one whose shadow has faded out is not a caster.
 func (b *Built) ShadowLights() (dir *render3d.DirectionalLight, point *render3d.PointLight, spot *render3d.SpotLight) {
-	dir, point, spot, _ = b.shadowLights()
+	dir, point, spot, _ = b.shadowLights(b.activeCameraPos())
 	return dir, point, spot
 }
 
@@ -494,8 +562,8 @@ type shadowLightSettings struct {
 	dir, point, spot sceneformat.ShadowSettings
 }
 
-// shadowLights is Built.ShadowLights that also returns the picked lights' shadow settings.
-func (b *Built) shadowLights() (dir *render3d.DirectionalLight, point *render3d.PointLight, spot *render3d.SpotLight, settings shadowLightSettings) {
+// shadowLights is Built.ShadowLights fading point and spot lights by their distance from cameraPos that also returns the picked lights' shadow settings. A point or spot light whose shadow fade factor is 0 is not a caster, so the slot passes to the next visible caster of that kind.
+func (b *Built) shadowLights(cameraPos math3d.Vec3) (dir *render3d.DirectionalLight, point *render3d.PointLight, spot *render3d.SpotLight, settings shadowLightSettings) {
 	if b == nil {
 		return nil, nil, nil, settings
 	}
@@ -510,6 +578,11 @@ func (b *Built) shadowLights() (dir *render3d.DirectionalLight, point *render3d.
 		}
 		col := parseCSSLinearRGB(l.Doc.EffectiveColor())
 		intensity := l.Doc.EffectiveIntensity()
+		lightFade, shadowFade := localLightFade(l, wt.Pos, cameraPos)
+		if shadowFade <= 0 {
+			continue
+		}
+		intensity *= lightFade
 		switch l.Doc.Kind {
 		case sceneformat.LightDirectional:
 			if dir == nil {

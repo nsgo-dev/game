@@ -126,6 +126,7 @@ func TestSceneV4ValidationErrors(t *testing.T) {
 		{"bad_light_color", "version: 4\nlayers:\n  - name: a\n    objects:\n      - id: l\n        light:\n          kind: point\n          color: nope\n", "light color"},
 		{"neg_light_intensity", "version: 4\nlayers:\n  - name: a\n    objects:\n      - id: l\n        light:\n          kind: point\n          intensity: -1\n", "intensity"},
 		{"dir_light_range", "version: 4\nlayers:\n  - name: a\n    objects:\n      - id: l\n        light:\n          kind: directional\n          range: 5\n", "directional light cannot set range"},
+		{"dir_light_fade", "version: 4\nlayers:\n  - name: a\n    objects:\n      - id: l\n        light:\n          kind: directional\n          fade:\n            shadow: 5\n", "directional light cannot set fade"},
 		{"point_light_inner_cone", "version: 4\nlayers:\n  - name: a\n    objects:\n      - id: l\n        light:\n          kind: point\n          innerCone: 10\n", "point light cannot set innerCone"},
 		{"point_light_outer_cone", "version: 4\nlayers:\n  - name: a\n    objects:\n      - id: l\n        light:\n          kind: point\n          outerCone: 30\n", "point light cannot set outerCone"},
 		{"spot_inner_ge_outer", "version: 4\nlayers:\n  - name: a\n    objects:\n      - id: l\n        light:\n          kind: spot\n          innerCone: 45\n          outerCone: 45\n", "innerCone"},
@@ -166,6 +167,20 @@ func TestSceneV4ValidationErrors(t *testing.T) {
 	nan := float32(math.NaN())
 	if err := sceneformat.Validate(&sceneformat.SceneDoc{Version: 4, Environment: &sceneformat.EnvironmentDoc{Exposure: &nan}}); err == nil {
 		t.Fatal("Validate accepted NaN exposure")
+	}
+}
+
+func TestSceneV4DirectionalLightFadeFieldPath(t *testing.T) {
+	_, err := sceneformat.Parse([]byte("version: 4\nlayers:\n  - name: a\n    objects:\n      - id: sun\n        light:\n          kind: directional\n          fade: {begin: 8, length: 4}\n"))
+	var fe *sceneformat.FieldError
+	if !errors.As(err, &fe) {
+		t.Fatalf("Parse = %v, want a *FieldError", err)
+	}
+	if n := len(fe.Path); n < 2 || fe.Path[n-2] != "light" || fe.Path[n-1] != "fade" {
+		t.Fatalf("FieldError.Path = %q, want it to end in light.fade", fe.Path)
+	}
+	if _, err := sceneformat.Parse([]byte("version: 4\nlayers:\n  - name: a\n    objects:\n      - id: lamp\n        light:\n          kind: point\n          fade: {begin: 8, length: 4, shadow: 5}\n")); err != nil {
+		t.Fatalf("Parse point light fade: %v", err)
 	}
 }
 

@@ -44,7 +44,7 @@ type ShadowSettings struct {
 	MaxDistance float32 `yaml:"maxDistance,omitempty" schema:"minimum=0"`
 }
 
-// FadeSettings controls distance-based light and shadow fading (LightDoc.Fade). The scene format records it for the renderer, which does not read it yet.
+// FadeSettings controls distance-based light and shadow fading (LightDoc.Fade) for point and spot lights.
 type FadeSettings struct {
 	// Begin is the distance from the camera at which the light starts to fade; must be finite and non-negative.
 	Begin float32 `yaml:"begin,omitempty" schema:"minimum=0"`
@@ -79,7 +79,7 @@ type LightDoc struct {
 
 	// Shadow contains optional bias, opacity, softness, cascade and distance settings (ShadowSettings says which ones the renderer reads).
 	Shadow ShadowSettings `yaml:"shadow,omitempty"`
-	// Fade contains optional light and shadow distance fade settings, recorded for the renderer, which does not read them yet.
+	// Fade contains optional light and shadow distance fade settings for point and spot lights; a directional light must leave it zero.
 	Fade FadeSettings `yaml:"fade,omitempty"`
 	// Projector is the slash-separated path from the project root to a cookie texture the light projects, recorded for the renderer, which does not read it yet.
 	Projector string `yaml:"projector,omitempty"`
@@ -1027,6 +1027,9 @@ func validateLight(version int, p []string, where string, l *LightDoc) error {
 	}
 	if l.Kind == LightDirectional && l.Range != 0 {
 		return fieldErr(at(lp, "range"), "sceneformat: %s directional light cannot set range", where)
+	}
+	if l.Kind == LightDirectional && (l.Fade.Begin != 0 || l.Fade.Length != 0 || l.Fade.Shadow != 0) {
+		return fieldErr(at(lp, "fade"), "sceneformat: %s directional light cannot set fade", where)
 	}
 	if !isFinite(l.InnerCone) || l.InnerCone < 0 || l.InnerCone > 90 {
 		return fieldErr(at(lp, "innerCone"), "sceneformat: %s light innerCone %v must be finite and in [0, 90]", where, l.InnerCone)

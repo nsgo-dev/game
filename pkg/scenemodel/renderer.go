@@ -1940,7 +1940,7 @@ func (r *Renderer) Prepare(cam *scene3d.Camera, lights render3d.LightRig) (rende
 	return r.prepare(cam, lights, nil, false, true)
 }
 
-// PrepareScene prepares the frame using the built scene's own 3D lights (Built.SceneLights, lighting unshadowed point and spot lights through render3d.ClusteredLightSystem), shadow-casting lights (Built.ShadowLights) and environment (sky, IBL, fog, tone mapping, exposure). Call RecordShadows before the main render pass when any light casts shadows, then DrawSky and Draw inside the pass.
+// PrepareScene prepares the frame using the built scene's own 3D lights (Built.SceneLights with point and spot light fade measured from cam.Pos, lighting unshadowed point and spot lights through render3d.ClusteredLightSystem), shadow-casting lights (Built.ShadowLights) and environment (sky, IBL, fog, tone mapping, exposure). Call RecordShadows before the main render pass when any light casts shadows, then DrawSky and Draw inside the pass.
 func (r *Renderer) PrepareScene(cam *scene3d.Camera) (render3d.RenderStats, error) {
 	return r.prepareScene(cam, true)
 }
@@ -1974,8 +1974,11 @@ func (r *Renderer) prepareScene(cam *scene3d.Camera, writeGPU bool) (render3d.Re
 	if r == nil || r.built == nil {
 		return render3d.RenderStats{}, errors.New("scenemodel: PrepareScene on a nil renderer")
 	}
+	if cam == nil {
+		return render3d.RenderStats{}, errors.New("scenemodel: Prepare needs a renderer and a camera")
+	}
 	skipStaticForDynamic := r.built.HasLightmaps() && r.built.HasBakedLightProbeGrid() && !r.opts.DisableProbes
-	rig, local, err := r.built.appendSceneLightsFiltered(r.clusterLights[:0], &r.lightScratch, skipStaticForDynamic)
+	rig, local, err := r.built.appendSceneLightsFiltered(r.clusterLights[:0], &r.lightScratch, skipStaticForDynamic, cam.Pos)
 	r.clusterLights = local
 	if err != nil {
 		return render3d.RenderStats{}, fmt.Errorf("scenemodel: lights: %w", err)
@@ -2017,7 +2020,7 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 	r.dirShadowExtent = 0
 	r.dirShadowMask, r.ptShadowMask, r.spotShadowMask = 0, 0, 0
 	if useSceneShadows && r.shading != ShadingUnlit {
-		dirL, ptL, spotL, shadowSettings := r.built.shadowLights()
+		dirL, ptL, spotL, shadowSettings := r.built.shadowLights(cam.Pos)
 		if dirL != nil && r.dirShadow != nil {
 			if bounds, padding, ok := r.dirShadowRegion(cam.Pos, shadowSettings.dir.MaxDistance); ok {
 				cfg := render3d.DefaultDirectionalShadowConfig()
