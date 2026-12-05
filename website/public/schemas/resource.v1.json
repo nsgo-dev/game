@@ -159,6 +159,30 @@
               "$ref": "#/definitions/ToonSettings"
             }
           ]
+        },
+        "rim": {
+          "description": "Rim adds a PBR rim light; validated but not drawn yet.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/RimSettings"
+            }
+          ]
+        },
+        "backlight": {
+          "description": "Backlight lights thin surfaces from behind; validated but not drawn yet.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/BacklightSettings"
+            }
+          ]
+        },
+        "anisotropy": {
+          "description": "Anisotropy stretches specular highlights along a surface direction; validated but not drawn yet.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AnisotropySettings"
+            }
+          ]
         }
       },
       "required": [
@@ -184,6 +208,42 @@
           },
           "additionalProperties": false
         },
+        "AnisotropySettings": {
+          "description": "AnisotropySettings controls anisotropic highlights.",
+          "type": "object",
+          "properties": {
+            "strength": {
+              "description": "Strength stretches highlights along the tangent (positive) or bitangent (negative), from -1 to 1.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "rotation": {
+              "description": "Rotation turns the tangent direction in the surface plane, in radians.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
+        "BacklightSettings": {
+          "description": "BacklightSettings controls thin-surface backlighting.",
+          "type": "object",
+          "properties": {
+            "color": {
+              "description": "Color is the CSS color of light passing through the surface from behind.",
+              "type": "string"
+            },
+            "strength": {
+              "description": "Strength scales Color, 0 or more; nil is 1.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
         "DepthSettings": {
           "description": "DepthSettings controls depth testing and writes.",
           "type": "object",
@@ -195,6 +255,25 @@
             "test": {
               "description": "Test turns depth testing on or off; nil is on.",
               "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "RimSettings": {
+          "description": "RimSettings controls the PBR rim light.",
+          "type": "object",
+          "properties": {
+            "amount": {
+              "description": "Amount is the rim light amount from 0 to 1.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "tint": {
+              "description": "Tint mixes the rim color from white (0) to the base color (1).",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
             }
           },
           "additionalProperties": false
@@ -3967,6 +4046,42 @@
       },
       "additionalProperties": false
     },
+    "AnisotropySettings": {
+      "description": "AnisotropySettings controls anisotropic highlights.",
+      "type": "object",
+      "properties": {
+        "strength": {
+          "description": "Strength stretches highlights along the tangent (positive) or bitangent (negative), from -1 to 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rotation": {
+          "description": "Rotation turns the tangent direction in the surface plane, in radians.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "BacklightSettings": {
+      "description": "BacklightSettings controls thin-surface backlighting.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "Color is the CSS color of light passing through the surface from behind.",
+          "type": "string"
+        },
+        "strength": {
+          "description": "Strength scales Color, 0 or more; nil is 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
     "BandFilterEffect": {
       "description": "BandFilterEffect is a band-pass or notch filter around Hz.",
       "type": "object",
@@ -4675,6 +4790,25 @@
         "wet": {
           "description": "RoomSize, Damping and Wet are each from 0 to 1.",
           "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "RimSettings": {
+      "description": "RimSettings controls the PBR rim light.",
+      "type": "object",
+      "properties": {
+        "amount": {
+          "description": "Amount is the rim light amount from 0 to 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "tint": {
+          "description": "Tint mixes the rim color from white (0) to the base color (1).",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
         }
       },
       "additionalProperties": false

@@ -75,6 +75,30 @@ type ToonSettings struct {
 	Rim float32 `yaml:"rim,omitempty"`
 }
 
+// RimSettings controls the PBR rim light.
+type RimSettings struct {
+	// Amount is the rim light amount from 0 to 1.
+	Amount float32 `yaml:"amount,omitempty"`
+	// Tint mixes the rim color from white (0) to the base color (1).
+	Tint float32 `yaml:"tint,omitempty"`
+}
+
+// BacklightSettings controls thin-surface backlighting.
+type BacklightSettings struct {
+	// Color is the CSS color of light passing through the surface from behind.
+	Color string `yaml:"color,omitempty"`
+	// Strength scales Color, 0 or more; nil is 1.
+	Strength *float32 `yaml:"strength,omitempty"`
+}
+
+// AnisotropySettings controls anisotropic highlights.
+type AnisotropySettings struct {
+	// Strength stretches highlights along the tangent (positive) or bitangent (negative), from -1 to 1.
+	Strength float32 `yaml:"strength,omitempty"`
+	// Rotation turns the tangent direction in the surface plane, in radians.
+	Rotation float32 `yaml:"rotation,omitempty"`
+}
+
 // Material describes how a surface draws: its color and texture, how opaque it is and how it blends with what is beneath. 2D sprites use Opacity and Blend; 3D renderers also read the PBR fields.
 type Material struct {
 	Header `yaml:",inline"`
@@ -130,6 +154,12 @@ type Material struct {
 	Shading string `yaml:"shading,omitempty"`
 	// Toon holds the toon shading controls.
 	Toon ToonSettings `yaml:"toon,omitempty"`
+	// Rim adds a PBR rim light; validated but not drawn yet.
+	Rim RimSettings `yaml:"rim,omitempty"`
+	// Backlight lights thin surfaces from behind; validated but not drawn yet.
+	Backlight BacklightSettings `yaml:"backlight,omitempty"`
+	// Anisotropy stretches specular highlights along a surface direction; validated but not drawn yet.
+	Anisotropy AnisotropySettings `yaml:"anisotropy,omitempty"`
 }
 
 var blendModes = map[string]core.CompositeOp{
@@ -192,7 +222,7 @@ func (m *Material) Validate() error {
 		}{
 			{"texture", m.Texture != ""}, {"metallic", m.Metallic != 0}, {"roughness", m.Roughness != nil}, {"emissive", m.Emissive != ""}, {"unlit", m.Unlit},
 			{"normalMap", m.NormalMap != nil}, {"ormMap", m.ORMMap != ""}, {"metallicMap", m.MetallicMap != ""}, {"roughnessMap", m.RoughnessMap != ""}, {"emissiveMap", m.EmissiveMap != nil},
-			{"vertexColors", m.VertexColors}, {"shading", m.Shading != ""}, {"toon", m.Toon != ToonSettings{}},
+			{"vertexColors", m.VertexColors}, {"shading", m.Shading != ""}, {"toon", m.Toon != ToonSettings{}}, {"rim", m.Rim != RimSettings{}}, {"backlight", m.Backlight != BacklightSettings{}}, {"anisotropy", m.Anisotropy != AnisotropySettings{}},
 		} {
 			if f.set {
 				return loaderr.Errorf(f.name, "remove "+f.name+" or shader: a shader material passes its values through params", "resource: material shader cannot be combined with the built-in field %s", f.name)
@@ -275,6 +305,28 @@ func (m *Material) Validate() error {
 	}
 	if err := checkUnit("toon.rim", "material toon rim", m.Toon.Rim); err != nil {
 		return err
+	}
+	if err := checkUnit("rim.amount", "material rim amount", m.Rim.Amount); err != nil {
+		return err
+	}
+	if err := checkUnit("rim.tint", "material rim tint", m.Rim.Tint); err != nil {
+		return err
+	}
+	if m.Backlight.Color != "" {
+		if _, err := core.ParseColor(m.Backlight.Color); err != nil {
+			return loaderr.Errorf("backlight.color", "set backlight.color to a valid CSS color", "resource: material backlight color: %w", err)
+		}
+	}
+	if m.Backlight.Strength != nil {
+		if err := checkNonNegative("backlight.strength", "material backlight strength", *m.Backlight.Strength); err != nil {
+			return err
+		}
+	}
+	if m.Anisotropy.Strength < -1 || m.Anisotropy.Strength > 1 || !isFinite(m.Anisotropy.Strength) {
+		return loaderr.Errorf("anisotropy.strength", "set anisotropy strength from -1 to 1", "resource: material anisotropy strength is out of range")
+	}
+	if !isFinite(m.Anisotropy.Rotation) {
+		return loaderr.Errorf("anisotropy.rotation", "set anisotropy rotation to a finite number", "resource: material anisotropy rotation is not finite")
 	}
 	for i, v := range append(m.UV.Scale[:], m.UV.Offset[:]...) {
 		if !isFinite(v) {

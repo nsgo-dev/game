@@ -410,3 +410,55 @@ func TestLocalMaterialHotReloadMergesShaderParamsKeyByKey(t *testing.T) {
 		t.Errorf("old key still present after reload removed it: %v", got)
 	}
 }
+
+func TestLocalMaterialHotReloadMergesFeatureSettings(t *testing.T) {
+	v1 := "type: material\nversion: 1\nbaseColor: '#7a1f3d'\nrim:\n  amount: 0.2\n  tint: 0.1\nbacklight:\n  color: '#b8ff66'\n  strength: 1\nanisotropy:\n  strength: 0.5\n"
+	// v2 changes only the feature settings, so a sync that ignored them would drop the reload.
+	v2 := "type: material\nversion: 1\nbaseColor: '#7a1f3d'\nrim:\n  amount: 0.8\n  tint: 0.3\nbacklight:\n  color: '#ff9966'\n  strength: 2\nanisotropy:\n  strength: 0.9\n  rotation: 1.5\n"
+
+	lib := resource.NewLibrary(fstest.MapFS{
+		"materials/velvet.material.yaml": &fstest.MapFile{Data: []byte(v1)},
+	})
+	resolver := materialResolver{AtlasMap: caveResolver, Library: lib}
+	doc := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Name:    "FeatureScene",
+		Layers: []sceneformat.LayerDoc{{
+			Name: "actors",
+			Objects: []sceneformat.ObjectDoc{{
+				ID:            "cloth",
+				Material:      "materials/velvet.material.yaml",
+				LocalMaterial: true,
+			}},
+		}},
+	}
+	built, err := sceneformat.Build(doc, resolver)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	cloth := built.Object("cloth")
+	shared, err := lib.Material("materials/velvet.material.yaml")
+	if err != nil {
+		t.Fatalf("lib.Material: %v", err)
+	}
+	if cloth.Material.Backlight.Strength == shared.Backlight.Strength {
+		t.Fatal("local material shares Backlight.Strength with the library material")
+	}
+	cloth.Material.Rim.Tint = 0.7
+
+	if loaded, err := lib.Reload("materials/velvet.material.yaml", []byte(v2)); !loaded || err != nil {
+		t.Fatalf("Reload: %v, %v", loaded, err)
+	}
+	built.SyncMaterials()
+
+	m := cloth.Material
+	if !near(m.Rim.Amount, 0.8) || !near(m.Rim.Tint, 0.7) {
+		t.Errorf("rim = %+v, want amount 0.8 from the reload and the local tint 0.7", m.Rim)
+	}
+	if m.Backlight.Color != "#ff9966" || m.Backlight.Strength == nil || !near(*m.Backlight.Strength, 2) {
+		t.Errorf("backlight = %q %v, want #ff9966 2", m.Backlight.Color, m.Backlight.Strength)
+	}
+	if !near(m.Anisotropy.Strength, 0.9) || !near(m.Anisotropy.Rotation, 1.5) {
+		t.Errorf("anisotropy = %+v, want strength 0.9 rotation 1.5", m.Anisotropy)
+	}
+}
