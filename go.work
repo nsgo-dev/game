@@ -38,6 +38,7 @@ use (
 	./template/roguelike2d
 	./template/rpg2d
 	./template/rts2d
+	./template/shell2d
 	./template/shmup2d
 	./template/survivors2d
 	./template/towerdefense2d

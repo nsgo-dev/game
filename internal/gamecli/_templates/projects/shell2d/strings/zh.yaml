@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
+version: 1
+locale: zh
+strings:
+  app.title: 彗星捕手
+  nav.back: 返回
+  home.play: 开始
+  home.continue: 继续
+  home.settings: 设置
+  home.stats: 统计
+  home.credits: 制作人员
+  game.title: 游戏
+  game.score: '得分 {score}'
+  game.time: '{time}'
+  game.over.title: 本局结束
+  game.over.detail: '你在 {time} 内接住了 {score} 颗星。'
+  game.again: 再来一局
+  game.home: 主页
+  game.settings: 设置
+  game.arena: 场地
+  caption.star: '[叮] 接住星星'
+  caption.crash: '[撞击] 被彗星击中'
+  settings.title: 设置
+  settings.tabs: 设置分类
+  tab.audio: 音频
+  tab.language: 语言
+  tab.controls: 操作
+  tab.accessibility: 辅助功能
+  audio.master: 主音量
+  audio.music: 音乐
+  audio.effects: 音效
+  audio.mute: 静音
+  language.system: 跟随系统
+  controls.keyboard: 键盘
+  controls.controller: 手柄
+  controls.listenKey: 请按键
+  controls.listenButton: 请按手柄按钮
+  controls.unbound: 未设置
+  controls.reset: 恢复默认操作
+  controls.bind: '{action}，{device}：{binding}'
+  action.left: 向左移动
+  action.right: 向右移动
+  action.back: 离开游戏
+  action.settings: 打开设置
+  a11y.reduceMotion: 减少动态效果
+  a11y.highContrast: 高对比度
+  a11y.captions: 字幕
+  stats.title: 统计
+  stats.best: 最高分
+  stats.runs: 已玩局数
+  stats.time: 总游玩时间
+  credits.title: 制作人员
+  save.failed: 无法在此设备上保存进度。

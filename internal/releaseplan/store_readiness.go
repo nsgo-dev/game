@@ -53,6 +53,7 @@ var defaultTemplateTitles = map[string]bool{
 	"relay yard":       true,
 	"hollowbrook":      true,
 	"thistle acre":     true,
+	"comet catch":      true,
 	"my game":          true,
 	"untitled game":    true,
 }

@@ -106,6 +106,7 @@ var projectTemplates = []projectTemplate{
 	newProjectTemplate("roguelike2d", templateModuleRoot+"/roguelike2d"),
 	newProjectTemplate("rpg2d", templateModuleRoot+"/rpg2d"),
 	newProjectTemplate("rts2d", templateModuleRoot+"/rts2d"),
+	newProjectTemplate("shell2d", templateModuleRoot+"/shell2d"),
 	newProjectTemplate("shmup2d", templateModuleRoot+"/shmup2d"),
 	newProjectTemplate("survivors2d", templateModuleRoot+"/survivors2d"),
 	newProjectTemplate("towerdefense2d", templateModuleRoot+"/towerdefense2d"),

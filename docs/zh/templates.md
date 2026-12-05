@@ -31,6 +31,7 @@
 | `roguelike2d` | 一个回合制 roguelike（[指南](template-roguelike2d.md)）：五层由本局种子生成的 BSP 房间与洞穴、撞击即攻击的战斗、带保底的加权掉落、带装备与限时药剂的属性、按回合冷却的饮药与横扫两个技能、永久死亡和本局总结，可用键盘、手柄或触屏游玩。启动时会提示各槽位的[存档恢复](template-roguelike2d.md#恢复存档)结果。 | `github.com/nsgo-dev/game/template/roguelike2d` |
 | `rpg2d` | 一个俯视角 RPG：可以行走的小镇和草地、带分支对话的人物、带装备的物品栏、一个任务、回合制战斗和三个存档槽。[指南](template-rpg2d.md)。 | `github.com/nsgo-dev/game/template/rpg2d` |
 | `rts2d` | 一场 2D 即时战略遭遇战：采集水晶、建造兵营、训练三种单位并摧毁电脑对手的总部，带战争迷雾、框选、编队以及键盘、手柄和触屏操作（[指南](template-rts2d.md)）。 | `github.com/nsgo-dev/game/template/rts2d` |
+| `shell2d` | [彗星捕手](template-shell2d.md)：一个把游戏作为其中一页的普通 NSGo 应用：主页、设置、统计和制作人员页面由 NSGo 的 `ui` 控件组成，放在 `base.Nav` 栈上；躲避与收集的街机小游戏是其中一个路由，被其他页面覆盖时暂停循环和混音器，未完成的一局保留给“继续”，并读取设置页写入的设置。可用触屏、鼠标、键盘和手柄游玩。 | `github.com/nsgo-dev/game/template/shell2d` |
 | `shmup2d` | 一个纵向卷轴射击游戏：YAML 写的敌机波次和关卡、弹幕、强化道具、炸弹、三个阶段的 Boss、残机和分数，可用键盘、鼠标、手柄或触屏操作（[指南](template-shmup2d.md)）。 | `github.com/nsgo-dev/game/template/shmup2d` |
 | `survivors2d` | 一个割草生存游戏：十分钟的一关、不断壮大的敌群、自动攻击的武器、经验宝石、可进化的升级三选一、精英宝箱和最终 Boss，可用键盘、手柄或触屏摇杆操作（[指南](template-survivors2d.md)）。 | `github.com/nsgo-dev/game/template/survivors2d` |
 | `towerdefense2d` | 一个 2D 塔防游戏：在敌人沿着行进的道路旁建造可升级的防御塔，波次写在 YAML 里，有金钱和生命，可用键盘、手柄或触摸操作；[塔防模板](template-towerdefense2d.md)介绍了它。 | `github.com/nsgo-dev/game/template/towerdefense2d` |

@@ -10,9 +10,9 @@ import cover11 from "../../../template/platformer2d/template/store/media/gallery
 import cover15 from "../../../template/roguelike2d/template/store/media/gallery-1280x720.png"
 import cover16 from "../../../template/rpg2d/template/store/media/gallery-1280x720.png"
 import cover17 from "../../../template/rts2d/template/store/media/gallery-1280x720.png"
-import cover18 from "../../../template/shmup2d/template/store/media/gallery-720x1280.png"
-import cover20 from "../../../template/tap2d/template/store/media/gallery-720x1280.png"
-import cover21 from "../../../template/towerdefense2d/template/store/media/gallery-1280x720.png"
+import cover19 from "../../../template/shmup2d/template/store/media/gallery-720x1280.png"
+import cover21 from "../../../template/tap2d/template/store/media/gallery-720x1280.png"
+import cover22 from "../../../template/towerdefense2d/template/store/media/gallery-1280x720.png"
 
 export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
   {
@@ -617,6 +617,39 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     license: "Apache-2.0",
   },
   {
+    id: "template-shell2d",
+    title: {
+      en: "Comet Catch",
+      zh: "彗星捕手",
+      "zh-tw": "彗星捕手",
+      ja: "Comet Catch",
+      ko: "Comet Catch",
+      es: "Comet Catch",
+      fr: "Comet Catch",
+      de: "Comet Catch",
+      pt: "Comet Catch",
+      ru: "Comet Catch",
+    },
+    description: {
+      en: "An NSGo app shell around a game: home, settings, stats and credits pages, and an arcade game as one route that pauses under them and resumes",
+      zh: "包裹游戏的 NSGo 应用外壳：主页、设置、统计与制作人员页面，街机小游戏作为其中一个路由，被覆盖时暂停、返回时继续",
+      "zh-tw": "包裹遊戲的 NSGo 應用外殼：主頁、設定、統計與製作人員頁面，街機小遊戲作為其中一個路由，被覆蓋時暫停、返回時繼續",
+      ja: "An NSGo app shell around a game: home, settings, stats and credits pages, and an arcade game as one route that pauses under them and resumes",
+      ko: "An NSGo app shell around a game: home, settings, stats and credits pages, and an arcade game as one route that pauses under them and resumes",
+      es: "An NSGo app shell around a game: home, settings, stats and credits pages, and an arcade game as one route that pauses under them and resumes",
+      fr: "An NSGo app shell around a game: home, settings, stats and credits pages, and an arcade game as one route that pauses under them and resumes",
+      de: "An NSGo app shell around a game: home, settings, stats and credits pages, and an arcade game as one route that pauses under them and resumes",
+      pt: "An NSGo app shell around a game: home, settings, stats and credits pages, and an arcade game as one route that pauses under them and resumes",
+      ru: "An NSGo app shell around a game: home, settings, stats and credits pages, and an arcade game as one route that pauses under them and resumes",
+    },
+    author: "NSGo",
+    kind: "template",
+    tags: ["App Shell", "Navigation", "Settings", "Arcade", "Portrait"],
+    targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
+    sourceUrl: repoTreeUrl("template/shell2d/template"),
+    license: "Apache-2.0",
+  },
+  {
     id: "template-shmup2d",
     title: {
       en: "Shooter",
@@ -647,7 +680,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Shooter", "Portrait"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/shmup2d/template"),
-    cover: cover18,
+    cover: cover19,
     license: "Apache-2.0",
   },
   {
@@ -714,7 +747,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Arcade", "Endless", "One-Touch", "Portrait"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/tap2d/template"),
-    cover: cover20,
+    cover: cover21,
     license: "Apache-2.0",
   },
   {
@@ -748,7 +781,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Tower Defense"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/towerdefense2d/template"),
-    cover: cover21,
+    cover: cover22,
     license: "Apache-2.0",
   },
   {

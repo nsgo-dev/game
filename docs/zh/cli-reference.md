@@ -317,7 +317,7 @@ go tool game new [flags] <dir>
 | `-list` |  | list the templates, each with a line describing it, instead of creating a project |
 | `-module string` |  | the module path in go.mod (default: the name in lower case with its words joined by -) |
 | `-name string` |  | the game's display name in game.yaml and nsgo.yaml: letters, digits, spaces, - and \_ (default: the directory's name) |
-| `-template string` | `starter` | the template to start from: starter, action3d, cards2d, coop2d, farm2d, fighting2d, fps3d, idle, match3, merge2d, tap2d, physics2d, platformer2d, puzzle2d, racing3d, rhythm, roguelike2d, rpg2d, rts2d, shmup2d, survivors2d, towerdefense2d, visualnovel; -list describes each |
+| `-template string` | `starter` | the template to start from: starter, action3d, cards2d, coop2d, farm2d, fighting2d, fps3d, idle, match3, merge2d, tap2d, physics2d, platformer2d, puzzle2d, racing3d, rhythm, roguelike2d, rpg2d, rts2d, shell2d, shmup2d, survivors2d, towerdefense2d, visualnovel; -list describes each |
 | `-version string` |  | the version of github.com/nsgo-dev/game to require, such as v0.4.0, a commit or latest (default: this command's own version, or main for a development build) |
 
 ## game project

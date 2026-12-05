@@ -1,0 +1,18 @@
+version: 1
+arena:
+  width: 360
+  height: 540
+ship:
+  line: 500
+  speed: 240
+  radius: 14
+spawn:
+  interval: 0.7
+  minInterval: 0.3
+  intervalRamp: 0.008
+  starChance: 0.45
+  fallSpeed: 130
+  fallRamp: 3
+  radius: 12
+score:
+  star: 1

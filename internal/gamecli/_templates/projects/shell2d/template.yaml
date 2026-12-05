@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/template.v1.json
+version: 1
+id: shell2d
+title:
+  en: Comet Catch
+  zh: 彗星捕手
+summary:
+  en: 'An NSGo app shell around a game: home, settings, stats and credits pages, and an arcade game as one route that pauses under them and resumes'
+  zh: 包裹游戏的 NSGo 应用外壳：主页、设置、统计与制作人员页面，街机小游戏作为其中一个路由，被覆盖时暂停、返回时继续
+genre: arcade
+dimension: 2d
+orientation: portrait
+players:
+  min: 1
+  max: 1
+  local: true
+inputs: [keyboard, gamepad, touch, mouse]
+platforms: [desktop, web, mobile]
+controls:
+  en: Arrow keys or A and D, the D-pad or left stick, or tap where the ship should go; O or Start opens Settings and Escape, Backspace or East goes back.
+  zh: 方向键或 A、D 键，手柄十字键或左摇杆，或轻触飞船要去的位置；O 键或 Start 键打开设置，Esc、退格键或手柄东键返回。
+tags: [app-shell, navigation, settings, arcade]

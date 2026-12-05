@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
+version: 1
+locale: en
+strings:
+  app.title: Comet Catch
+  nav.back: Back
+  home.play: Play
+  home.continue: Continue
+  home.settings: Settings
+  home.stats: Stats
+  home.credits: Credits
+  game.title: Play
+  game.score: 'Score {score}'
+  game.time: '{time}'
+  game.over.title: Run over
+  game.over.detail: 'You caught {score} stars in {time}.'
+  game.again: Play again
+  game.home: Home
+  game.settings: Settings
+  game.arena: Arena
+  caption.star: '[chime] Star caught'
+  caption.crash: '[crash] Comet hit'
+  settings.title: Settings
+  settings.tabs: Settings sections
+  tab.audio: Audio
+  tab.language: Language
+  tab.controls: Controls
+  tab.accessibility: Accessibility
+  audio.master: Master volume
+  audio.music: Music
+  audio.effects: Sound effects
+  audio.mute: Mute
+  language.system: System language
+  controls.keyboard: Keyboard
+  controls.controller: Controller
+  controls.listenKey: Press a key
+  controls.listenButton: Press a button
+  controls.unbound: Not set
+  controls.reset: Reset controls
+  controls.bind: '{action}, {device}: {binding}'
+  action.left: Move left
+  action.right: Move right
+  action.back: Leave the game
+  action.settings: Open settings
+  a11y.reduceMotion: Reduce motion
+  a11y.highContrast: High contrast
+  a11y.captions: Captions
+  stats.title: Stats
+  stats.best: Best score
+  stats.runs: Runs played
+  stats.time: Total play time
+  credits.title: Credits
+  save.failed: Progress could not be saved on this device.
