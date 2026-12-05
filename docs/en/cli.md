@@ -934,3 +934,9 @@ go tool game render -size 1920x1080 -camera overview -shading unlit -out build/l
 ```
 
 The scene must include an active 3D camera, or pass `-camera` with its object ID. `-size` defaults to `1280x720`, `-shading` to `lit`, and `-msaa` accepts `1` or `4` samples.
+
+`-renderer pathtrace` renders the same camera with the experimental offline path tracer instead of the rasterizer (see [Path-traced camera renders](render3d.md#path-traced-camera-renders)): `-spp` sets the samples per pixel (default `64`), `-bounces` the indirect diffuse bounces (default `3`, `0` for direct light only) and `-seed` the random seed (default `1`); the same seed always writes the same image. `-msaa` and `-shading` do not apply to it, and `-spp`, `-bounces` and `-seed` need it; setting one where it does not apply exits with 2. `-renderer raster` is the default.
+
+```sh
+go tool game render -renderer pathtrace -spp 16 -seed 3 -out build/level-pt.png scenes/level.scene.yaml
+```
