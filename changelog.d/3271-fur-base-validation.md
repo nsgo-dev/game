@@ -1,0 +1,1 @@
+- scenemodel: reject malformed fur base meshes and excessive strand counts before generation.

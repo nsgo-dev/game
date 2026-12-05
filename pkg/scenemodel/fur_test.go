@@ -38,3 +38,19 @@ func TestGenerateFurMeshRejectsInvalid(t *testing.T) {
 		t.Fatal("expected invalid base error")
 	}
 }
+
+func TestGenerateFurMeshRejectsMalformedBase(t *testing.T) {
+	base := render3d.Mesh{Positions: []math3d.Vec3{{X: 0, Y: 0, Z: 0}}, Indices: []uint32{0, 1, 0}}
+	_, err := GenerateFurMesh(base, sceneformat.FurDoc{Version: 2, Count: 1, Length: 1, Segments: 1})
+	if err == nil {
+		t.Fatal("expected out-of-range base index error")
+	}
+}
+
+func TestGenerateFurMeshRejectsExcessiveCount(t *testing.T) {
+	base := render3d.Mesh{Positions: []math3d.Vec3{{X: 0, Y: 0, Z: 0}}}
+	_, err := GenerateFurMesh(base, sceneformat.FurDoc{Version: 2, Count: 200001, Length: 1, Segments: 1})
+	if err == nil {
+		t.Fatal("expected excessive count error")
+	}
+}
