@@ -594,15 +594,19 @@ func orbitBasis(yaw, pitch float32) (right, up math3d.Vec3) {
 // FPSController implements a first-person camera controller with yaw/pitch
 // orientation, clamped pitch, and local forward/right/up movement.
 type FPSController struct {
-	Pos        math3d.Vec3
-	Yaw        float32 // Radians around +Y (0 faces -Z)
-	Pitch      float32 // Radians around local +X (positive looks up)
-	MinPitch   float32 // Defaults to -89° when MinPitch == MaxPitch == 0
-	MaxPitch   float32 // Defaults to +89° when MinPitch == MaxPitch == 0
-	MoveSpeed  float32 // Speed multiplier in units/second (defaults to 1 when <= 0)
-	Grounded   bool    // When true, forward/right move on the horizontal XZ plane and up moves along +Y
-	CameraBob  float32 // Player-controlled bob strength, normalized to [0, 1].
-	CameraSway float32 // Player-controlled sway strength, normalized to [0, 1].
+	Pos       math3d.Vec3
+	Yaw       float32 // Radians around +Y (0 faces -Z)
+	Pitch     float32 // Radians around local +X (positive looks up)
+	MinPitch  float32 // Defaults to -89° when MinPitch == MaxPitch == 0
+	MaxPitch  float32 // Defaults to +89° when MinPitch == MaxPitch == 0
+	MoveSpeed float32 // Speed multiplier in units/second (defaults to 1 when <= 0)
+	Grounded  bool    // When true, forward/right move on the horizontal XZ plane and up moves along +Y
+	// MaxLookDelta, when positive, drops any single Look call whose |deltaYaw|
+	// or |deltaPitch| exceeds it (in radians), guarding against pointer-warp or
+	// window-focus-switch spikes. Zero disables the guard.
+	MaxLookDelta float32
+	CameraBob    float32 // Player-controlled bob strength, normalized to [0, 1].
+	CameraSway   float32 // Player-controlled sway strength, normalized to [0, 1].
 }
 
 // ApplyCameraSettings stores the player's validated camera bob and sway strengths for the game's head-bob and sway code to scale its motion by; the controller itself does not bob or sway.
@@ -625,9 +629,39 @@ func NewFPSController(pos math3d.Vec3) *FPSController {
 	}
 }
 
+// NewFlyController creates an ungrounded [FPSController] positioned at pos
+// looking toward target, with [FPSController.MaxLookDelta] set to 0.6 radians
+// to ignore bogus pointer spikes across window focus changes.
+func NewFlyController(pos, target math3d.Vec3) *FPSController {
+	c := NewFPSController(pos)
+	c.MaxLookDelta = 0.6
+	c.LookAt(target)
+	return c
+}
+
+// LookAt sets Yaw and Pitch so the controller faces target from Pos, clamping
+// Pitch to [MinPitch, MaxPitch]. Degenerate targets equal to Pos are ignored.
+func (c *FPSController) LookAt(target math3d.Vec3) {
+	if c == nil {
+		return
+	}
+	d := target.Sub(c.Pos)
+	if d.LenSq() <= 1e-12 {
+		return
+	}
+	dir := d.Norm()
+	minP, maxP := pitchBounds(c.MinPitch, c.MaxPitch)
+	c.Yaw = float32(math.Atan2(float64(-dir.X), float64(-dir.Z)))
+	c.Pitch = math3d.Clamp(float32(math.Asin(float64(math3d.Clamp(dir.Y, -1, 1)))), minP, maxP)
+}
+
 // Look adjusts Yaw and Pitch by (deltaYaw, deltaPitch) radians, clamping Pitch
-// to [MinPitch, MaxPitch].
+// to [MinPitch, MaxPitch]. When [FPSController.MaxLookDelta] > 0, calls whose
+// |deltaYaw| or |deltaPitch| exceed MaxLookDelta are ignored.
 func (c *FPSController) Look(deltaYaw, deltaPitch float32) {
+	if c.MaxLookDelta > 0 && (float32(math.Abs(float64(deltaYaw))) > c.MaxLookDelta || float32(math.Abs(float64(deltaPitch))) > c.MaxLookDelta) {
+		return
+	}
 	minP, maxP := pitchBounds(c.MinPitch, c.MaxPitch)
 	c.Yaw += deltaYaw
 	c.Pitch = math3d.Clamp(c.Pitch+deltaPitch, minP, maxP)

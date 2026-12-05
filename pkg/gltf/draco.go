@@ -73,13 +73,13 @@ func (d *Document) decodeDracoPrimitive(mi, pi int, rp rawPrimitive, mode Primit
 	}
 
 	// Charge the decoder's working memory (corner tables, attribute values and mappings, roughly 32 bytes per index and per vertex) before decoding, since the counts come from the document.
-	if err := chargeDecodedBytes(decodedBytes, 32*(uint64(numIndices)+uint64(numPoints))); err != nil {
+	if err := d.chargeDecodedBytes(decodedBytes, 32*(uint64(numIndices)+uint64(numPoints))); err != nil {
 		return mode, err
 	}
 	bv := d.BufferViews[*ext.BufferView]
 	data := d.Buffers[bv.Buffer].Data[bv.ByteOffset : bv.ByteOffset+bv.ByteLength]
 	// The decoder charges what scales with the attributes the stream declares against what is left of the per-load budget, then reports it to be charged here.
-	remaining := maxLoadDecodedBytes - *decodedBytes
+	remaining := d.decodedLimit() - *decodedBytes
 	if remaining == 0 {
 		return mode, errors.New("gltf: decoded geometry exceeds safety limit")
 	}
@@ -87,7 +87,7 @@ func (d *Document) decodeDracoPrimitive(mi, pi int, rp rawPrimitive, mode Primit
 	if err != nil {
 		return mode, fmt.Errorf("gltf: mesh %d primitive %d %s: %w", mi, pi, extDraco, err)
 	}
-	if err := chargeDecodedBytes(decodedBytes, mesh.Bytes); err != nil {
+	if err := d.chargeDecodedBytes(decodedBytes, mesh.Bytes); err != nil {
 		return mode, err
 	}
 	if mesh.NumPoints != numPoints || len(mesh.Faces) != numIndices {
@@ -125,7 +125,7 @@ func (d *Document) fillDracoAccessor(accIdx int, attr draco.Attribute, decodedBy
 		return fmt.Errorf("decoded %d components per vertex, accessor %d is %s", attr.NumComponents(), accIdx, acc.Type)
 	}
 	elemSize := nComp * compSize
-	if err := chargeDecodedBytes(decodedBytes, uint64(acc.Count)*uint64(elemSize)); err != nil {
+	if err := d.chargeDecodedBytes(decodedBytes, uint64(acc.Count)*uint64(elemSize)); err != nil {
 		return err
 	}
 	out := make([]byte, acc.Count*elemSize)
@@ -155,7 +155,7 @@ func (d *Document) fillDracoIndices(accIdx int, faces []uint32, decodedBytes *ui
 		return fmt.Errorf("accessor %d has componentType %d, not an unsigned integer", accIdx, acc.ComponentType)
 	}
 	compSize := acc.ComponentType.ByteSize()
-	if err := chargeDecodedBytes(decodedBytes, uint64(len(faces))*uint64(compSize)); err != nil {
+	if err := d.chargeDecodedBytes(decodedBytes, uint64(len(faces))*uint64(compSize)); err != nil {
 		return err
 	}
 	out := make([]byte, len(faces)*compSize)

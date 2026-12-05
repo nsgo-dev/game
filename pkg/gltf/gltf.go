@@ -180,7 +180,8 @@ type Document struct {
 	// Extensions keeps root-level glTF extension payloads by name.
 	Extensions map[string]json.RawMessage
 
-	resolver BufferResolver
+	resolver        BufferResolver
+	maxDecodedBytes uint64
 }
 
 const (
@@ -191,9 +192,29 @@ const (
 	// Safety cap for zero-initialized (bufferView-less) accessors to prevent
 	// adversarial inputs from triggering huge allocations.
 	maxZeroInitAccessorBytes uint64 = 16 << 20 // 16 MiB
+	// DefaultMaxDecodedBytes is the default safety cap for cumulative decoded
+	// element bytes during a single Load (128 MiB). Callers loading larger
+	// trusted scenes may override it via [LoadOptions.MaxDecodedBytes].
+	DefaultMaxDecodedBytes uint64 = 128 << 20 // 128 MiB
 	// Safety cap for cumulative decoded element bytes during a single Load.
-	maxLoadDecodedBytes uint64 = 128 << 20 // 128 MiB
+	maxLoadDecodedBytes uint64 = DefaultMaxDecodedBytes
 )
+
+// LoadOptions configures optional resource limits for [LoadWithOptions] and
+// [LoadFSWithOptions]. A zero value uses the package defaults.
+type LoadOptions struct {
+	// MaxDecodedBytes overrides [DefaultMaxDecodedBytes] for cumulative decoded
+	// geometry, buffer, and data-URI bytes during a single load. Zero uses
+	// [DefaultMaxDecodedBytes] (128 MiB).
+	MaxDecodedBytes uint64
+}
+
+func (o LoadOptions) decodedLimit() uint64 {
+	if o.MaxDecodedBytes > 0 {
+		return o.MaxDecodedBytes
+	}
+	return DefaultMaxDecodedBytes
+}
 
 // Load parses a glTF 2.0 JSON (.gltf) or binary GLB (.glb) document from data.
 // External buffer/image URIs are resolved via resolver (which may be nil when
@@ -201,12 +222,18 @@ const (
 //
 // Its errors are *loaderr.Error values that give the field of the problem, the line in the JSON (in a GLB, the line in its JSON chunk) and how to fix it; a caller that read data from a file names it with loaderr.WithFile, as LoadFS does.
 func Load(data []byte, resolver BufferResolver) (*Document, error) {
-	doc, jsonData, err := load(data, resolver)
+	return LoadWithOptions(data, resolver, LoadOptions{})
+}
+
+// LoadWithOptions parses a glTF 2.0 JSON (.gltf) or binary GLB (.glb) document
+// from data using opts to configure safety limits such as [LoadOptions.MaxDecodedBytes].
+func LoadWithOptions(data []byte, resolver BufferResolver, opts LoadOptions) (*Document, error) {
+	doc, jsonData, err := load(data, resolver, opts)
 	return doc, loaderr.Locate(err, "", jsonData, fixGLTF)
 }
 
 // load parses data and also returns its JSON, which the errors' lines are in.
-func load(data []byte, resolver BufferResolver) (*Document, []byte, error) {
+func load(data []byte, resolver BufferResolver, opts LoadOptions) (*Document, []byte, error) {
 	if len(data) == 0 {
 		return nil, nil, loaderr.Errorf("", "pass the contents of a .gltf or .glb file", "empty input")
 	}
@@ -252,6 +279,7 @@ func load(data []byte, resolver BufferResolver) (*Document, []byte, error) {
 		Extras:             cloneRawMessage(raw.Extras),
 		Extensions:         cloneExtensions(raw.Extensions),
 		resolver:           resolver,
+		maxDecodedBytes:    opts.decodedLimit(),
 	}
 
 	var decodedBytes uint64
@@ -351,6 +379,11 @@ func readBoundedFS(fsys fs.FS, path string, limit int64) ([]byte, error) {
 // relative external .bin buffers and image URIs against path's directory in fsys.
 // Its errors are *loaderr.Error values that name path.
 func LoadFS(fsys fs.FS, path string) (*Document, error) {
+	return LoadFSWithOptions(fsys, path, LoadOptions{})
+}
+
+// LoadFSWithOptions loads a .gltf or .glb file at path from fsys using opts.
+func LoadFSWithOptions(fsys fs.FS, path string, opts LoadOptions) (*Document, error) {
 	if fsys == nil {
 		return nil, errors.New("gltf: nil fs.FS")
 	}
@@ -359,6 +392,7 @@ func LoadFS(fsys fs.FS, path string) (*Document, error) {
 	if err != nil {
 		return nil, loaderr.Locate(err, path, nil, "check that the model exists at this path and can be read")
 	}
+	limit := opts.decodedLimit()
 	baseDir := pathpkg.Dir(cleanPath)
 	resolver := func(uri string) ([]byte, error) {
 		unescaped, err := url.PathUnescape(uri)
@@ -372,9 +406,9 @@ func LoadFS(fsys fs.FS, path string) (*Document, error) {
 		if joined == ".." || strings.HasPrefix(joined, "../") || joined == "." || !fs.ValidPath(joined) {
 			return nil, fmt.Errorf("gltf: URI %q escapes filesystem root", uri)
 		}
-		return readBoundedFS(fsys, joined, int64(maxLoadDecodedBytes))
+		return readBoundedFS(fsys, joined, int64(limit))
 	}
-	doc, err := Load(data, resolver)
+	doc, err := LoadWithOptions(data, resolver, opts)
 	return doc, loaderr.WithFile(err, path)
 }
 
@@ -458,7 +492,10 @@ func parseGLTFVersion(v string) (major, minor int, ok bool) {
 	return ma, mi, true
 }
 
-func decodeDataURI(uri string) ([]byte, error) {
+func decodeDataURI(uri string, maxBytes uint64) ([]byte, error) {
+	if maxBytes == 0 {
+		maxBytes = DefaultMaxDecodedBytes
+	}
 	if !strings.HasPrefix(uri, "data:") {
 		return nil, errors.New("gltf: not a data URI")
 	}
@@ -469,8 +506,8 @@ func decodeDataURI(uri string) ([]byte, error) {
 	}
 	isBase64 := strings.HasSuffix(strings.ToLower(meta), ";base64") || strings.EqualFold(meta, "base64")
 	if isBase64 {
-		if uint64(base64.StdEncoding.DecodedLen(len(payload))) > maxLoadDecodedBytes {
-			return nil, fmt.Errorf("gltf: data URI exceeds %d byte limit", maxLoadDecodedBytes)
+		if uint64(base64.StdEncoding.DecodedLen(len(payload))) > maxBytes {
+			return nil, fmt.Errorf("gltf: data URI exceeds %d byte limit", maxBytes)
 		}
 		decoded, err := base64.StdEncoding.DecodeString(payload)
 		if err != nil {
@@ -480,13 +517,13 @@ func decodeDataURI(uri string) ([]byte, error) {
 				return nil, fmt.Errorf("gltf: decode base64 data URI: %w", err)
 			}
 		}
-		if uint64(len(decoded)) > maxLoadDecodedBytes {
-			return nil, fmt.Errorf("gltf: data URI exceeds %d byte limit", maxLoadDecodedBytes)
+		if uint64(len(decoded)) > maxBytes {
+			return nil, fmt.Errorf("gltf: data URI exceeds %d byte limit", maxBytes)
 		}
 		return decoded, nil
 	}
-	if uint64(len(payload)) > maxLoadDecodedBytes {
-		return nil, fmt.Errorf("gltf: data URI exceeds %d byte limit", maxLoadDecodedBytes)
+	if uint64(len(payload)) > maxBytes {
+		return nil, fmt.Errorf("gltf: data URI exceeds %d byte limit", maxBytes)
 	}
 	unescaped, err := url.PathUnescape(payload)
 	if err != nil {
@@ -516,7 +553,7 @@ func (d *Document) loadBuffers(raws []rawBuffer, binChunk []byte, resolver Buffe
 		var data []byte
 		switch {
 		case fallback || (rb.URI == "" && !glbChunk && meshoptTargets[i]):
-			if err := chargeDecodedBytes(decodedBytes, uint64(rb.ByteLength)); err != nil {
+			if err := d.chargeDecodedBytes(decodedBytes, uint64(rb.ByteLength)); err != nil {
 				return nil, err
 			}
 			data = make([]byte, rb.ByteLength)
@@ -527,7 +564,7 @@ func (d *Document) loadBuffers(raws []rawBuffer, binChunk []byte, resolver Buffe
 			}
 			data = binChunk
 		case strings.HasPrefix(rb.URI, "data:"):
-			data, err = decodeDataURI(rb.URI)
+			data, err = decodeDataURI(rb.URI, d.decodedLimit())
 			if err != nil {
 				return nil, fmt.Errorf("gltf: buffer %d: %w", i, err)
 			}
@@ -1083,8 +1120,16 @@ func (d *Document) loadCameras(raws []rawCamera) (err error) {
 	return nil
 }
 
-func chargeDecodedBytes(acc *uint64, n uint64) error {
-	if n > maxLoadDecodedBytes || *acc > maxLoadDecodedBytes-n {
+func (d *Document) decodedLimit() uint64 {
+	if d != nil && d.maxDecodedBytes > 0 {
+		return d.maxDecodedBytes
+	}
+	return DefaultMaxDecodedBytes
+}
+
+func (d *Document) chargeDecodedBytes(acc *uint64, n uint64) error {
+	limit := d.decodedLimit()
+	if n > limit || *acc > limit-n {
 		return errors.New("gltf: decoded geometry exceeds safety limit")
 	}
 	*acc += n
@@ -1142,7 +1187,7 @@ func (d *Document) loadMeshes(raws []rawMesh, decodedBytes *uint64) (err error) 
 			}
 
 			if accIdx, ok := rp.Attributes["POSITION"]; ok {
-				if err := chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*12); err != nil {
+				if err := d.chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*12); err != nil {
 					return err
 				}
 				pos, err := d.ReadVec3(accIdx)
@@ -1153,7 +1198,7 @@ func (d *Document) loadMeshes(raws []rawMesh, decodedBytes *uint64) (err error) 
 				prim.Bounds = computeAABB(pos)
 			}
 			if accIdx, ok := rp.Attributes["NORMAL"]; ok {
-				if err := chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*12); err != nil {
+				if err := d.chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*12); err != nil {
 					return err
 				}
 				norms, err := d.ReadVec3(accIdx)
@@ -1163,7 +1208,7 @@ func (d *Document) loadMeshes(raws []rawMesh, decodedBytes *uint64) (err error) 
 				prim.Normals = norms
 			}
 			if accIdx, ok := rp.Attributes["TANGENT"]; ok {
-				if err := chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*16); err != nil {
+				if err := d.chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*16); err != nil {
 					return err
 				}
 				tans, err := d.ReadVec4(accIdx)
@@ -1173,7 +1218,7 @@ func (d *Document) loadMeshes(raws []rawMesh, decodedBytes *uint64) (err error) 
 				prim.Tangents = tans
 			}
 			if accIdx, ok := rp.Attributes["TEXCOORD_0"]; ok {
-				if err := chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*8); err != nil {
+				if err := d.chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*8); err != nil {
 					return err
 				}
 				uv, err := d.ReadVec2(accIdx)
@@ -1183,7 +1228,7 @@ func (d *Document) loadMeshes(raws []rawMesh, decodedBytes *uint64) (err error) 
 				prim.TexCoords0 = uv
 			}
 			if accIdx, ok := rp.Attributes["TEXCOORD_1"]; ok {
-				if err := chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*8); err != nil {
+				if err := d.chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*8); err != nil {
 					return err
 				}
 				uv, err := d.ReadVec2(accIdx)
@@ -1194,7 +1239,7 @@ func (d *Document) loadMeshes(raws []rawMesh, decodedBytes *uint64) (err error) 
 			}
 			if accIdx, ok := rp.Attributes["COLOR_0"]; ok {
 				acc := d.Accessors[accIdx]
-				if err := chargeDecodedBytes(decodedBytes, uint64(acc.Count)*16); err != nil {
+				if err := d.chargeDecodedBytes(decodedBytes, uint64(acc.Count)*16); err != nil {
 					return err
 				}
 				switch acc.Type {
@@ -1219,7 +1264,7 @@ func (d *Document) loadMeshes(raws []rawMesh, decodedBytes *uint64) (err error) 
 				}
 			}
 			if accIdx, ok := rp.Attributes["JOINTS_0"]; ok {
-				if err := chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*8); err != nil {
+				if err := d.chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*8); err != nil {
 					return err
 				}
 				joints, err := d.ReadJoints(accIdx)
@@ -1229,7 +1274,7 @@ func (d *Document) loadMeshes(raws []rawMesh, decodedBytes *uint64) (err error) 
 				prim.Joints0 = joints
 			}
 			if accIdx, ok := rp.Attributes["WEIGHTS_0"]; ok {
-				if err := chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*16); err != nil {
+				if err := d.chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*16); err != nil {
 					return err
 				}
 				weights, err := d.ReadWeights(accIdx)
@@ -1244,7 +1289,7 @@ func (d *Document) loadMeshes(raws []rawMesh, decodedBytes *uint64) (err error) 
 				if idxAcc < 0 || idxAcc >= len(d.Accessors) {
 					return fmt.Errorf("gltf: mesh %d primitive %d invalid indices accessor %d", mi, pi, idxAcc)
 				}
-				if err := chargeDecodedBytes(decodedBytes, uint64(d.Accessors[idxAcc].Count)*4); err != nil {
+				if err := d.chargeDecodedBytes(decodedBytes, uint64(d.Accessors[idxAcc].Count)*4); err != nil {
 					return err
 				}
 				indices, err := d.ReadIndices(idxAcc)
@@ -1262,7 +1307,7 @@ func (d *Document) loadMeshes(raws []rawMesh, decodedBytes *uint64) (err error) 
 						if accIdx < 0 || accIdx >= len(d.Accessors) {
 							return fmt.Errorf("gltf: mesh %d primitive %d target %d invalid POSITION accessor %d", mi, pi, ti, accIdx)
 						}
-						if err := chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*12); err != nil {
+						if err := d.chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*12); err != nil {
 							return err
 						}
 						pos, err := d.ReadVec3(accIdx)
@@ -1275,7 +1320,7 @@ func (d *Document) loadMeshes(raws []rawMesh, decodedBytes *uint64) (err error) 
 						if accIdx < 0 || accIdx >= len(d.Accessors) {
 							return fmt.Errorf("gltf: mesh %d primitive %d target %d invalid NORMAL accessor %d", mi, pi, ti, accIdx)
 						}
-						if err := chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*12); err != nil {
+						if err := d.chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*12); err != nil {
 							return err
 						}
 						norms, err := d.ReadVec3(accIdx)
@@ -1288,7 +1333,7 @@ func (d *Document) loadMeshes(raws []rawMesh, decodedBytes *uint64) (err error) 
 						if accIdx < 0 || accIdx >= len(d.Accessors) {
 							return fmt.Errorf("gltf: mesh %d primitive %d target %d invalid TANGENT accessor %d", mi, pi, ti, accIdx)
 						}
-						if err := chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*12); err != nil {
+						if err := d.chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*12); err != nil {
 							return err
 						}
 						tans, err := d.ReadVec3(accIdx)
@@ -1579,7 +1624,7 @@ func (d *Document) loadSkins(raws []rawSkin, decodedBytes *uint64) (err error) {
 			if accIdx < 0 || accIdx >= len(d.Accessors) {
 				return fmt.Errorf("gltf: skin %d references invalid inverseBindMatrices accessor %d", i, accIdx)
 			}
-			if err := chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*64); err != nil {
+			if err := d.chargeDecodedBytes(decodedBytes, uint64(d.Accessors[accIdx].Count)*64); err != nil {
 				return err
 			}
 			var err error
@@ -1664,7 +1709,7 @@ func (d *Document) loadAnimations(raws []rawAnimation, decodedBytes *uint64) (er
 			}
 
 			inAcc := d.Accessors[*rs.Input]
-			if err := chargeDecodedBytes(decodedBytes, uint64(inAcc.Count)*4); err != nil {
+			if err := d.chargeDecodedBytes(decodedBytes, uint64(inAcc.Count)*4); err != nil {
 				return err
 			}
 			times, err := d.ReadScalar(*rs.Input)
@@ -1684,7 +1729,7 @@ func (d *Document) loadAnimations(raws []rawAnimation, decodedBytes *uint64) (er
 			}
 
 			outAcc := d.Accessors[*rs.Output]
-			if err := chargeDecodedBytes(decodedBytes, uint64(outAcc.Count)*uint64(outAcc.Type.Components())*4); err != nil {
+			if err := d.chargeDecodedBytes(decodedBytes, uint64(outAcc.Count)*uint64(outAcc.Type.Components())*4); err != nil {
 				return err
 			}
 			values, err := d.readFloats(*rs.Output)

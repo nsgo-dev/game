@@ -382,7 +382,7 @@ func (d *Document) ImageBytes(index int) ([]byte, error) {
 		return buf[bv.ByteOffset : bv.ByteOffset+bv.ByteLength], nil
 	}
 	if strings.HasPrefix(img.URI, "data:") {
-		return decodeDataURI(img.URI)
+		return decodeDataURI(img.URI, d.decodedLimit())
 	}
 	if img.URI != "" {
 		if d.resolver == nil {

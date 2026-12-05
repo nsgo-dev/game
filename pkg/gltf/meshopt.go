@@ -86,7 +86,7 @@ func (d *Document) decodeMeshoptViews(raws []rawBufferView, placeholders map[int
 		if err != nil {
 			return err
 		}
-		if err := chargeDecodedBytes(decodedBytes, uint64(rv.ByteLength)); err != nil {
+		if err := d.chargeDecodedBytes(decodedBytes, uint64(rv.ByteLength)); err != nil {
 			return err
 		}
 		if !placeholders[rv.Buffer] && !cloned[rv.Buffer] {
