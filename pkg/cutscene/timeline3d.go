@@ -138,6 +138,28 @@ type path3DCurve struct {
 	closed bool
 }
 
+func (c *path3DCurve) Length() float32 {
+	if c == nil {
+		return 0
+	}
+	return c.total
+}
+func (c *path3DCurve) PointAtDistance(dist float32) math3d.Vec3 {
+	if c == nil || len(c.segs) == 0 {
+		return math3d.Vec3{}
+	}
+	i, local := c.locateDist(dist)
+	return c.segs[i].PointAtDistance(local)
+}
+func (c *path3DCurve) TangentAtDistance(dist float32) math3d.Vec3 {
+	if c == nil || len(c.segs) == 0 {
+		return math3d.Vec3Forward()
+	}
+	i, local := c.locateDist(dist)
+	return c.segs[i].TangentAtDistance(local)
+}
+func (c *path3DCurve) Closed() bool { return c != nil && c.closed }
+
 func newPath3DCurve(doc *sceneformat.Path3DDoc, xform math3d.Mat4) (*path3DCurve, error) {
 	if doc == nil || len(doc.Points) < 2 {
 		return nil, errors.New("cutscene: Path3D requires at least 2 points")
@@ -271,7 +293,7 @@ func lerpAngleRad(from, to float32, t float64) float32 {
 func cutsceneHasDimensions(c Cutscene) (has2D, has3D bool) {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
-		if tr.Kind == TrackIK || tr.Kind == TrackAim {
+		if tr.Kind == TrackIK || tr.Kind == TrackAim || tr.Kind == TrackSplineIK {
 			has3D = true
 		}
 		for ci := range tr.Clips {
@@ -389,6 +411,10 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 				resolveID(tr.End)
 			case TrackAim:
 				resolveID(tr.Target)
+			case TrackSplineIK:
+				for _, id := range tr.Chain {
+					resolveID(id)
+				}
 			}
 			for ci := range tr.Clips {
 				cl := &tr.Clips[ci]
@@ -498,6 +524,10 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 			if err := p.initAimTrack(ti, tr, hasScene3D); err != nil {
 				return err
 			}
+		case TrackSplineIK:
+			if err := p.initSplineIKTrack(ti, tr, hasScene3D); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -506,8 +536,8 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 func firstDimensionMismatchError(c Cutscene, sceneIs3D bool) error {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
-		if !sceneIs3D && tr.Kind == TrackIK {
-			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (ik): ik tracks are not valid in a 2D scene", ti))
+		if !sceneIs3D && (tr.Kind == TrackIK || tr.Kind == TrackSplineIK) {
+			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (%s): %s tracks are not valid in a 2D scene", ti, tr.Kind, tr.Kind))
 		}
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
@@ -525,7 +555,7 @@ func firstDimensionMismatchError(c Cutscene, sceneIs3D bool) error {
 func first3DVersionError(c Cutscene, version int) error {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
-		if tr.Kind == TrackIK || tr.Kind == TrackAim {
+		if tr.Kind == TrackIK || tr.Kind == TrackAim || tr.Kind == TrackSplineIK {
 			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (%s): %s tracks require a version 4+ 3D scene, got scene version %d", ti, tr.Kind, tr.Kind, version))
 		}
 		for ci := range tr.Clips {
@@ -717,9 +747,10 @@ func (p *TimelinePlayer) applyPose3D(at time.Duration, notify bool, gen uint64) 
 		return
 	}
 
-	// 2b. Aim tracks and solve ik tracks in file order over what actors, animations and activations left, so cameras see the posed objects.
+	// 2b. Aim tracks, then ik tracks and splineik tracks, each in file order, over what actors, animations and activations left, so cameras see the posed objects.
 	p.evalAim(at)
 	p.evalIK(at)
+	p.evalSplineIK(at)
 
 	// 3. Evaluate 3D camera tracks and optional BlendOut.
 	if len(p.camTracks) > 0 || (p.c.BlendOut > 0 && p.hadCam3D) {

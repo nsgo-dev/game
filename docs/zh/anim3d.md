@@ -117,6 +117,7 @@ sm.OnEvent(func(ev anim3d.FiredEvent) {
 - **双骨骼 IK**（手臂/腿部）：`newMid, newEnd, rootRot, midRot := anim3d.SolveTwoBoneIK(hip, knee, ankle, footTarget, kneePole)` 精确解析铰链弯曲并朝向极向量 `pole`。若其中一根骨骼长度为零，则仅用另一根骨骼对准目标。
 - **FABRIK**（脊柱、尾巴、触手等任意关节链）：`solved := anim3d.SolveFABRIK(jointPositions, target, 10, 0.001)`。
 - **CCD**（面向世界坐标点链的循环坐标下降）：`solved := anim3d.SolveCCD(jointPositions, target, 10, 0.001)`。
+- **样条 IK**（沿曲线摆放的尾巴、绳索、蛇与线缆）：`fitted := anim3d.SolveSplineIK(jointPositions, curve, distance)` 把根关节放在 `curve` 上弧长为 `distance` 处。`curve` 可以是任何 `anim3d.SplineIKCurve`（`Length`、`PointAtDistance`、`TangentAtDistance`、`Closed`，每个 `math3d.Curve3D` 都具备）。之后每个关节都放在曲线上更靠后的位置，即与前一个关节直线距离等于该段骨骼静止长度的第一个点，与 Blender 的 Spline IK 相同，因此骨骼长度始终不变。在开放曲线的起点之前或终点之后，链条沿该处切线直线延伸；闭合曲线会绕回，若骨骼长于闭合曲线所能容纳的距离，则保持骨骼长度并指向该圈上最远的点。它只返回位置，关节的转动由调用者处理，过场动画的 `splineik` 轨道就是这样做的。曲线为 nil 或长度为零、距离非有限、或关节少于两个时，返回输入的副本。
 - **根骨骼运动（Root Motion）**：从动画片段提取每帧位移与偏航旋转增量，从采样姿态中剥离根位移以避免双重移动，再应用到角色世界变换：
 
 ```go
