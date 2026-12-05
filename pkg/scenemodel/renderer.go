@@ -516,11 +516,14 @@ type Renderer struct {
 	drawLayout    *gpu.BindGroupLayout
 	texLayout     *gpu.BindGroupLayout
 	terrainLayout *gpu.BindGroupLayout
-	// pipes holds the pipeline of each DrawPipeline ID for each Shading, the unlit ones made on the first SetShading(ShadingUnlit), and at mirroredPipeline plus that ID its clockwise-front-face variant, made on the first mirrored part (mirroredPipeline).
-	pipes        [2][2 * mirroredPipeline]*gpu.Pipeline
+	// pipes holds the pipeline of each PipelineID for each Shading, in groups of four that share every bit above the alpha and sidedness ones (pipelineGroup): group 0, the plain DrawPipeline IDs 0 to 3, made with the shading (the unlit ones on the first SetShading(ShadingUnlit)), and every other group, such as the mirroredPipeline variants and the cull and depth ones of DrawPipeline, on the first part drawn with it.
+	pipes        [2][pipelineIDs]*gpu.Pipeline
 	terrainPipes [2]*gpu.Pipeline
-	foliagePipes [2][4]*gpu.Pipeline
-	shading      Shading
+	// foliagePipes holds the foliage pipeline of DrawPipeline IDs 0 to 3 and of every other ID a foliage part of the Built uses, for each Shading.
+	foliagePipes [2][pipelineIDs]*gpu.Pipeline
+	// pipeGroups has bit g set once a part drawn with pipeline group g was prepared, so SetShading makes the groups the last plans used for the new shading too.
+	pipeGroups uint16
+	shading    Shading
 	// cx, label and opts are what the pipelines SetShading makes need.
 	cx       *core.Scope
 	label    string
@@ -549,7 +552,7 @@ type Renderer struct {
 	lmLayout      *gpu.BindGroupLayout
 	lmFallbackTex *render3d.GPUTexture
 	lmDefaultSamp *render3d.GPUSampler
-	lmPipes       [2 * mirroredPipeline]*gpu.Pipeline
+	lmPipes       [pipelineIDs]*gpu.Pipeline
 
 	// fixedTextureBytes is the GPU memory of the sky, IBL and probe cubemaps, shadow maps and lightmap fallback, which residentTextureBytes does not track.
 	fixedTextureBytes uint64
@@ -691,7 +694,7 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, b *Built, opts RendererOptions
 		return nil, err
 	}
 	if opts.PrecompileUnlit {
-		if err := r.createPipelines(ShadingUnlit, false); err != nil {
+		if err := r.createPipelines(ShadingUnlit, 0); err != nil {
 			_ = r.Close()
 			return nil, fmt.Errorf("scenemodel: precompile unlit pipelines: %w", err)
 		}
@@ -772,15 +775,15 @@ func (r *Renderer) setup(opts RendererOptions) error {
 	if err := r.setupFogVolumes(nil, label, opts); err != nil {
 		return err
 	}
-	if err := r.createPipelines(ShadingLit, false); err != nil {
+	if err := r.createPipelines(ShadingLit, 0); err != nil {
 		return err
 	}
 	r.fixedTextureBytes += r.sceneTextureBytes()
 	return nil
 }
 
-// ensureLightmapPipelines creates the dynamic-only light buffer, material defaults, bind group layout, fallback texture and sampler and the PBR lightmap pipelines (pkg/render3d/pbr_lightmap.go) every Built carrying baked lightmaps draws with, the first time one is registered, and with mirrored their mirroredPipeline variants too. It creates only what an earlier failed call left missing.
-func (r *Renderer) ensureLightmapPipelines(mirrored bool) error {
+// ensureLightmapPipelines creates the dynamic-only light buffer, material defaults, bind group layout, fallback texture and sampler the first time a Built carrying baked lightmaps is registered, and the PBR lightmap pipelines (pkg/render3d/pbr_lightmap.go) of every pipeline group with its bit set in groups. It creates only what an earlier failed call left missing.
+func (r *Renderer) ensureLightmapPipelines(groups uint16) error {
 	dev, label, retained := r.dev, r.label, r.opts.Retained
 	var err error
 	if r.lmLightBuf == nil {
@@ -833,7 +836,7 @@ func (r *Renderer) ensureLightmapPipelines(mirrored bool) error {
 		depthFormat = gpu.FormatDepth24Plus
 	}
 	for id := range r.lmPipes {
-		if r.lmPipes[id] != nil || (id&mirroredPipeline != 0 && !mirrored) {
+		if r.lmPipes[id] != nil || groups&(1<<pipelineGroup(id)) == 0 {
 			continue
 		}
 		doubleSided, blend := id&1 != 0, id&2 != 0
@@ -841,12 +844,16 @@ func (r *Renderer) ensureLightmapPipelines(mirrored bool) error {
 		if blend {
 			alphaMode = render3d.AlphaBlend
 		}
+		cull, depth := pipelineState(id, depthFormat)
 		pipe, err := render3d.NewPBRLightmapPipeline(nil, dev, r.cam.Layout(), r.lmLightBuf.Layout(), r.lmMatDefaults.Layout(), r.lmLayout, render3d.PBRLightmapPipelineOptions{
 			Label:        fmt.Sprintf("%s.lm.pipeline.%d", label, id),
 			ColorFormat:  colorFormat,
 			DepthFormat:  depthFormat,
 			AlphaMode:    alphaMode,
 			DoubleSided:  doubleSided,
+			CullFront:    cull == gpu.CullFront,
+			DepthWrite:   &depth.DepthWrite,
+			NoDepthTest:  depth.DepthCompare == gpu.CompareAlways,
 			Mirrored:     id&mirroredPipeline != 0,
 			LinearOutput: r.opts.LinearOutput,
 			Retained:     retained,
@@ -862,7 +869,7 @@ func (r *Renderer) ensureLightmapPipelines(mirrored bool) error {
 
 // setupHandleLightmaps uploads the GPULightmapMeshes, full PBR GPUMaterials, baked lightmap textures and per-part GPUPBRLightmap bindings of every part of the handle in slot carrying a baked lightmap. The handle owns them, and releaseHandle closes them.
 func (r *Renderer) setupHandleLightmaps(slot uint32) error {
-	if err := r.ensureLightmapPipelines(r.lmPipes[mirroredPipeline] != nil); err != nil {
+	if err := r.ensureLightmapPipelines(r.pipeGroups | 1); err != nil {
 		return err
 	}
 	dev, label, retained := r.dev, r.label, r.opts.Retained
@@ -1541,8 +1548,13 @@ func (r *Renderer) writeSkyUniform(cam *scene3d.Camera) {
 // mirroredPipeline is set in the PipelineID of a part whose world matrix has a negative determinant, on top of its DrawPipeline ID; Renderer draws it with that ID's pipeline made with clockwise front faces.
 const mirroredPipeline = 4
 
-// createPipelines creates the pipeline of each DrawPipeline ID and the terrain pipelines for shading s, or with mirrored the mirroredPipeline variant of each DrawPipeline ID.
-func (r *Renderer) createPipelines(s Shading, mirrored bool) error {
+// pipelineGroup returns the group of four pipeline IDs, sharing every bit above the alpha and sidedness ones, that the pipeline of PipelineID id is made in.
+func pipelineGroup(id int) int {
+	return id >> 2
+}
+
+// createPipelines creates the pipelines of pipeline group g for shading s, and with group 0 the terrain pipelines too.
+func (r *Renderer) createPipelines(s Shading, g int) error {
 	label, opts := r.label, r.opts
 	fallback := r.clustered != nil && r.clustered.IsFallback()
 	src, suffix := ShaderWGSL, ""
@@ -1579,16 +1591,13 @@ func (r *Renderer) createPipelines(s Shading, mirrored bool) error {
 	layouts[render3d.LightGroup] = r.sceneLayout
 	layouts[render3d.PBRDrawGroup] = r.drawLayout
 	layouts[BaseColorGroup] = r.texLayout
-	base, frontFace := 0, gpu.FrontCCW
-	if mirrored {
-		base, frontFace = mirroredPipeline, gpu.FrontCW
+	base, frontFace := g<<2, gpu.FrontCCW
+	if base&mirroredPipeline != 0 {
+		frontFace = gpu.FrontCW
 	}
-	for id := base; id < base+mirroredPipeline; id++ {
-		doubleSided, blend := id&1 != 0, id&2 != 0
-		cull := gpu.CullBack
-		if doubleSided {
-			cull = gpu.CullNone
-		}
+	for id := base; id < base+4; id++ {
+		blend := id&2 != 0
+		cull, depth := pipelineState(id, depthFormat)
 		target := gpu.ColorTargetState{Format: colorFormat, WriteMask: gpu.ColorWriteAll}
 		if blend {
 			target.Blend = gpu.BlendAlpha()
@@ -1600,7 +1609,7 @@ func (r *Renderer) createPipelines(s Shading, mirrored bool) error {
 			Fragment:      gpu.ShaderStage{Module: mod, EntryPoint: "fs_main"},
 			VertexBuffers: []gpu.VertexBufferLayout{render3d.MeshVertexLayout()},
 			Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: frontFace, CullMode: cull},
-			DepthStencil:  &gpu.DepthStencilState{Format: depthFormat, DepthWrite: !blend, DepthCompare: gpu.CompareLess},
+			DepthStencil:  depth,
 			Targets:       []gpu.ColorTargetState{target},
 			SampleCount:   opts.SampleCount,
 			Retained:      opts.Retained,
@@ -1610,17 +1619,20 @@ func (r *Renderer) createPipelines(s Shading, mirrored bool) error {
 		}
 		r.pipes[s][id] = pipe
 	}
-	if mirrored {
+	if g != 0 {
 		return nil
 	}
 	return r.createTerrainPipelines(s)
 }
 
-// ensureMirroredPipelines creates the mirroredPipeline variants of the pipelines a part drawn with shading s may use, the first time a mirrored part is drawn: the scene pipelines and, once lightmap pipelines exist, the lightmap ones. A pipeline that fails is left unmade and the error returned.
-func (r *Renderer) ensureMirroredPipelines(s Shading) error {
-	if r.pipes[s][mirroredPipeline] == nil {
-		if err := r.createPipelines(s, true); err != nil {
-			for id := mirroredPipeline; id < len(r.pipes[s]); id++ {
+// ensurePipelineGroups creates the pipelines of every pipeline group other than 0 with its bit set in groups that a part drawn with shading s may use, the first time a part of that group is drawn: the scene pipelines and, once lightmap pipelines exist, the lightmap ones. A group that fails is left unmade and the error returned.
+func (r *Renderer) ensurePipelineGroups(s Shading, groups uint16) error {
+	for g := 1; g < pipelineIDs>>2; g++ {
+		if groups&(1<<g) == 0 || r.pipes[s][g<<2] != nil {
+			continue
+		}
+		if err := r.createPipelines(s, g); err != nil {
+			for id := g << 2; id < g<<2+4; id++ {
 				if p := r.pipes[s][id]; p != nil {
 					_ = p.Close()
 					r.pipes[s][id] = nil
@@ -1630,7 +1642,7 @@ func (r *Renderer) ensureMirroredPipelines(s Shading) error {
 		}
 	}
 	if r.lmPipes[0] != nil {
-		return r.ensureLightmapPipelines(true)
+		return r.ensureLightmapPipelines(groups)
 	}
 	return nil
 }
@@ -1644,7 +1656,7 @@ func (r *Renderer) SetShading(s Shading) error {
 		return fmt.Errorf("scenemodel: unknown shading %d", uint8(s))
 	}
 	if r.pipes[s][0] == nil {
-		if err := r.createPipelines(s, false); err != nil {
+		if err := r.createPipelines(s, 0); err != nil {
 			for id, p := range r.pipes[s] {
 				if p != nil {
 					_ = p.Close()
@@ -1664,11 +1676,9 @@ func (r *Renderer) SetShading(s Shading) error {
 			return err
 		}
 	}
-	// The last plan may hold mirrored parts, which Draw records with s before the next Prepare.
-	if r.pipes[1-s][mirroredPipeline] != nil {
-		if err := r.ensureMirroredPipelines(s); err != nil {
-			return err
-		}
+	// The last plan may hold parts of other pipeline groups, which Draw records with s before the next Prepare.
+	if err := r.ensurePipelineGroups(s, r.pipeGroups); err != nil {
+		return err
 	}
 	r.shading = s
 	return nil
@@ -2098,7 +2108,7 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 
 	r.planSeq++
 	r.items = r.items[:0]
-	mirrored := false
+	var groups uint16
 	for _, hSlot := range r.activeHandles {
 		he := &r.handles[hSlot]
 		he.preparedSeq = r.planSeq
@@ -2114,8 +2124,8 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 			// A negative scale on an odd number of axes reverses every triangle's winding on screen, so the part is drawn with clockwise front faces (#3202).
 			if world.Mat3().Det() < 0 {
 				pipeline |= mirroredPipeline
-				mirrored = true
 			}
+			groups |= 1 << pipelineGroup(int(pipeline))
 			r.items = append(r.items, render3d.DrawItem{
 				ID:              uint64(hSlot)<<32 | uint64(uint32(pi)),
 				MeshID:          pr.meshSlot,
@@ -2135,10 +2145,11 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 			})
 		}
 	}
-	if mirrored {
-		if err := r.ensureMirroredPipelines(r.shading); err != nil {
-			return render3d.RenderStats{}, fmt.Errorf("scenemodel: mirrored pipelines: %w", err)
+	if groups&^1 != 0 {
+		if err := r.ensurePipelineGroups(r.shading, groups); err != nil {
+			return render3d.RenderStats{}, fmt.Errorf("scenemodel: pipeline groups: %w", err)
 		}
+		r.pipeGroups |= groups
 	}
 	if err := r.prepareTerrains(cam, probeSet, skyCube, skyTex, envIBL, writeGPU); err != nil {
 		return render3d.RenderStats{}, err
@@ -2579,7 +2590,13 @@ func (r *Renderer) drawResolved(pass *gpu.RenderPass, st *drawState, rd render3d
 	mesh.gpu.Draw(pass)
 }
 
-func (r *Renderer) drawList(pass *gpu.RenderPass, draws []render3d.ResolvedDraw) {
+// isOverlay reports whether rd is a part drawn without testing depth (noDepthTestPipeline), which a pass draws after its other parts so that none drawn later covers it.
+func isOverlay(rd render3d.ResolvedDraw) bool {
+	return rd.PipelineID != fogVolumePipelineID && rd.PipelineID&noDepthTestPipeline != 0
+}
+
+// drawList records the parts of draws that test depth, or with overlays the ones that do not (isOverlay).
+func (r *Renderer) drawList(pass *gpu.RenderPass, draws []render3d.ResolvedDraw, overlays bool) {
 	if len(draws) == 0 {
 		return
 	}
@@ -2587,7 +2604,7 @@ func (r *Renderer) drawList(pass *gpu.RenderPass, draws []render3d.ResolvedDraw)
 	pass.SetBindGroup(render3d.CameraGroup, r.cam.BindGroup())
 	var st drawState
 	for _, rd := range draws {
-		if rd.PipelineID == fogVolumePipelineID {
+		if rd.PipelineID == fogVolumePipelineID || isOverlay(rd) != overlays {
 			continue
 		}
 		if fc != nil && !fc.RecordDraw(r.capturedSceneDraw(rd)) {
@@ -2597,26 +2614,28 @@ func (r *Renderer) drawList(pass *gpu.RenderPass, draws []render3d.ResolvedDraw)
 	}
 }
 
-// DrawOpaque records the opaque and cutout parts Prepare planned into pass, along with any visible terrain chunks and opaque/cutout foliage.
+// DrawOpaque records the opaque and cutout parts Prepare planned into pass, along with any visible terrain chunks and opaque/cutout foliage, and last the opaque and cutout parts that do not test depth.
 func (r *Renderer) DrawOpaque(pass *gpu.RenderPass) {
 	if r == nil || pass == nil || r.cam == nil {
 		return
 	}
 	pass.PushDebugGroup("render3d.opaque")
 	defer pass.PopDebugGroup()
-	r.drawList(pass, r.plan.Opaque)
+	r.drawList(pass, r.plan.Opaque, false)
 	r.drawTerrainsOpaque(pass)
+	r.drawList(pass, r.plan.Opaque, true)
 }
 
-// DrawTransparent records the alpha-blended parts Prepare planned into pass, back to front, along with any alpha-blended foliage.
+// DrawTransparent records the alpha-blended parts Prepare planned into pass, back to front, along with any alpha-blended foliage, and last the alpha-blended parts that do not test depth, back to front.
 func (r *Renderer) DrawTransparent(pass *gpu.RenderPass) {
 	if r == nil || pass == nil || r.cam == nil {
 		return
 	}
 	pass.PushDebugGroup("render3d.transparent")
 	defer pass.PopDebugGroup()
-	r.drawList(pass, r.plan.Transparent)
+	r.drawList(pass, r.plan.Transparent, false)
 	r.drawFoliage(pass, true)
+	r.drawList(pass, r.plan.Transparent, true)
 }
 
 // Draw records the parts Prepare planned into pass: the opaque and cutout ones (including terrain chunks and opaque foliage) first, then the blended ones back to front. pass must have a color attachment of RendererOptions.ColorFormat and a depth attachment of its DepthFormat. It records nothing once the renderer is closed.

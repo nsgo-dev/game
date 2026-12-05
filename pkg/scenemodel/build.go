@@ -54,9 +54,27 @@ type Material struct {
 	AlphaCutoff float32
 	// DoubleSided draws the back faces too, lit from the side the viewer sees.
 	DoubleSided bool
+	// CullFront culls the front faces instead of the back ones, for a part seen from inside such as a dome or a room. A material file's cull: front sets DoubleSided with it, since every face the viewer then sees is a back face.
+	CullFront bool
+	// DepthWrite says whether the part writes depth; the zero value, DepthWriteAuto, writes it unless AlphaMode is render3d.AlphaBlend.
+	DepthWrite DepthWriteMode
+	// NoDepthTest draws the part without testing depth, over whatever is already drawn; Renderer draws such parts after the other parts of their pass.
+	NoDepthTest bool
 	// UVTransform scales and offsets the texture coordinates every texture is sampled at (uv * Scale + Offset), as a material file's uv block sets it; Renderer applies it per draw, so parts that share a mesh keep sharing it. The zero value is the identity.
 	UVTransform render3d.UVTransform
 }
+
+// DepthWriteMode says whether a part writes depth.
+type DepthWriteMode uint8
+
+const (
+	// DepthWriteAuto writes depth for opaque and cutout parts and not for blended ones.
+	DepthWriteAuto DepthWriteMode = iota
+	// DepthWriteOn always writes depth.
+	DepthWriteOn
+	// DepthWriteOff never writes depth.
+	DepthWriteOff
+)
 
 // KTX2Data holds the encoded bytes of a KTX2 container shared across materials that sample it.
 type KTX2Data struct {
@@ -1370,6 +1388,19 @@ func MaterialFromFile(rm *resource.Material) Material {
 	if m.BaseColor.W < 1 {
 		m.AlphaMode = render3d.AlphaBlend
 	}
+	switch rm.Cull {
+	case "front":
+		m.CullFront, m.DoubleSided = true, true
+	case "none":
+		m.DoubleSided = true
+	}
+	switch rm.Depth.Write {
+	case "on":
+		m.DepthWrite = DepthWriteOn
+	case "off":
+		m.DepthWrite = DepthWriteOff
+	}
+	m.NoDepthTest = rm.Depth.Test != nil && !*rm.Depth.Test
 	if rm.UV.Scale != [2]float32{} || rm.UV.Offset != [2]float32{} {
 		m.UVTransform = render3d.UVTransform{Scale: rm.UV.Scale, Offset: rm.UV.Offset}.Normalized()
 	}
@@ -1587,14 +1618,51 @@ func (b *Built) Part(id uint64) (*Drawable, *Part, bool) {
 	return d, &d.Parts[pi], true
 }
 
-// DrawPipeline returns the render3d.DrawItem PipelineID of a part drawn with m: 0 for a single-sided opaque or cutout surface, 1 for a double-sided one, 2 for a single-sided blended surface and 3 for a double-sided one. Renderer draws each with its own pipeline.
+// The DrawPipeline bits above the alpha and sidedness ones; bit 4 is the renderer's mirroredPipeline.
+const (
+	// cullFrontPipeline culls front faces instead of back ones (Material.CullFront).
+	cullFrontPipeline = 8
+	// depthWriteFlippedPipeline inverts the depth writes the alpha mode selects: off for an opaque or cutout part, on for a blended one (Material.DepthWrite).
+	depthWriteFlippedPipeline = 16
+	// noDepthTestPipeline draws without testing depth (Material.NoDepthTest).
+	noDepthTestPipeline = 32
+	// pipelineIDs is the number of pipeline IDs DrawPipeline and mirroredPipeline make together.
+	pipelineIDs = 64
+)
+
+// DrawPipeline returns the render3d.DrawItem PipelineID of a part drawn with m: 0 for a single-sided opaque or cutout surface, 1 for a double-sided one, 2 for a single-sided blended surface and 3 for a double-sided one, plus 8 when it culls front faces, 16 when its depth writes are the opposite of what its alpha mode selects (DepthWriteOff on an opaque or cutout surface, DepthWriteOn on a blended one) and 32 when it does not test depth. Renderer draws each with its own pipeline.
 func DrawPipeline(m Material) uint32 {
 	var id uint32
 	if m.DoubleSided {
 		id = 1
 	}
-	if m.AlphaMode == render3d.AlphaBlend {
+	blend := m.AlphaMode == render3d.AlphaBlend
+	if blend {
 		id += 2
 	}
+	if m.CullFront {
+		id |= cullFrontPipeline
+	}
+	if (m.DepthWrite == DepthWriteOff && !blend) || (m.DepthWrite == DepthWriteOn && blend) {
+		id |= depthWriteFlippedPipeline
+	}
+	if m.NoDepthTest {
+		id |= noDepthTestPipeline
+	}
 	return id
+}
+
+// pipelineState returns the face culling and the depth state of the pipeline of PipelineID id; the front-face winding of its mirroredPipeline bit is the caller's.
+func pipelineState(id int, depthFormat gpu.TextureFormat) (gpu.CullMode, *gpu.DepthStencilState) {
+	cull := gpu.CullBack
+	if id&cullFrontPipeline != 0 {
+		cull = gpu.CullFront
+	} else if id&1 != 0 {
+		cull = gpu.CullNone
+	}
+	depth := &gpu.DepthStencilState{Format: depthFormat, DepthWrite: (id&2 == 0) != (id&depthWriteFlippedPipeline != 0), DepthCompare: gpu.CompareLess}
+	if id&noDepthTestPipeline != 0 {
+		depth.DepthCompare = gpu.CompareAlways
+	}
+	return cull, depth
 }
