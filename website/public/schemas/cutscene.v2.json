@@ -435,7 +435,7 @@
           ]
         },
         "pole": {
-          "description": "Pole is the world point [x, y, z] the middle joint of an \"ik\" clip's chain bends towards (required on \"ik\" clips).",
+          "description": "Pole is the optional world point [x, y, z] an \"ik\" chain bends towards. It is required on the two-bone form.",
           "type": "array",
           "items": {
             "type": "number",
@@ -538,6 +538,34 @@
         "end": {
           "description": "End is the scene object ID of the end of an \"ik\" track's chain (the ankle or wrist), a direct child of Lower, which the track places on the goal; its own rotation is left alone (required on \"ik\" tracks, refused on others).",
           "type": "string"
+        },
+        "chain": {
+          "description": "Chain names an arbitrary direct-child IK chain from root to tip. It is mutually exclusive with upper, lower and end.",
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "type": "string"
+          }
+        },
+        "solver": {
+          "description": "Solver selects the chain solver, fabrik (default) or ccd.",
+          "type": "string",
+          "enum": [
+            "fabrik",
+            "ccd"
+          ]
+        },
+        "iterations": {
+          "description": "Iterations is the maximum number of chain solver sweeps. Values <= 0 use the solver default.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "tolerance": {
+          "description": "Tolerance is the world-space distance at which a chain solver stops early. Values <= 0 use the solver default.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
         },
         "group": {
           "description": "Group is the default mixer group for audio clips on a \"sound\" or \"music\" track (defaults to \"sfx\" for sound and \"music\" for music).",

@@ -102,7 +102,7 @@ const (
 	TrackAnimation TrackKind = "animation"
 	// TrackControl plays time-synced nested timeline cutscene files or particle emitter definitions.
 	TrackControl TrackKind = "control"
-	// TrackIK poses a two-bone chain of 3D scene objects (upper, lower, end) so the end reaches a goal object or world point, the middle joint bending towards a pole point. 3D scenes only.
+	// TrackIK poses a two-bone chain of 3D scene objects (upper, lower, end), or an arbitrary direct-child chain, so the end reaches a goal object or world point. 3D scenes only.
 	TrackIK TrackKind = "ik"
 	// TrackAim turns a 3D scene object to face a moving target object or world point.
 	TrackAim TrackKind = "aim"
@@ -254,6 +254,14 @@ type Track struct {
 	Lower string `yaml:"lower,omitempty"`
 	// End is the scene object ID of the end of an "ik" track's chain (the ankle or wrist), a direct child of Lower, which the track places on the goal; its own rotation is left alone (required on "ik" tracks, refused on others).
 	End string `yaml:"end,omitempty"`
+	// Chain names an arbitrary direct-child IK chain from root to tip. It is mutually exclusive with upper, lower and end.
+	Chain []string `yaml:"chain,omitempty,flow" schema:"minItems=3"`
+	// Solver selects the chain solver, fabrik (default) or ccd.
+	Solver string `yaml:"solver,omitempty" schema:"enum=fabrik|ccd"`
+	// Iterations is the maximum number of chain solver sweeps. Values <= 0 use the solver default.
+	Iterations int `yaml:"iterations,omitempty" schema:"minimum=1,maximum=64"`
+	// Tolerance is the world-space distance at which a chain solver stops early. Values <= 0 use the solver default.
+	Tolerance float32 `yaml:"tolerance,omitempty" schema:"minimum=0"`
 	// Group is the default mixer group for audio clips on a "sound" or "music" track (defaults to "sfx" for sound and "music" for music).
 	Group string `yaml:"group,omitempty"`
 	// Clips are the timed clips on this track, in non-decreasing start order. Omitted on "signal" tracks.
@@ -372,7 +380,7 @@ type Clip struct {
 	TargetPos *[3]float32 `yaml:"targetPos,omitempty,flow"`
 	// Axis selects full 3D aiming or yaw-only aiming. Empty means full.
 	Axis string `yaml:"axis,omitempty" schema:"enum=full|yaw"`
-	// Pole is the world point [x, y, z] the middle joint of an "ik" clip's chain bends towards (required on "ik" clips).
+	// Pole is the optional world point [x, y, z] an "ik" chain bends towards. It is required on the two-bone form.
 	Pole *[3]float32 `yaml:"pole,omitempty,flow"`
 	// Cutscene is the project-relative path to a nested timeline cutscene file played by a "control" track clip.
 	Cutscene string `yaml:"cutscene,omitempty"`
@@ -748,7 +756,7 @@ func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, acto
 		}
 	}
 
-	if tr.Kind != TrackIK && (tr.Upper != "" || tr.Lower != "" || tr.End != "") {
+	if tr.Kind != TrackIK && (tr.Upper != "" || tr.Lower != "" || tr.End != "" || len(tr.Chain) > 0 || tr.Solver != "" || tr.Iterations != 0 || tr.Tolerance != 0) {
 		field := "upper"
 		if tr.Upper == "" {
 			field = "lower"
@@ -756,7 +764,16 @@ func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, acto
 				field = "end"
 			}
 		}
-		return loaderr.Errorf(loaderr.Join(tPath, field), "remove upper, lower and end from tracks that are not ik tracks", "cutscene: track %d (%s): upper, lower and end are only valid on ik tracks", ti, tr.Kind)
+		if len(tr.Chain) > 0 {
+			field = "chain"
+		} else if tr.Solver != "" {
+			field = "solver"
+		} else if tr.Iterations != 0 {
+			field = "iterations"
+		} else if tr.Tolerance != 0 {
+			field = "tolerance"
+		}
+		return loaderr.Errorf(loaderr.Join(tPath, field), "remove ik chain fields from tracks that are not ik tracks", "cutscene: track %d (%s): ik chain fields are only valid on ik tracks", ti, tr.Kind)
 	}
 
 	if tr.Group != "" && tr.Kind != TrackSound && tr.Kind != TrackMusic {
@@ -963,7 +980,7 @@ func checkClip(ti, ci int, tr *Track, cl *Clip, length time.Duration, clipIDs ma
 	case TrackControl:
 		return checkControlClip(cPath, prefix, cl)
 	case TrackIK:
-		return checkIKClip(cPath, prefix, cl)
+		return checkIKClip(cPath, prefix, tr, cl)
 	case TrackAim:
 		return checkAimClip(cPath, prefix, cl)
 	}
@@ -1401,7 +1418,47 @@ func checkIKTrack(ti int, tr *Track, seen2D, seen3D *bool) error {
 	if tr.Target != "" {
 		return loaderr.Errorf(loaderr.Join(tPath, "target"), "name the goal on each ik clip's target or targetPos, and the chain with upper, lower and end", "cutscene: track %d (ik): target is not valid on ik tracks", ti)
 	}
+	if len(tr.Chain) > 0 {
+		if tr.Upper != "" || tr.Lower != "" || tr.End != "" {
+			return loaderr.Errorf(loaderr.Join(tPath, "chain"), "use chain by itself, or remove it and set upper, lower and end", "cutscene: track %d (ik): chain cannot be combined with upper, lower or end", ti)
+		}
+		if len(tr.Chain) < 3 {
+			return loaderr.Errorf(loaderr.Join(tPath, "chain"), "set at least three direct-child scene object IDs from root to tip", "cutscene: track %d (ik): chain requires at least three objects", ti)
+		}
+		seen := make(map[string]bool, len(tr.Chain))
+		for i, id := range tr.Chain {
+			if strings.TrimSpace(id) == "" {
+				return loaderr.Errorf(loaderr.Join(tPath, "chain", i), "set a non-blank scene object ID", "cutscene: track %d (ik): chain object %d is blank", ti, i)
+			}
+			if seen[id] {
+				return loaderr.Errorf(loaderr.Join(tPath, "chain", i), "name each chain object once", "cutscene: track %d (ik): chain repeats %q", ti, id)
+			}
+			seen[id] = true
+		}
+		if tr.Solver != "" && tr.Solver != "fabrik" && tr.Solver != "ccd" {
+			return loaderr.Errorf(loaderr.Join(tPath, "solver"), "set solver to fabrik or ccd", "cutscene: track %d (ik): unknown chain solver %q", ti, tr.Solver)
+		}
+		if tr.Iterations < 0 || tr.Iterations > 64 {
+			return loaderr.Errorf(loaderr.Join(tPath, "iterations"), "set iterations to 1..64 or omit it", "cutscene: track %d (ik): invalid iterations %d", ti, tr.Iterations)
+		}
+		if tr.Tolerance < 0 || math.IsNaN(float64(tr.Tolerance)) || math.IsInf(float64(tr.Tolerance), 0) {
+			return loaderr.Errorf(loaderr.Join(tPath, "tolerance"), "set tolerance to a finite non-negative distance", "cutscene: track %d (ik): invalid tolerance %v", ti, tr.Tolerance)
+		}
+	} else {
+		if tr.Solver != "" || tr.Iterations != 0 || tr.Tolerance != 0 {
+			field := "solver"
+			if tr.Iterations != 0 {
+				field = "iterations"
+			} else if tr.Tolerance != 0 {
+				field = "tolerance"
+			}
+			return loaderr.Errorf(loaderr.Join(tPath, field), "set chain before configuring its solver", "cutscene: track %d (ik): chain solver settings require chain", ti)
+		}
+	}
 	joints := []struct{ field, id string }{{"upper", tr.Upper}, {"lower", tr.Lower}, {"end", tr.End}}
+	if len(tr.Chain) > 0 {
+		joints = nil
+	}
 	for i, j := range joints {
 		if strings.TrimSpace(j.id) == "" {
 			return loaderr.Errorf(loaderr.Join(tPath, j.field), fmt.Sprintf("set %s to a scene object id of the ik chain", j.field), "cutscene: track %d (ik): requires %s", ti, j.field)
@@ -1420,7 +1477,7 @@ func checkIKTrack(ti int, tr *Track, seen2D, seen3D *bool) error {
 }
 
 // checkIKClip checks an ik clip: exactly one of target or targetPos, a pole, optional easeIn and easeOut, and no field of another track kind.
-func checkIKClip(cPath, prefix string, cl *Clip) error {
+func checkIKClip(cPath, prefix string, tr *Track, cl *Clip) error {
 	if cl.Action != "" || has2DCameraFields(cl) || hasAny3DFields(cl) || cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop || cl.Animation != "" || cl.Hold || cl.Cutscene != "" || cl.Particles != "" || len(cl.Custom) > 0 {
 		return loaderr.Errorf(cPath, "keep only target or targetPos, pole, easeIn, easeOut and easing on an ik clip", "%s (ik): uses fields belonging to another track kind", prefix)
 	}
@@ -1428,7 +1485,7 @@ func checkIKClip(cPath, prefix string, cl *Clip) error {
 	if hasTarget == (cl.TargetPos != nil) {
 		return loaderr.Errorf(cPath, "set exactly one of target (a scene object id) or targetPos ([x, y, z]) on the ik clip", "%s (ik): requires exactly one of target or targetPos", prefix)
 	}
-	if cl.Pole == nil {
+	if cl.Pole == nil && len(tr.Chain) == 0 {
 		return loaderr.Errorf(loaderr.Join(cPath, "pole"), "set pole to the world point [x, y, z] the middle joint bends towards", "%s (ik): requires pole", prefix)
 	}
 	return checkEaseBlend(cPath, prefix, "ik", cl)
