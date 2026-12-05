@@ -53,14 +53,14 @@ Your game draws into one NSGo view (`Canvas`, pixel buffer, shader, or GPU view)
 - **Visual 2D & 3D scene editor**: Run `go tool game editor` for a live viewport, scene hierarchy, inspector, transform gizmos, asset browser and Go plugin API ([Editor Guide](docs/en/editor.md)).
 - **Plain-text YAML everything**: Scenes, prefabs, materials, animations, data tables, bullet patterns, quests, input maps and project settings are versioned, schema-validated YAML—clean to review in Git and easy for both humans and AI agents to edit ([File Formats](docs/en/formats.md)).
 - **Built for AI coding agents**: Ships `llms.txt` / `llms-full.txt`, JSON Schemas, runtime scene inspection via [`game/mcp`](docs/en/mcp.md), deterministic [`statedump`](docs/en/statedump.md) diffs and an installable [Agent Skill](docs/en/agent-skill.md).
-- **141 modular packages & 26 starter templates**: From sprites, tilemaps and rigid-body physics to glTF PBR rendering, dedicated servers and self-hosted leaderboards—every package documented and marked `stable` or `experimental` ([API Stability](docs/en/stability.md)).
+- **141 modular packages & 27 starter templates**: From sprites, tilemaps and rigid-body physics to glTF PBR rendering, dedicated servers and self-hosted leaderboards—every package documented and marked `stable` or `experimental` ([API Stability](docs/en/stability.md)).
 
 ## Quick Start
 
 Requires **Go 1.27+** and **NSGo `v0.4.0+`** (iOS builds require macOS and Xcode).
 
 ```sh
-# 1. Create a new game project (add -template <name> to pick from 26 templates)
+# 1. Create a new game project (add -template <name> to pick from 27 templates)
 go run github.com/nsgo-dev/game/cmd/game@latest new mygame
 
 # 2. Run natively with hot reload on save
@@ -103,7 +103,7 @@ Import only what you need from `github.com/nsgo-dev/game`. Browse the full inter
 
 ## Starter Templates
 
-Scaffold a working, tested game from any of 26 templates with `go run github.com/nsgo-dev/game/cmd/game@latest new -template <name> mygame` (or `nsgo init -template github.com/nsgo-dev/game/template/<name>`). Run `go run github.com/nsgo-dev/game/cmd/game@latest new -list` or read [Templates](docs/en/templates.md) ([中文](docs/zh/templates.md)) for details.
+Scaffold a working, tested game from any of 27 templates with `go run github.com/nsgo-dev/game/cmd/game@latest new -template <name> mygame` (or `nsgo init -template github.com/nsgo-dev/game/template/<name>`). Run `go run github.com/nsgo-dev/game/cmd/game@latest new -list` or read [Templates](docs/en/templates.md) ([中文](docs/zh/templates.md)) for details.
 
 | 2D Templates | Description | 3D & Specialty Templates | Description |
 | --- | --- | --- | --- |
@@ -163,7 +163,7 @@ game/
 │  ├─ online/           online services and netplay
 │  ├─ tooling/          build and dev-time tooling that a release build does not link
 │  └─ editor/           the scene editor (theme/, keychain/, editorcmd/, editormcp/, internal/<feature>/)
-├─ template/            26 Go-module starter templates for game new / nsgo init
+├─ template/            27 Go-module starter templates for game new / nsgo init
 ├─ examples/            playable sample games, the dedicated server and visual-novel samples, and the 9-chapter tutorial
 ├─ library/             shared asset, plugin and template library index
 ├─ skills/              Agent Skills package (bunx skills add nsgo-dev/game)

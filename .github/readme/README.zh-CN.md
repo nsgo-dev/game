@@ -53,14 +53,14 @@
 - **可视化 2D 与 3D 场景编辑器**：运行 `go tool game editor`，即可使用实时视口、场景层级、检查器、变换操纵器、资源浏览器和 Go 插件 API（[编辑器指南](../../docs/zh/editor.md)）。
 - **一切皆纯文本 YAML**：场景、预制体、材质、动画、数据表、弹幕模式、任务、输入映射和项目设置都是带版本号、经 schema 校验的 YAML，在 Git 里审阅清晰，人和 AI 智能体都容易编辑（[文件格式](../../docs/zh/formats.md)）。
 - **为 AI 编程智能体而设计**：附带 `llms.txt` / `llms-full.txt`、JSON Schema、通过 [`game/mcp`](../../docs/zh/mcp.md) 进行的运行时场景检查、确定性的 [`statedump`](../../docs/zh/statedump.md) 差异对比，以及可安装的[智能体技能](../../docs/zh/agent-skill.md)。
-- **141 个模块化包和 26 个入门模板**：从精灵、瓦片地图、刚体物理到 glTF PBR 渲染、专用服务器和自托管排行榜，每个包都有文档，并标注为 `stable` 或 `experimental`（[API 稳定性](../../docs/zh/stability.md)）。
+- **141 个模块化包和 27 个入门模板**：从精灵、瓦片地图、刚体物理到 glTF PBR 渲染、专用服务器和自托管排行榜，每个包都有文档，并标注为 `stable` 或 `experimental`（[API 稳定性](../../docs/zh/stability.md)）。
 
 ## 快速开始
 
 需要 **Go 1.27+** 和 **NSGo `v0.4.0+`**（构建 iOS 需要 macOS 和 Xcode）。
 
 ```sh
-# 1. 创建新游戏项目（加上 -template <name> 可从 26 个模板中选择）
+# 1. 创建新游戏项目（加上 -template <name> 可从 27 个模板中选择）
 go run github.com/nsgo-dev/game/cmd/game@latest new mygame
 
 # 2. 以原生方式运行，保存时热重载
@@ -103,7 +103,7 @@ bunx skills add nsgo-dev/game
 
 ## 入门模板
 
-用 `go run github.com/nsgo-dev/game/cmd/game@latest new -template <name> mygame`（或 `nsgo init -template github.com/nsgo-dev/game/template/<name>`）可以从 26 个模板中任选一个，生成可运行、带测试的游戏。运行 `go run github.com/nsgo-dev/game/cmd/game@latest new -list` 或阅读[模板](../../docs/zh/templates.md)了解详情。
+用 `go run github.com/nsgo-dev/game/cmd/game@latest new -template <name> mygame`（或 `nsgo init -template github.com/nsgo-dev/game/template/<name>`）可以从 27 个模板中任选一个，生成可运行、带测试的游戏。运行 `go run github.com/nsgo-dev/game/cmd/game@latest new -list` 或阅读[模板](../../docs/zh/templates.md)了解详情。
 
 | 2D 模板 | 说明 | 3D 与特色模板 | 说明 |
 | --- | --- | --- | --- |
@@ -161,7 +161,7 @@ game/
 │  ├─ online/           在线服务与 netplay
 │  ├─ tooling/          发布构建不会链接的构建与开发期工具
 │  └─ editor/           场景编辑器（theme/、keychain/、editorcmd/、editormcp/、internal/<feature>/）
-├─ template/            26 个 Go 模块形式的入门模板，供 game new / nsgo init 使用
+├─ template/            27 个 Go 模块形式的入门模板，供 game new / nsgo init 使用
 ├─ examples/            可玩示例游戏、专用服务器与视觉小说示例，以及 9 章教程
 ├─ library/             共享的资源、插件与模板库索引
 ├─ skills/              Agent Skills 包（bunx skills add nsgo-dev/game）
