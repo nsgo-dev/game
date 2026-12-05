@@ -2,6 +2,7 @@ package cutscene_test
 
 import (
 	"bytes"
+	"errors"
 	"math"
 	"os"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/cutscene"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 )
 
 const intro = `version: 1
@@ -57,6 +59,90 @@ func TestParseReadsTimelineFixture(t *testing.T) {
 	}
 	if !bytes.Equal(out, data) {
 		t.Fatalf("round-trip mismatch:\n%s\nwant:\n%s", out, data)
+	}
+}
+
+func TestStretchTrackValidation(t *testing.T) {
+	const head = "version: 2\nkind: timeline\nlength: 2s\ntracks:\n"
+	valid := []byte(head + "  - kind: stretch\n    object: rod\n    axis: y\n    volume: xz\n    restLength: 1\n    clips:\n      - start: 0s\n        duration: 2s\n        target: pin\n        bulge: 1\n        easeIn: 200ms\n        easeOut: 200ms\n")
+	if c, err := cutscene.Parse(valid); err != nil || c.Tracks[0].Kind != cutscene.TrackStretch {
+		t.Fatalf("stretch parse = %#v, %v", c, err)
+	}
+	for _, ok := range []string{
+		"  - kind: stretch\n    object: rod\n    clips: [{start: 0s, duration: 1s, targetPos: [1, 2, 0]}]\n",
+		"  - kind: stretch\n    object: rod\n    axis: -x\n    volume: yz\n    clips: [{start: 0s, duration: 1s, target: pin}]\n",
+		"  - kind: stretch\n    object: rod\n    axis: z\n    volume: y\n    clips: [{start: 0s, duration: 1s, target: pin, bulge: 0}]\n",
+		"  - kind: stretch\n    object: rod\n    axis: x\n    volume: none\n    clips: [{start: 0s, duration: 1s, target: pin}]\n",
+	} {
+		if _, err := cutscene.Parse([]byte(head + ok)); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, tc := range []struct{ name, tracks, field string }{
+		{"no object", "  - kind: stretch\n    clips: [{start: 0s, duration: 1s, target: pin}]\n", "tracks[0].object"},
+		{"track target", "  - kind: stretch\n    object: rod\n    target: pin\n    clips: [{start: 0s, duration: 1s, target: pin}]\n", "tracks[0].target"},
+		{"bad axis", "  - kind: stretch\n    object: rod\n    axis: bad\n    clips: [{start: 0s, duration: 1s, target: pin}]\n", "tracks[0].axis"},
+		{"bad volume", "  - kind: stretch\n    object: rod\n    volume: w\n    clips: [{start: 0s, duration: 1s, target: pin}]\n", "tracks[0].volume"},
+		{"volume names default axis", "  - kind: stretch\n    object: rod\n    volume: xy\n    clips: [{start: 0s, duration: 1s, target: pin}]\n", "tracks[0].volume"},
+		{"volume names axis", "  - kind: stretch\n    object: rod\n    axis: x\n    volume: x\n    clips: [{start: 0s, duration: 1s, target: pin}]\n", "tracks[0].volume"},
+		{"volume names negative axis", "  - kind: stretch\n    object: rod\n    axis: -z\n    volume: xz\n    clips: [{start: 0s, duration: 1s, target: pin}]\n", "tracks[0].volume"},
+		{"zero restLength", "  - kind: stretch\n    object: rod\n    restLength: 0\n    clips: [{start: 0s, duration: 1s, target: pin}]\n", "tracks[0].restLength"},
+		{"negative restLength", "  - kind: stretch\n    object: rod\n    restLength: -1\n    clips: [{start: 0s, duration: 1s, target: pin}]\n", "tracks[0].restLength"},
+		{"NaN restLength", "  - kind: stretch\n    object: rod\n    restLength: .nan\n    clips: [{start: 0s, duration: 1s, target: pin}]\n", "tracks[0].restLength"},
+		{"infinite restLength", "  - kind: stretch\n    object: rod\n    restLength: .inf\n    clips: [{start: 0s, duration: 1s, target: pin}]\n", "tracks[0].restLength"},
+		{"no goal", "  - kind: stretch\n    object: rod\n    clips: [{start: 0s, duration: 1s}]\n", "tracks[0].clips[0]"},
+		{"both goals", "  - kind: stretch\n    object: rod\n    clips: [{start: 0s, duration: 1s, target: pin, targetPos: [0, 1, 0]}]\n", "tracks[0].clips[0]"},
+		{"NaN targetPos", "  - kind: stretch\n    object: rod\n    clips: [{start: 0s, duration: 1s, targetPos: [.nan, 1, 0]}]\n", "tracks[0].clips[0].targetPos[0]"},
+		{"infinite bulge", "  - kind: stretch\n    object: rod\n    clips: [{start: 0s, duration: 1s, target: pin, bulge: .inf}]\n", "tracks[0].clips[0].bulge"},
+		{"hold", "  - kind: stretch\n    object: rod\n    clips: [{start: 0s, duration: 1s, target: pin, hold: true}]\n", "tracks[0].clips[0]"},
+		{"hold easing", "  - kind: stretch\n    object: rod\n    clips: [{start: 0s, duration: 1s, target: pin, easing: hold}]\n", "tracks[0].clips[0]"},
+		{"negative easeIn", "  - kind: stretch\n    object: rod\n    clips: [{start: 0s, duration: 1s, target: pin, easeIn: -5s}]\n", "tracks[0].clips[0].easeIn"},
+		{"ease longer than clip", "  - kind: stretch\n    object: rod\n    clips: [{start: 0s, duration: 1s, target: pin, easeOut: 1500ms}]\n", "tracks[0].clips[0].easeOut"},
+		{"dialogue line", "  - kind: stretch\n    object: rod\n    clips: [{start: 0s, duration: 1s, target: pin, line: hello}]\n", "tracks[0].clips[0]"},
+		{"ik pole", "  - kind: stretch\n    object: rod\n    clips: [{start: 0s, duration: 1s, target: pin, pole: [0, 0, 0]}]\n", "tracks[0].clips[0]"},
+		{"camera action", "  - kind: stretch\n    object: rod\n    clips: [{start: 0s, duration: 1s, target: pin, action: move3d}]\n", "tracks[0].clips[0]"},
+		{"aim axis", "  - kind: stretch\n    object: rod\n    clips: [{start: 0s, duration: 1s, target: pin, axis: yaw}]\n", "tracks[0].clips[0]"},
+		{"custom", "  - kind: stretch\n    object: rod\n    clips: [{start: 0s, duration: 1s, target: pin, custom: {a: 1}}]\n", "tracks[0].clips[0]"},
+		{"2D actions", "  - kind: camera\n    clips: [{start: 0s, duration: 1s, action: hold, toX: 1, toY: 2}]\n  - kind: stretch\n    object: rod\n    clips: [{start: 0s, duration: 1s, target: pin}]\n", "tracks[1].kind"},
+		{"object on ik", "  - kind: ik\n    upper: a\n    lower: b\n    end: c\n    object: rod\n    clips: [{start: 0s, duration: 1s, target: pin, pole: [0, 0, 0]}]\n", "tracks[0].object"},
+		{"volume on activation", "  - kind: activation\n    target: a\n    volume: xz\n    clips: [{start: 0s, duration: 1s}]\n", "tracks[0].volume"},
+		{"restLength on aim", "  - kind: aim\n    target: a\n    restLength: 1\n    clips: [{start: 0s, duration: 1s, target: pin}]\n", "tracks[0].restLength"},
+		{"bulge on dialogue", "  - kind: dialogue\n    clips: [{start: 0s, duration: 1s, speaker: a, line: hi, bulge: 3}]\n", "tracks[0].clips[0]"},
+		{"bulge on ik", "  - kind: ik\n    upper: a\n    lower: b\n    end: c\n    clips: [{start: 0s, duration: 1s, target: pin, pole: [0, 0, 0], bulge: 1}]\n", "tracks[0].clips[0]"},
+		{"bulge on aim", "  - kind: aim\n    target: a\n    clips: [{start: 0s, duration: 1s, target: pin, bulge: 1}]\n", "tracks[0].clips[0]"},
+		{"bulge on camera", "  - kind: camera\n    clips: [{start: 0s, duration: 1s, action: shot, pos: [0, 0, 5], lookAt: [0, 0, 0], bulge: 1}]\n", "tracks[0].clips[0]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := cutscene.Parse([]byte(head + tc.tracks))
+			if err == nil {
+				t.Fatal("accepted invalid stretch")
+			}
+			var le *loaderr.Error
+			if !errors.As(err, &le) || le.Field != tc.field {
+				t.Fatalf("err = %v, want field %q", err, tc.field)
+			}
+		})
+	}
+}
+
+func TestStretchTrackRoundTripsAndIsBuiltin(t *testing.T) {
+	text := "# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json\nversion: 2\nkind: timeline\nlength: 2s\ntracks:\n  - id: piston\n    kind: stretch\n    object: rod_pivot\n    axis: -x\n    volume: z\n    restLength: 1.5\n    clips:\n      - id: follow\n        start: 0s\n        duration: 2s\n        target: crank_pin\n        easeIn: 200ms\n        bulge: 2\n"
+	c, err := cutscene.Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cutscene.Encode(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != text {
+		t.Fatalf("encoded\n%s\nwant\n%s", out, text)
+	}
+	if !cutscene.IsBuiltinTrackKind(cutscene.TrackStretch) {
+		t.Fatal("stretch is not a built-in track kind")
+	}
+	if err := cutscene.ValidateTrackKindSpec(cutscene.TrackKindSpec{Kind: cutscene.TrackStretch}); err == nil {
+		t.Fatal("a custom track kind may override stretch")
 	}
 }
 

@@ -204,6 +204,9 @@ func (c *checker) checkCutscene(p string) {
 			if sInfo != nil {
 				c.checkIKTrack(p, doc.Scene, sInfo, tr, tIdx, lineAt)
 			}
+		case cutscene.TrackStretch:
+			// cutscene.NewTimelinePlayer refuses stretch tracks until their pose solver lands (#3256), so report them here rather than at play time.
+			c.problem(p, lineAt("tracks", tIdx, "kind"), "cutscene stretch track: stretch tracks are not playable yet")
 		case cutscene.TrackControl:
 			if tr.Target != "" && sInfo != nil {
 				if _, ok := sInfo.objects[tr.Target]; !ok {

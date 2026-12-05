@@ -228,6 +228,12 @@ func newTimelinePlayer(c Cutscene, target TimelineTarget, nesting *nestingState)
 	if c.EffectiveKind() != KindTimeline {
 		return nil, timelineFieldError("kind", "cutscene: video cutscene cannot be played with TimelinePlayer")
 	}
+	// The stretch track format is defined ahead of its pose solver (#3256); refuse it by name instead of playing the cutscene without it.
+	for ti := range c.Tracks {
+		if c.Tracks[ti].Kind == TrackStretch {
+			return nil, timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (stretch): stretch tracks are not playable yet", ti))
+		}
+	}
 	has2D, has3D := cutsceneHasDimensions(c)
 	p := &TimelinePlayer{
 		c:            c,

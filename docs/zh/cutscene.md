@@ -146,6 +146,7 @@ tracks:
 | `control` | `id`、`name`、`kind`，可选 `target`、`clips` | 在 `cutscene`（嵌套时间轴过场动画路径，防循环且上限为 `MaxNestingDepth`）与 `particles`（2D 粒子定义路径，可选片段 `target`、`offsetX`、`offsetY`）中二选一。 |
 | `ik`（3D，场景 v4+） | `id`、`name`、`kind`、`upper`、`lower`、`end`（场景对象 ID，每个都是前一个的子对象）、`clips` | 在 `target`（场景对象 ID）与 `targetPos`（`[x, y, z]` 世界坐标点）中二选一，`pole`（中间关节弯向的 `[x, y, z]` 世界坐标点），可选 `easeIn`、`easeOut`、`easing`。见下文“两段骨骼 IK 轨道（3D）”。 |
 | `aim`（3D，场景 v4+） | `id`、`name`、`kind`、`target`（场景对象 ID）、`clips` | 在 `target` 与 `targetPos` 中二选一，可选 `offset`、`axis: full|yaw`、`easeIn`、`easeOut`、`easing`。使对象的 -Z 轴朝向目标。 |
+| `stretch`（3D，仅格式） | `id`、`name`、`kind`、`object`（场景对象 ID），可选 `axis`、`volume`、`restLength`、`clips` | 在 `target` 与 `targetPos` 中二选一，可选 `bulge`、`easeIn`、`easeOut`、`easing`。尚不可播放，见下文“3D 拉伸轨道（仅格式）”。 |
 | `<namespace>.<name>` | `id`、`name`、`kind`，可选 `target`、`clips` | 通过 `cutscene.RegisterTrackKind(spec)` 注册；片段参数写在 `custom:` 下（确定性键序），可选 `easeIn`、`easeOut`、`easing` 与 `hold`。 |
 
 `kind: aim` 轨道在每次 `Update` 与 `Seek` 中让场景对象的本地 -Z 轴朝向移动目标或世界坐标点。`axis: yaw` 只绕 +Y 旋转，保留俯仰与滚转；对象与目标必须是 3D 场景对象，且不能把自身或子对象作为目标。
@@ -232,6 +233,32 @@ tracks:
 - 求解只写入 `upper` 与 `lower` 的局部旋转（同时写到它们的 `scene3d.Node` 与场景对象上）；`end` 保留自身的旋转。在整个过场动画期间（不只是片段内），每一帧开始时、其他轨道与求解运行之前，`upper` 与 `lower` 的局部旋转都会重置为 `NewTimelinePlayer` 时的值，因此游戏在播放期间给它们设置的旋转会被覆盖；它们的位置与缩放不受影响。片段之间与片段之外，关节保持其他轨道给出的旋转。每一帧都从该姿态开始求解，因此 `Seek(t)` 与逐步推进到 `t` 得到相同姿态，`Reset` 会还原关节。在嵌套过场动画（`control` 片段）中，嵌套播放器只在父过场动画处于该片段的时间窗口内时才设置姿态，因此在窗口之前与之后，`Seek` 与逐步推进可能留下不同的姿态，与嵌套过场动画的其他轨道相同。
 - 目标在够得着的范围内时，`end` 在绘制出的场景中落在目标上；够不着时链条完全伸直并指向目标。骨骼长度始终不变。链条在 `upper` 父对象的空间中、用场景绘制所用的矩阵求解，因此祖先可以有任意缩放（包括非均匀缩放），`lower` 与 `end` 也可以；`upper` 自身的各轴缩放必须相同。播放期间由 actor 或 animation 轨道把 `upper` 缩放为非均匀时不会被检查出来，`end` 会偏离目标。
 - `ik` 轨道与 `move3d` 一样只用于 3D。`Parse` 拒绝缺少 `upper`、`lower` 或 `end`、关节重复或带有轨道级 `target` 的轨道，也拒绝没有恰好一个 `target` 或 `targetPos`、缺少 `pole` 或含非有限坐标的片段。`NewTimelinePlayer` 与 `game check` 拒绝场景中不存在的对象、关节并非依次为前一个子对象的链条、缩放非均匀的 `upper`，以及属于该链条或位于其下方的 `target`。
+
+### 3D 拉伸轨道（仅格式）
+
+`kind: stretch` 预留给“让场景对象的一个轴朝向移动目标，并按目标距离缩放该对象”的功能。目前只有文件格式：`Parse` 与 `Validate` 接受并校验它，但在姿态求解落地之前（#3256），`NewTimelinePlayer` 会拒绝含 `stretch` 轨道的过场动画（`stretch tracks are not playable yet`），`game check` 也会报告它。
+
+```yaml
+- id: piston
+  kind: stretch
+  object: rod_pivot      # 原点为固定端的场景对象
+  axis: y                # 可选：x、y（默认）、z、-x、-y 或 -z
+  volume: xz             # 可选：除 axis 以外的一个或两个轴，或 none；默认为另外两个轴
+  restLength: 1          # 可选，有限正数：对象保持场景缩放时的目标距离
+  clips:
+    - id: follow
+      start: 0s
+      duration: 2s
+      target: crank_pin  # 或 targetPos: [x, y, z]
+      bulge: 1           # 可选的有限体积指数，默认 1
+      easeIn: 200ms
+      easeOut: 200ms
+```
+
+- 轨道必须设置 `object`，并拒绝轨道级 `target`；其他轨道上的 `object`、`axis`、`volume` 与 `restLength` 会被拒绝。
+- `volume` 指定对象拉伸时随之收缩的轴：`xy`、`xz`、`yz`、`x`、`y`、`z` 或 `none`。它不能包含拉伸轴，因此 `axis: x` 时可选 `yz`、`y`、`z` 与 `none`。省略时表示 `axis` 以外的两个轴（默认 `y` 时为 `xz`）。
+- 每个片段恰好指定一个目标：`target` 或有限的 `targetPos`，并可设置有限的 `bulge`；其他片段上的 `bulge` 会被拒绝。`easeIn`、`easeOut` 与 `easing` 的校验与 `ik` 片段相同；`hold` 与其他轨道类型的字段会被拒绝。
+- 与 `ik` 一样，该轨道只用于 3D：在使用 2D 动作的过场动画中，`Parse` 会拒绝它。
 
 ### 信号标记、激活、动画片段、控制与自定义轨道
 
@@ -370,6 +397,7 @@ player.Step(dt)
 - 校验每个角色、相机、激活、动画、控制与自定义轨道的 `target`（以及 `dolly` / `move3d` 的 `path`）是否存在于引用场景（含继承和实例化的场景）中，且 `useCamera` 指向 3D 相机对象、`dolly` / `move3d` 的 `path` 指向 `Path3D` 对象。
 - 拒绝在 3D 场景中使用 2D 专属动作（`hold`、`pan`、`follow`、`walk`、`drop`、`patrol`），以及在 2D 或版本低于 4 的场景中使用 3D 专属动作（`shot`、`move`、`orbit`、`dolly`、`useCamera`、`move3d`），并在报错中指明片段。
 - 校验 `ik` 轨道所用的场景是版本 4+ 的 3D 场景，其 `upper`、`lower`、`end` 与片段 `target` 对象都存在，每个关节都是前一个的直接子对象，且没有片段 `target` 属于该链条或位于其下方。
+- 报告每条 `stretch` 轨道尚不可播放，因为在姿态求解落地之前 `NewTimelinePlayer` 会拒绝它。
 - 检测嵌套过场动画的递归循环引用及超过 `cutscene.MaxNestingDepth` 的嵌套深度。
 - 校验每个对白片段的 `line` ID 是否存在于项目的 YAML 本地化字符串表（`l10n.ParseYAML`）中，缺失时报告精确的文件与行号。
 

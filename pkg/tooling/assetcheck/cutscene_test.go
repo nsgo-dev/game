@@ -700,3 +700,33 @@ tracks:
 		t.Fatalf("problems:\n%v\nwant:\n%v", got, want)
 	}
 }
+
+func TestCheckCutsceneStretchTrackIsNotPlayableYet(t *testing.T) {
+	const stretch = `version: 2
+kind: timeline
+scene: scenes/rig.scene.yaml
+length: 1s
+tracks:
+  - kind: stretch
+    object: hip
+    clips:
+      - {start: 0s, duration: 1s, target: pedal}
+`
+	fsys := fstest.MapFS{
+		"nsgo.yaml":                      {Data: []byte("name: test\n")},
+		"scenes/rig.scene.yaml":          {Data: []byte(testIKScene)},
+		"cutscenes/piston.cutscene.yaml": {Data: []byte(stretch)},
+	}
+	rep, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range rep.Problems {
+		got = append(got, p.String())
+	}
+	want := []string{`cutscenes/piston.cutscene.yaml:6: cutscene stretch track: stretch tracks are not playable yet`}
+	if !slices.Equal(got, want) {
+		t.Fatalf("problems:\n%v\nwant:\n%v", got, want)
+	}
+}
