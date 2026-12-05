@@ -243,3 +243,26 @@ world.Root().RemoveChild(projNode)
 ### 管线预热
 
 `NewRenderer` 通过设备上已连接的管线缓存编译；设备没有缓存时，它用 `render3d.AttachPipelineCache` 连接一个，因此第二次启动会从 `cx.CacheDir()/pipelines` 读取已编译的管线。游戏先连接的缓存会被保留，并由该设备上的所有渲染器共用。在加载阶段构造渲染器，使内置的 lit 管线在第一帧前完成编译。如果游戏会切换到 `ShadingUnlit`，设置 `RendererOptions.PrecompileUnlit`，让 `NewRenderer` 一并创建这组管线，游戏过程中的 `SetShading` 就不会再编译。`PipelineCacheStats` 报告缓存的命中、未命中与编译次数。
+
+### 导出构建后的场景
+
+`scenemodel.ExportGLB(built, w, opts)` 把 `Built` 中的场景写成二进制 glTF 2.0（`.glb`）文件，Blender、glTF 查看器或其他引擎都能打开，之后的场景也能用 `model:` 放置它。它读取的是实时节点，因此在过场动画的 `TimelinePlayer.Seek` 之后导出，写出的是摆好姿势的场景：
+
+```go
+var buf bytes.Buffer
+report, err := scenemodel.ExportGLB(built, &buf, scenemodel.ExportOptions{})
+if err != nil {
+	return err
+}
+for _, what := range report.Omitted {
+	log.Printf("not exported: %s", what)
+}
+```
+
+- **节点**：图层节点下（对 `BuildObject` 和 `BuildPrefab` 而言是根对象节点下）的每个 scene3d 节点对应一个 glTF 节点，按文档顺序排列，以图层名、对象 ID 或模型节点名命名，保留父子关系以及当前的局部平移、旋转和缩放。构建场景时所挂载的那个父节点的变换不写出。
+- **可见性**：不满足 `EffectiveVisible()` 或 `EffectiveEnabled()` 的节点连同其子树一起跳过，与 `AppendDrawItems` 的跳过规则一致；设置 `ExportOptions.IncludeHidden` 则一并写出。
+- **几何**：每个绘制节点得到一个网格，每个部件对应一个三角形图元（部件具有的 POSITION、NORMAL、TANGENT、TEXCOORD_0、TEXCOORD_1 和 COLOR_0，以及索引）。共享 `MeshID` 的部件共享数据，绘制相同部件的节点共享同一个网格，因此网格地图图块和实例化模型只写一次。只写出 LOD 第 0 级。
+- **材质**：每个 `MaterialID` 对应一个材质，包含基础色、金属度、粗糙度和自发光系数（大于 1 的自发光通过 `KHR_materials_emissive_strength` 写出）、alpha 模式与裁剪值以及双面属性。PNG 或 JPEG 基础色纹理连同采样器以 PNG 形式嵌入，材质的 `uv` 变换写成 `KHR_texture_transform`。
+- **不导出**：KTX2 纹理，金属度-粗糙度、法线、遮蔽和自发光贴图，更粗的 LOD 级别，光照贴图和地形，这些都会列在 `ExportReport.Omitted` 中；灯光、相机、蒙皮和动画也不导出。
+
+同一个场景总是得到逐字节相同的输出。

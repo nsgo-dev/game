@@ -243,3 +243,26 @@ A model's import sidecar can record clip slices and material remaps beside the g
 ### Pipeline warm-up
 
 `NewRenderer` compiles through the pipeline cache attached to the device, and attaches one with `render3d.AttachPipelineCache` when the device has none, so a second launch reads the compiled pipelines from `cx.CacheDir()/pipelines`. A cache the game attached first is kept and shared by every renderer on the device. Construct the renderer during loading so its built-in lit pipeline is compiled before the first frame. If a game switches to `ShadingUnlit`, set `RendererOptions.PrecompileUnlit` so `NewRenderer` creates that set too and `SetShading` compiles nothing during play. `PipelineCacheStats` reports the cache's hits, misses and compilations.
+
+### Exporting a built scene
+
+`scenemodel.ExportGLB(built, w, opts)` writes the scene a `Built` holds as a binary glTF 2.0 (`.glb`) file that Blender, a glTF viewer or another engine opens, and that a later scene can place with `model:`. It reads the live nodes, so exporting after a cutscene's `TimelinePlayer.Seek` writes the posed scene:
+
+```go
+var buf bytes.Buffer
+report, err := scenemodel.ExportGLB(built, &buf, scenemodel.ExportOptions{})
+if err != nil {
+	return err
+}
+for _, what := range report.Omitted {
+	log.Printf("not exported: %s", what)
+}
+```
+
+- **Nodes**: one glTF node per scene3d node under the layer nodes (or, for `BuildObject` and `BuildPrefab`, under the root object nodes), in document order, named after the layer, the object ID or the model node, with its parent and children and its current local translation, rotation and scale. The transform of the node the scene was built under is not written.
+- **Visibility**: nodes that are not `EffectiveVisible()` or `EffectiveEnabled()` are skipped with their subtrees, as `AppendDrawItems` skips them; `ExportOptions.IncludeHidden` writes them too.
+- **Geometry**: each drawing node gets a mesh with one triangle primitive per part (POSITION, NORMAL, TANGENT, TEXCOORD_0, TEXCOORD_1 and COLOR_0 when the part has them, and indices). Parts that share a `MeshID` share their data, and nodes that draw the same parts share one mesh, so grid map tiles and instanced models are written once. Only LOD level 0 is written.
+- **Materials**: one material per `MaterialID` with the base color, metallic, roughness and emissive factors (an emissive above 1 through `KHR_materials_emissive_strength`), alpha mode and cutoff, and double-sidedness. A PNG or JPEG base color texture is embedded as PNG with its sampler, and a material's `uv` transform is written as `KHR_texture_transform`.
+- **Not exported**: KTX2 textures, the metallic-roughness, normal, occlusion and emissive maps, coarser LOD levels, lightmaps and terrains, each listed in `ExportReport.Omitted`; lights, cameras, skins and animations.
+
+The same scene always gives byte-identical output.
