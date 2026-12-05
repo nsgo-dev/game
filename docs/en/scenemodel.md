@@ -243,3 +243,24 @@ A model's import sidecar can record clip slices and material remaps beside the g
 ### Pipeline warm-up
 
 `NewRenderer` compiles through the pipeline cache attached to the device, and attaches one with `render3d.AttachPipelineCache` when the device has none, so a second launch reads the compiled pipelines from `cx.CacheDir()/pipelines`. A cache the game attached first is kept and shared by every renderer on the device. Construct the renderer during loading so its built-in lit pipeline is compiled before the first frame. If a game switches to `ShadingUnlit`, set `RendererOptions.PrecompileUnlit` so `NewRenderer` creates that set too and `SetShading` compiles nothing during play. `PipelineCacheStats` reports the cache's hits, misses and compilations.
+
+### `cloth3d` component
+
+A scene object declares an XPBD cloth with the built-in `cloth3d` component. The cloth is a grid in the object's local XZ plane, centered on its origin like `mesh: plane`, with row 0 on the -Z edge (`top`) and column 0 on the -X edge (`left`). The object's `material` is the cloth's surface.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `width`, `height` | `1` | Extent along local X and Z in meters, at least `0.01` |
+| `cols`, `rows` | `16` | Quads along X and Z, `1` to `128` |
+| `mass` | `1` | Total mass in kilograms |
+| `particleRadius` | `0.04` | Collision radius of each particle |
+| `stretchCompliance` | `0` | Structural and shear compliance |
+| `bendCompliance` | `0.01` | Bending compliance; `disableBending: true` builds no bending constraints |
+| `pins` | none | Corners `topLeft`, `topRight`, `bottomLeft`, `bottomRight`, or every particle on edge `top`, `bottom`, `left`, `right` |
+| `friction` | `0.4` | Contact friction |
+| `layer`, `mask` | all | Named collision layers, as on `collider3d` |
+| `substeps`, `iterations` | `8`, `6` | `physics3d.DefaultSoftSubsteps` and `DefaultSoftIterations`, each `1` to `64` |
+| `windX`, `windY`, `windZ` | `0` | Constant wind acceleration in m/s² |
+| `rate` | `60` | Fixed simulation rate in steps per second |
+
+Loading refuses an out-of-range value, an unknown pin, field or layer name, and `cloth3d` on an object that also sets `mesh`, `model`, `gridMap` or `terrain`, with the file, line and column. This release defines and validates the component only: `scenemodel.Build` does not build a cloth from it and `Renderer` draws nothing for it yet (#3268).

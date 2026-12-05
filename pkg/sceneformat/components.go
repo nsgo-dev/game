@@ -115,7 +115,7 @@ type Field struct {
 	Min, Max *float64
 	// Step is the increment tools such as the editor's inspector use for a FieldInt or FieldFloat value, and the precision a typed value is rounded to from Min; 0 means 1 for a FieldInt and 0.1 for a FieldFloat. It is refused when negative or not finite, on other kinds, and on a FieldInt when it is not a whole number.
 	Step float64
-	// Enum optionally restricts a FieldString value to one of the listed strings. Refused on other kinds.
+	// Enum optionally restricts a FieldString value, or every element of a FieldStringList value, to one of the listed strings. Refused on other kinds.
 	Enum []string
 	// ResourceKind optionally restricts a FieldResource value to a specific resource kind, such as "curve", "material", "sound", "image", or a plugin kind ("<plugin>.<name>"). Empty accepts any resource file. Refused on other kinds.
 	ResourceKind string
@@ -254,7 +254,7 @@ func normalizeFields(owner, noun string, fields []Field) ([]Field, error) {
 		if f.Kind < FieldBool || f.Kind > FieldResource {
 			return nil, fmt.Errorf("sceneformat: %s has unknown kind %v", where, f.Kind)
 		}
-		if len(f.Enum) > 0 && f.Kind != FieldString {
+		if len(f.Enum) > 0 && f.Kind != FieldString && f.Kind != FieldStringList {
 			return nil, fmt.Errorf("sceneformat: %s is %v and cannot have an enum", where, f.Kind)
 		}
 		if f.ResourceKind != "" {
@@ -754,11 +754,12 @@ func (f Field) check(v any) (any, string) {
 		if v == nil {
 			return []string(nil), ""
 		}
+		var out []string
 		switch xs := v.(type) {
 		case []string:
-			return slices.Clone(xs), ""
+			out = slices.Clone(xs)
 		case []any:
-			out := make([]string, len(xs))
+			out = make([]string, len(xs))
 			for i, elem := range xs {
 				s, ok := elem.(string)
 				if !ok {
@@ -766,10 +767,17 @@ func (f Field) check(v any) (any, string) {
 				}
 				out[i] = s
 			}
-			return out, ""
 		default:
 			return nil, "want list of strings, got " + describeValue(v)
 		}
+		if len(f.Enum) > 0 {
+			for i, s := range out {
+				if !slices.Contains(f.Enum, s) {
+					return nil, fmt.Sprintf("element %d: must be one of %s, got %q", i, strings.Join(f.Enum, ", "), s)
+				}
+			}
+		}
+		return out, ""
 	case FieldPointList:
 		pts, msg := checkPointList(v)
 		if msg != "" {

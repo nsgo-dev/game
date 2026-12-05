@@ -427,7 +427,7 @@ scenes/room.scene.yaml:11:13: sceneformat: object "hero" component "body" field 
 
 ### 内置物理组件（#817）
 
-`sceneformat` 内置六个带版本号的物理组件（`PhysicsComponentVersion = 1`），可通过 `RegisterPhysicsComponents(reg)` 或 `PhysicsComponentRegistry()` 一起注册：
+`sceneformat` 内置七个带版本号的物理组件（`PhysicsComponentVersion = 1`），可通过 `RegisterPhysicsComponents(reg)` 或 `PhysicsComponentRegistry()` 一起注册：
 
 | 组件 | 维度 | 主要字段 |
 | --- | --- | --- |
@@ -437,8 +437,9 @@ scenes/room.scene.yaml:11:13: sceneformat: object "hero" component "body" field 
 | `body3d` | 3D | `version`（`1`）、`kind`（`static`、`kinematic`、`dynamic`、`trigger`）、`mass`、`gravityScale`、`vx`、`vy`、`vz`、`friction`、`restitution`、`linearDamping`、`angularDamping`、`lockRotation`、`layer`、`mask`（`[]string`）、`material`、`physicsMaterial`；声明事件 `enter`、`stay`、`exit` |
 | `collider3d` | 3D | `version`（`1`）、`shape`（`box`、`sphere`、`capsule`、`cylinder`、`convex`、`trimesh`、`heightfield`）、`width`、`height`、`depth`、`radius`、`offsetX`、`offsetY`、`offsetZ`、`rotX`、`rotY`、`rotZ`、`terrain`、`maxVertices`、`layer`、`mask`（`[]string`）、`isTrigger`；声明事件 `enter`、`stay`、`exit` |
 | `trigger3d` | 3D | `version`（`1`）、`shape`（`box`、`sphere`、`capsule`、`cylinder`、`convex`）、`width`、`height`、`depth`、`radius`、`offsetX`、`offsetY`、`offsetZ`、`rotX`、`rotY`、`rotZ`、`maxVertices`、`layer`、`mask`（`[]string`）；声明事件 `enter`、`stay`、`exit` |
+| `cloth3d` | 3D | `version`（`1`）、`width`、`height`、`cols`、`rows`（`1`..`128`）、`mass`、`particleRadius`、`stretchCompliance`、`bendCompliance`、`disableBending`、`pins`（`[]string`：`topLeft`、`topRight`、`bottomLeft`、`bottomRight`、`top`、`bottom`、`left`、`right`）、`friction`、`layer`、`mask`（`[]string`）、`substeps`、`iterations`、`windX`、`windY`、`windZ`、`rate`；目前只有结构定义，见 [scenemodel](scenemodel.md#cloth3d-组件) |
 
-- **具名碰撞层**：`layer` 与 `mask` 直接引用 [`game.yaml`](project.md) 中 `physics.layers` 声明的易读层名，而非原始位掩码（适用于 `collider2d`、`trigger2d`、`body3d`、`collider3d` 和 `trigger3d`）。向 `sceneformat.ParseWith` 传入 `ParseOptions{File: ..., PhysicsLayers: proj.PhysicsLayerTable()}`（`project.File.LoadAutoloads` 与 `Editor.OpenProject` 会自动传入）：任何拼错或未知的层名都会加载失败，并返回带有精确文件路径、从 1 开始的行号、列号、字段路径及合法层列表的 `*loaderr.Error`。
+- **具名碰撞层**：`layer` 与 `mask` 直接引用 [`game.yaml`](project.md) 中 `physics.layers` 声明的易读层名，而非原始位掩码（适用于 `collider2d`、`trigger2d`、`body3d`、`collider3d`、`trigger3d` 和 `cloth3d`）。向 `sceneformat.ParseWith` 传入 `ParseOptions{File: ..., PhysicsLayers: proj.PhysicsLayerTable()}`（`project.File.LoadAutoloads` 与 `Editor.OpenProject` 会自动传入）：任何拼错或未知的层名都会加载失败，并返回带有精确文件路径、从 1 开始的行号、列号、字段路径及合法层列表的 `*loaderr.Error`。
 - **构建与步进（`BuildPhysics`）**：`ps, err := sceneformat.BuildPhysics(built, proj.PhysicsSettings(), lib)` 会构造匹配的 `physics.World`、`physics.RigidWorld` 和 `physics3d.World`（应用项目重力、求解器迭代次数、具名 `Layer`/`Mask` 位掩码、通过 `PhysicsMaterialResolver` 解析的 `*.physics.yaml` 资源、通过 `ModelResolver` 或 `FileResolver` 加载的 `convex`/静态 `trimesh` 模型网格以及通过 `TerrainResolver` 或 `FileResolver` 加载的静态 `*.terrain.yaml` 高度场，并记录到 `ps.Bodies3D`、`ps.TriMeshes3D` 和 `ps.Heightfields3D`）。调用 `ps.Step(dt)` 会推进 2D 运动学与刚体、2D 触发器以及 3D 刚体与触发器，将更新后的局部坐标位姿写回 `BuiltObject.Doc`，并把 `PhysicsTriggerEvent`（`TriggerEnter`、`TriggerStay`、`TriggerExit`）派发到 `ps.OnTrigger` 及已连接的 `ps.Signals`（`enter` / `stay` / `exit`）。
 - **编辑器内运行、视口调试线框、3D 碰撞体手柄与贴合模型包围盒（#902）**：`Editor.PlayIn` 会自动构建并步进 `PhysicsScene`（`Editor.PlayPhysics`、`Editor.PlayTriggerEvents`、`Editor.OnPlayTrigger`），因此包含玩家刚体、墙壁碰撞体与金币触发器的场景无需编写碰撞 Go 代码即可直接在编辑器中运行并触发碰撞与触发事件。`Editor.ShowPhysicsDebug` 开启时（默认开启，可用 `SetShowPhysicsDebug` 切换），2D 与 3D 视口均会绘制每个 `collider2d`、`trigger2d`、`collider3d` 和 `trigger3d` 的线框轮廓（包含圆柱、凸包、三角网格与地形高度场）。将 3D 变换控件切换为 `Gizmo3DCollider`（`View > 3D Gizmo > Collider`、命令面板或快捷键 `shift+c`）即可通过 3D 控件 API 拖拽碰撞体尺寸手柄（`ColliderHandles3D`、`PickGizmo3D`、`BeginGizmoDrag3D`、`UpdateGizmoDrag3D`、`EndGizmoDrag3D`），每次拖拽作为单个撤销步骤提交；点击检查器中的 **Fit to Model Bounds** 按钮（或调用 `Editor.FitCollider3DToBounds`）即可在单个撤销步骤中将碰撞体尺寸和局部偏移贴合到对象网格或 glTF 模型的包围盒。
 

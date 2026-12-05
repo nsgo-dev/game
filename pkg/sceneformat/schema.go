@@ -131,6 +131,12 @@ func fieldSchema(f Field) *jsonschema.Schema {
 	case FieldStringList:
 		fs.Types = []jsonschema.Type{jsonschema.TypeArray}
 		fs.Items = &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeString}}
+		if len(f.Enum) > 0 {
+			fs.Items.Enum = make([]any, len(f.Enum))
+			for i, v := range f.Enum {
+				fs.Items.Enum[i] = v
+			}
+		}
 	case FieldPointList:
 		fs.Types = []jsonschema.Type{jsonschema.TypeArray}
 		two := 2

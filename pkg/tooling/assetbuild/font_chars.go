@@ -303,6 +303,7 @@ var builtinSceneComponents = map[string]bool{
 	"animator":    true,
 	"body2d":      true,
 	"body3d":      true,
+	"cloth3d":     true,
 	"collider2d":  true,
 	"collider3d":  true,
 	"cover":       true,

@@ -243,3 +243,24 @@ world.Root().RemoveChild(projNode)
 ### 管线预热
 
 `NewRenderer` 通过设备上已连接的管线缓存编译；设备没有缓存时，它用 `render3d.AttachPipelineCache` 连接一个，因此第二次启动会从 `cx.CacheDir()/pipelines` 读取已编译的管线。游戏先连接的缓存会被保留，并由该设备上的所有渲染器共用。在加载阶段构造渲染器，使内置的 lit 管线在第一帧前完成编译。如果游戏会切换到 `ShadingUnlit`，设置 `RendererOptions.PrecompileUnlit`，让 `NewRenderer` 一并创建这组管线，游戏过程中的 `SetShading` 就不会再编译。`PipelineCacheStats` 报告缓存的命中、未命中与编译次数。
+
+### `cloth3d` 组件
+
+场景对象使用内置 `cloth3d` 组件声明 XPBD 布料。布料是对象本地 XZ 平面上的网格，像 `mesh: plane` 一样以对象原点为中心，第 0 行在 -Z 边（`top`），第 0 列在 -X 边（`left`）。对象的 `material` 是布料的表面材质。
+
+| 字段 | 默认值 | 含义 |
+| --- | --- | --- |
+| `width`、`height` | `1` | 沿本地 X 与 Z 的尺寸（米），至少 `0.01` |
+| `cols`、`rows` | `16` | 沿 X 与 Z 的四边形数，`1` 到 `128` |
+| `mass` | `1` | 总质量（千克） |
+| `particleRadius` | `0.04` | 每个粒子的碰撞半径 |
+| `stretchCompliance` | `0` | 结构与剪切柔度 |
+| `bendCompliance` | `0.01` | 弯曲柔度；`disableBending: true` 时不建立弯曲约束 |
+| `pins` | 无 | 角点 `topLeft`、`topRight`、`bottomLeft`、`bottomRight`，或整条边 `top`、`bottom`、`left`、`right` 上的所有粒子 |
+| `friction` | `0.4` | 接触摩擦 |
+| `layer`、`mask` | 全部 | 具名碰撞层，与 `collider3d` 相同 |
+| `substeps`、`iterations` | `8`、`6` | 即 `physics3d.DefaultSoftSubsteps` 与 `DefaultSoftIterations`，各为 `1` 到 `64` |
+| `windX`、`windY`、`windZ` | `0` | 恒定风加速度（m/s²） |
+| `rate` | `60` | 固定模拟频率（每秒步数） |
+
+超出范围的值、未知的固定点、字段或层名，以及在同时设置了 `mesh`、`model`、`gridMap` 或 `terrain` 的对象上使用 `cloth3d`，都会让加载失败，并给出文件、行号与列号。当前版本只定义并校验该组件：`scenemodel.Build` 还不会据此构建布料，`Renderer` 也还不会绘制它（#3268）。

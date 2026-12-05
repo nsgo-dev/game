@@ -1456,7 +1456,7 @@ type ParseOptions struct {
 	File string
 	// Components, when non-nil, checks every object's components against the registered types: an unregistered type, a misspelled or unknown field, a value of the wrong kind or out of range fails the load with a *ComponentError carrying File, Line and Column. It also checks the scene's connections, unless the scene instances or inherits other scene files whose objects they may name: an event or handler no component of its object declares, and an argument the handler has no param for or of the wrong kind or out of range, fail the load with a *ConnectionError carrying File, Line and Column.
 	Components *ComponentRegistry
-	// PhysicsLayers, when non-nil, validates every named collision layer and mask in built-in physics components (collider2d, trigger2d, collider3d, trigger3d) against the table. An unknown or misspelled layer name fails the load with a *loaderr.Error carrying File and 1-based Line and Column.
+	// PhysicsLayers, when non-nil, validates every named collision layer and mask in built-in physics components (collider2d, trigger2d, body3d, collider3d, trigger3d, cloth3d) against the table. An unknown or misspelled layer name fails the load with a *loaderr.Error carrying File and 1-based Line and Column.
 	PhysicsLayers *PhysicsLayerTable
 	// VisibilityLayers, when non-nil, validates every named visibility layer in layers, layerOverrides, objects, and overrides against the table. An unknown or misspelled layer name fails the load with a *loaderr.Error carrying File and 1-based Line and Column.
 	VisibilityLayers *VisibilityLayerTable
@@ -2722,6 +2722,10 @@ func validateModel(p []string, where string, o *ObjectDoc) error {
 			return fieldErr(at(p, "csg"), "sceneformat: %s names both csg and terrain %q; keep one", where, o.Terrain)
 		}
 	}
+	if _, ok := o.Components[Cloth3DComponentName]; ok && (o.Mesh != "" || o.Model != "" || o.GridMap != "" || o.Terrain != "") {
+		// The cloth is the object's geometry, so another geometry source on the same object would draw over or under it.
+		return fieldErr(at(p, "components", Cloth3DComponentName), "sceneformat: %s names cloth3d with mesh, model, gridMap or terrain; keep one", where)
+	}
 	if o.ModelNode != "" && o.ModelMesh != "" {
 		return fieldErr(at(p, "modelMesh"), "sceneformat: %s names both modelNode %q and modelMesh %q; keep one", where, o.ModelNode, o.ModelMesh)
 	}
@@ -2767,7 +2771,7 @@ func validateOccluder(p []string, where string, occ *OccluderDoc) error {
 	return nil
 }
 
-// CheckObjectModel checks the fields of o that say what it draws in 3D and how it occludes, as Validate checks them in a version 2 scene: Mesh is "" or one of MeshPrimitives, Model is "" or a slash-separated path to a .gltf or .glb file, Mesh and Model are not both set, nor CSG with Mesh, Model, GridMap or Terrain, nor ModelNode and ModelMesh, ModelNode and ModelMesh require Model, and Occluder (when set) is valid with mode "model" requiring Mesh or Model. It does not check o's descendants, and lets a caller such as an editor refuse an object before it reaches a document.
+// CheckObjectModel checks the fields of o that say what it draws in 3D and how it occludes, as Validate checks them in a version 2 scene: Mesh is "" or one of MeshPrimitives, Model is "" or a slash-separated path to a .gltf or .glb file, Mesh and Model are not both set, nor CSG or a cloth3d component with Mesh, Model, GridMap or Terrain, nor ModelNode and ModelMesh, ModelNode and ModelMesh require Model, and Occluder (when set) is valid with mode "model" requiring Mesh or Model. It does not check o's descendants, and lets a caller such as an editor refuse an object before it reaches a document.
 func CheckObjectModel(o *ObjectDoc) error {
 	where := fmt.Sprintf("object %q", o.ID)
 	if err := validateModel(nil, where, o); err != nil {
