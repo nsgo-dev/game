@@ -1,0 +1,30 @@
+version: 1
+groups:
+  - title:
+      en: Made with
+      zh: 制作工具
+    entries:
+      - name: NSGo
+        role:
+          en: Native UI engine
+          zh: 原生界面引擎
+      - name: nsgo-dev/game
+        role:
+          en: Game layer
+          zh: 游戏层
+  - title:
+      en: Art and sound
+      zh: 美术与音效
+    entries:
+      - name: NSGo Game Contributors
+        role:
+          en: Placeholder sprites and sounds (CC0-1.0)
+          zh: 占位精灵图与音效（CC0-1.0）
+  - title:
+      en: Your team
+      zh: 你的团队
+    entries:
+      - name: Your Name
+        role:
+          en: Design and code
+          zh: 设计与编程

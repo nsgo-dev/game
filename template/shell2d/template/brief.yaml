@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
+version: 1
+basis: assumption
+pitch: An ordinary NSGo app with its own pages that has a small dodge-and-collect arcade game as one of them, pausing under pushed pages and keeping a run for later.
+genre: [2D arcade, app shell]
+platforms: [desktop, web, mobile]
+artDirection: NSGo's own controls in its dark theme around placeholder sprites that are easy to replace with the game's own.
+toneAndAudio: Calm app pages and a light, quick game with a looping track and short cues, each captioned when captions are on.
+feel:
+  basis: assumption
+  summary: The game starts at once from Home, stops the moment another page covers it, and picks up exactly where it was when that page closes.

@@ -1,0 +1,66 @@
+version: 2
+name: Comet Catch
+id: dev.nsgo.cometcatch
+appVersion: 0.1.0
+window:
+  width: 420
+  height: 780
+  minWidth: 320
+  minHeight: 560
+  appearance: dark
+display:
+  width: 360
+  height: 540
+  barColor: '#0b1020'
+input:
+  actions:
+    - name: left
+      bindings:
+        - kind: key
+          key: left
+        - kind: keyCode
+          code: KeyA
+        - kind: gamepadButton
+          button: dpadLeft
+    - name: right
+      bindings:
+        - kind: key
+          key: right
+        - kind: keyCode
+          code: KeyD
+        - kind: gamepadButton
+          button: dpadRight
+    - name: settings
+      bindings:
+        - kind: key
+          key: o
+        - kind: gamepadButton
+          button: start
+    - name: back
+      bindings:
+        - kind: key
+          key: backspace
+        - kind: gamepadButton
+          button: east
+  gamepadAxes:
+    - name: moveX
+      axis: leftX
+audio:
+  buses:
+    - name: music
+      volume: 0.6
+    - name: sfx
+export:
+  output: dist
+  presets:
+    - platform: macos
+      targets: [macos_arm64]
+    - platform: windows
+      targets: [windows_x64]
+    - platform: linux
+      targets: [linux_x64, linux_arm64]
+    - platform: ios
+      targets: [ios]
+    - platform: android
+      targets: [android_arm64]
+    - platform: web
