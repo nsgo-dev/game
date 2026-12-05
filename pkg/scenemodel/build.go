@@ -962,6 +962,30 @@ type gltfObject struct {
 	sidecarLODs []importsettings.ModelLOD
 }
 
+func gltfCameraDoc(gc *gltf.Camera) sceneformat.Camera3DDoc {
+	doc := sceneformat.Camera3DDoc{Projection: sceneformat.ProjectionKind(gc.Type)}
+	near, far := gc.ZNear, gc.ZFar
+	if near > 0 {
+		doc.Near = &near
+	}
+	if far > 0 {
+		doc.Far = &far
+	}
+	switch gc.Type {
+	case gltf.CameraOrthographic:
+		h := 2 * gc.YMag
+		if h > 0 {
+			doc.OrthoHeight = &h
+		}
+	case gltf.CameraPerspective:
+		deg := float32(gc.YFOV * 180 / math.Pi)
+		if deg > 0 {
+			doc.FOV = &deg
+		}
+	}
+	return doc
+}
+
 // nodeWithConsumed builds glTF node ni: under n as a new child node with the glTF node's transform when child is true, and on n itself otherwise. Any coarser _LOD sibling nodes listed in primary[ni] are attached as Part.LODs instead of being emitted as separate nodes, and nodes in consumed are skipped.
 func (g *gltfObject) nodeWithConsumed(ni int, n *scene3d.Node, child bool, consumed map[int]bool, primary map[int][]int) error {
 	gn := &g.doc.Nodes[ni]
@@ -976,6 +1000,26 @@ func (g *gltfObject) nodeWithConsumed(ni int, n *scene3d.Node, child bool, consu
 			return fmt.Errorf("model node %d (%q): %w", ni, gn.Name, err)
 		}
 	}
+	if gn.Camera >= 0 && gn.Camera < len(g.doc.Cameras) {
+		doc := gltfCameraDoc(&g.doc.Cameras[gn.Camera])
+		id := g.object
+		uniqueName := gn.Name != ""
+		if uniqueName {
+			for i, other := range g.doc.Nodes {
+				if i != ni && other.Camera >= 0 && other.Name == gn.Name {
+					uniqueName = false
+					break
+				}
+			}
+		}
+		if uniqueName {
+			id += "/" + gn.Name
+		} else {
+			id += fmt.Sprintf("/#%d", ni)
+		}
+		g.built.Cameras = append(g.built.Cameras, &Camera{Node: at, Object: id, ModelNode: gn.Name, ModelCamera: true, Doc: doc})
+	}
+
 	if gn.Mesh >= 0 && gn.Mesh < len(g.doc.Meshes) {
 		parts, err := g.meshParts(gn.Mesh, gn.Weights)
 		if err != nil {

@@ -243,3 +243,10 @@ world.Root().RemoveChild(projNode)
 ### 管线预热
 
 `NewRenderer` 通过设备上已连接的管线缓存编译；设备没有缓存时，它用 `render3d.AttachPipelineCache` 连接一个，因此第二次启动会从 `cx.CacheDir()/pipelines` 读取已编译的管线。游戏先连接的缓存会被保留，并由该设备上的所有渲染器共用。在加载阶段构造渲染器，使内置的 lit 管线在第一帧前完成编译。如果游戏会切换到 `ShadingUnlit`，设置 `RendererOptions.PrecompileUnlit`，让 `NewRenderer` 一并创建这组管线，游戏过程中的 `SetShading` 就不会再编译。`PipelineCacheStats` 报告缓存的命中、未命中与编译次数。
+
+### 静态毛发
+对象可声明 `fur`（版本 2），设置确定性的数量、种子、长度、宽度、颜色、分段、下垂和法线抖动。毛发只能用于网格或模型对象，并在构建时确定性生成。
+
+### glTF 相机
+
+当 glTF 节点引用相机时，`scenemodel.Build` 会把它导入为附着在该节点上的 3D 相机。透视相机会保留垂直视场角和裁剪面，正交相机会保留垂直范围。相机会获得确定性的对象 ID（`<对象>/<节点名>`；未命名节点使用 `camera_<索引>`），调用方可通过 `Built.Cameras` 或 `RenderImageOptions.CameraID` 选择。glTF 中缺失的可选值使用场景相机默认值。
