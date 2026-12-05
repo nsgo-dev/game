@@ -92,25 +92,43 @@ func renameRoom(from, to string) save.Migration {
 		if v["current"] == from {
 			v["current"] = to
 		}
-		if list, ok := v["visited"].([]any); ok {
-			var ids []string
-			for _, id := range list {
-				s, _ := id.(string)
-				if s == from {
-					s = to
-				}
-				ids = append(ids, s)
+		visited := renamed(v["visited"], from, to)
+		if visited != nil {
+			v["visited"] = visited
+		}
+		if revealed := renamed(v["revealed"], from, to); revealed != nil {
+			// A room both visited and revealed is visited.
+			revealed = slices.DeleteFunc(revealed, func(id string) bool { return slices.Contains(visited, id) })
+			if len(revealed) > 0 {
+				v["revealed"] = revealed
+			} else {
+				delete(v, "revealed")
 			}
-			// The state keeps its rooms sorted and without repeats.
-			slices.Sort(ids)
-			v["visited"] = slices.Compact(ids)
 		}
 		return json.Marshal(v)
 	}
+}
+
+// renamed returns the room IDs in list with from changed to to, sorted and without repeats, as the map's state keeps them, or nil when list is not a list.
+func renamed(list any, from, to string) []string {
+	items, ok := list.([]any)
+	if !ok {
+		return nil
+	}
+	ids := make([]string, 0, len(items))
+	for _, id := range items {
+		s, _ := id.(string)
+		if s == from {
+			s = to
+		}
+		ids = append(ids, s)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
 
 g.Register(partPlayer, 2, save.ValuePart(&slot.Player), save.WithPartMigration(1, renameRoom("a_cellar", "a_hall")))
 g.Register(partMap, 2, save.ValuePart(&slot.Map), save.WithPartMigration(1, renameRoom("a_cellar", "a_hall")))
 ```
 
-`TestRestoreRefusesARemovedRoom` checks the refusal.
+`TestRestoreRefusesARemovedRoom` checks the refusal, and `TestRoomMigrationKeepsASave` checks this migration on a save that names the removed room as the player's, as visited or as revealed by a map.

@@ -118,6 +118,8 @@ type world struct {
 
 	// Set by the sensors during a step and applied after them, so nothing moves the body while the triggers are being tested.
 	hurt, reached bool
+	// settling silences the sensors while restore lets them see where it placed the player, so resting at a save point does not save again on the first step.
+	settling bool
 }
 
 // newWorld builds a new run of d's world, its camera viewWidth by viewHeight world points, with the player at the start.
@@ -204,9 +206,13 @@ func checkRooms(m *rooms.Map, width, height float32, start core.Point) error {
 	return nil
 }
 
-// addSensor adds a trigger over box that calls enter when the player's body starts touching it.
+// addSensor adds a trigger over box that calls enter when the player's body starts touching it, unless the world is settling.
 func (w *world) addSensor(box physics.Box, enter func()) {
-	w.sensors.AddTrigger(&physics.Trigger{Shape: physics.BoxShape(box), OnEnter: func(*physics.Body) { enter() }})
+	w.sensors.AddTrigger(&physics.Trigger{Shape: physics.BoxShape(box), OnEnter: func(*physics.Body) {
+		if !w.settling {
+			enter()
+		}
+	}})
 }
 
 // spikeBox is the part of a spike tile that hurts: its lower half, inset from the sides, so grazing a spike's tip is safe.
@@ -500,6 +506,10 @@ func (w *world) restore(p progress) error {
 	w.health = w.maxHealth
 	w.placePlayer(w.standingAt(at.Col, at.Row))
 	w.safe = w.standingAt(at.Col, at.Row)
+	// The player stands in the save point's trigger: let the sensors note that now, so it fires again only once the player leaves and comes back.
+	w.settling = true
+	w.sensors.StepTriggers()
+	w.settling = false
 	return nil
 }
 

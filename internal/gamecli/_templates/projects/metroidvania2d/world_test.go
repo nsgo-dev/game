@@ -1,13 +1,16 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/platformer"
 	"github.com/nsgo-dev/game/pkg/random"
+	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/worldmap"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -199,6 +202,144 @@ func TestRestoreRefusesARemovedRoom(t *testing.T) {
 	}
 }
 
+// renameRoom is the save migration docs/en/template-metroidvania2d.md shows for a room folded into another: it moves from to to in a player or map part, keeping the map's lists sorted, without repeats and with no room both visited and revealed. Keep the two the same.
+func renameRoom(from, to string) save.Migration {
+	return func(data json.RawMessage) (json.RawMessage, error) {
+		var v map[string]any
+		if err := json.Unmarshal(data, &v); err != nil {
+			return nil, err
+		}
+		if v["room"] == from {
+			v["room"] = to
+		}
+		if v["current"] == from {
+			v["current"] = to
+		}
+		visited := renamed(v["visited"], from, to)
+		if visited != nil {
+			v["visited"] = visited
+		}
+		if revealed := renamed(v["revealed"], from, to); revealed != nil {
+			// A room both visited and revealed is visited.
+			revealed = slices.DeleteFunc(revealed, func(id string) bool { return slices.Contains(visited, id) })
+			if len(revealed) > 0 {
+				v["revealed"] = revealed
+			} else {
+				delete(v, "revealed")
+			}
+		}
+		return json.Marshal(v)
+	}
+}
+
+// renamed returns the room IDs in list with from changed to to, sorted and without repeats, as the map's state keeps them, or nil when list is not a list.
+func renamed(list any, from, to string) []string {
+	items, ok := list.([]any)
+	if !ok {
+		return nil
+	}
+	ids := make([]string, 0, len(items))
+	for _, id := range items {
+		s, _ := id.(string)
+		if s == from {
+			s = to
+		}
+		ids = append(ids, s)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+// TestRoomMigrationKeepsASave checks that the guide's migration lets a save naming a removed room load, whether the room was the player's, visited or only revealed by a map.
+func TestRoomMigrationKeepsASave(t *testing.T) {
+	w := newTestWorld(t)
+	place(w, 120, 352)
+	w.step(moveInput{}, frame)
+	if err := w.wmap.RevealArea("hollow"); err != nil {
+		t.Fatal(err)
+	}
+	want := w.progress()
+	if len(want.Map.Revealed) == 0 || !slices.Contains(want.Map.Visited, "a_entry") {
+		t.Fatalf("the run to migrate has visited %v and revealed %v", want.Map.Visited, want.Map.Revealed)
+	}
+	// Each save was written when a_cellar still existed, before it was folded into a_entry.
+	saves := map[string]func(p *progress){
+		"current": func(p *progress) {
+			p.Player.Room = "a_cellar"
+			p.Map.Current = "a_cellar"
+			p.Map.Visited = slices.DeleteFunc(p.Map.Visited, func(id string) bool { return id == "a_entry" })
+			p.Map.Visited = append(p.Map.Visited, "a_cellar")
+		},
+		"visited": func(p *progress) { p.Map.Visited = append(p.Map.Visited, "a_cellar") },
+		"revealed": func(p *progress) { p.Map.Revealed = append(p.Map.Revealed, "a_cellar") },
+	}
+	migrate := renameRoom("a_cellar", "a_entry")
+	for name, edit := range saves {
+		t.Run(name, func(t *testing.T) {
+			old := w.progress()
+			old.Map.Visited = slices.Clone(old.Map.Visited)
+			old.Map.Revealed = slices.Clone(old.Map.Revealed)
+			edit(&old)
+			if err := newTestWorld(t).restore(old); err == nil {
+				t.Fatal("the save naming a_cellar loaded before the migration")
+			}
+			var got progress
+			for _, part := range []struct{ from, to any }{{old.Player, &got.Player}, {old.Map, &got.Map}} {
+				data, err := json.Marshal(part.from)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if data, err = migrate(data); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(data, part.to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got.Abilities, got.Items = old.Abilities, old.Items
+			w2 := newTestWorld(t)
+			if err := w2.restore(got); err != nil {
+				t.Fatalf("the migrated save did not load: %v", err)
+			}
+			if p := w2.progress(); !reflect.DeepEqual(p.Map, want.Map) || p.Player != want.Player {
+				t.Errorf("the migrated save loaded as %+v, want %+v", p, want)
+			}
+		})
+	}
+}
+
+// TestRestoreDoesNotRestAgain checks that a run restored at a save point does not rest, and so save, on its first step, and rests again once the player leaves and comes back.
+func TestRestoreDoesNotRestAgain(t *testing.T) {
+	w := newTestWorld(t)
+	place(w, 120, 352)
+	w.step(moveInput{}, frame)
+	if w.rested != "entry_save" {
+		t.Fatalf("standing at the entry's save point rested at %q", w.rested)
+	}
+	w2 := newTestWorld(t)
+	if err := w2.restore(w.progress()); err != nil {
+		t.Fatal(err)
+	}
+	w2.step(moveInput{}, frame)
+	if w2.rested != "" || w2.found != "" {
+		t.Fatalf("the first step after the restore rested at %q with notice %q", w2.rested, w2.found)
+	}
+	for range 40 {
+		w2.step(moveInput{Input: platformer.Input{Move: -1}}, frame)
+	}
+	if b := w2.body.Bounds(); b.X+b.W > 112 {
+		t.Fatalf("walking left for 40 steps left the player at %+v, still at the save point", b)
+	}
+	rested := false
+	for i := 0; i < 120 && !rested; i++ {
+		w2.step(moveInput{Input: platformer.Input{Move: 1}}, frame)
+		rested = w2.rested == "entry_save"
+	}
+	if !rested {
+		t.Error("walking away from the save point and back did not rest there")
+	}
+}
+
 // TestDeterministicSteps checks that the same recorded input plays the same run, with air jumps and dashes, so a replay or a networked game can rely on it.
 func TestDeterministicSteps(t *testing.T) {
 	// Record the pilot's input over the first part of the route, then add jumps and dashes with both abilities held.
@@ -213,6 +354,11 @@ func TestDeterministicSteps(t *testing.T) {
 		inputs = append(inputs, in)
 		rec.step(in, frame)
 	}
+	if !rec.has("double_jump") {
+		t.Fatal("the recorded part of the route did not find the double jump")
+	}
+	// The dash is granted where the added jumps and dashes start.
+	dashAt := len(inputs)
 	for i := range 240 {
 		inputs = append(inputs, moveInput{Input: platformer.Input{Move: 1, JumpPressed: i%40 == 0 || i%40 == 14, JumpHeld: i%40 < 24}, DashPressed: i%40 == 30})
 	}
@@ -222,18 +368,31 @@ func TestDeterministicSteps(t *testing.T) {
 		Room         string
 		Health       int
 	}
+	// made counts each run's air jumps and dashes, so the test fails if the runs it compares never made them.
+	type made struct{ airJumps, dashes int }
+	var runs []*made
 	random.AssertDeterministicSteps(t, len(inputs), func() func(int) snapshot {
 		w := newTestWorld(t)
+		count := &made{}
+		runs = append(runs, count)
 		return func(step int) snapshot {
-			if step == 8*len(inputs)/10 {
+			if step == dashAt {
 				w.grant("dash")
 			}
 			w.step(inputs[step], frame)
+			if w.last.AirJump {
+				count.airJumps++
+			}
+			if w.last.DashStarted {
+				count.dashes++
+			}
 			b := w.body.Bounds()
 			return snapshot{X: b.X, Y: b.Y, VX: w.body.VX, VY: w.body.VY, Mover: w.mover.state(), Room: w.room(), Health: w.health}
 		}
 	}, nil)
-	if !rec.has("double_jump") {
-		t.Fatal("the recorded part of the route did not find the double jump")
+	for i, c := range runs {
+		if c.airJumps == 0 || c.dashes == 0 {
+			t.Errorf("run %d made %d air jumps and %d dashes, want both", i, c.airJumps, c.dashes)
+		}
 	}
 }
