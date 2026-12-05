@@ -417,6 +417,14 @@
           "description": "Hold keeps the clip's final pose after an \"animation\" or custom track clip ends instead of restoring the pre-clip values.",
           "type": "boolean"
         },
+        "blend": {
+          "description": "Blend selects replacement (the default) or additive composition for an \"animation\" track clip.",
+          "type": "string",
+          "enum": [
+            "replace",
+            "add"
+          ]
+        },
         "targetPos": {
           "description": "TargetPos is the world point [x, y, z] an \"ik\" or \"aim\" clip uses instead of a target object.",
           "type": "array",

@@ -34,7 +34,8 @@ func makeSceneForTracks() *sceneformat.SceneDoc {
 					Y:      20,
 					Sprite: &sceneformat.SpriteRef{Atlas: "hero", Frame: "idle_0"},
 					Components: map[string]any{
-						"glow": map[string]any{"intensity": float64(0.25)},
+						"glow":  map[string]any{"intensity": float64(0.25)},
+						"stats": map[string]any{"count": int(3)},
 					},
 				},
 				{
@@ -51,6 +52,103 @@ func makeSceneForTracks() *sceneformat.SceneDoc {
 				},
 			},
 		}},
+	}
+}
+
+func TestAnimationTrackAdditiveAlphaAndComponents(t *testing.T) {
+	doc := makeSceneForTracks()
+	anim := &resource.Animation{
+		Header: resource.Header{Version: resource.CurrentVersion, Type: resource.KindAnimation}, Length: 1,
+		Tracks: []resource.Track{
+			{Property: "alpha", Keys: []resource.Key{{Time: 0, Value: 0.8}, {Time: 1, Value: 0.8}}},
+			{Property: "glow.intensity", Keys: []resource.Key{{Time: 0, Value: 0.5}, {Time: 1, Value: 0.5}}},
+			{Property: "stats.count", Keys: []resource.Key{{Time: 0, Value: 2}, {Time: 1, Value: 2}}},
+		},
+	}
+	data, err := resource.Encode(anim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := fstest.MapFS{"anims/add.yaml": {Data: data}}
+	c := cutscene.Cutscene{Version: 2, Kind: cutscene.KindTimeline, Length: cutscene.Duration(time.Second), Tracks: []cutscene.Track{{Kind: cutscene.TrackAnimation, Target: "knight", Clips: []cutscene.Clip{{Start: 0, Duration: cutscene.Duration(time.Second), Animation: "anims/add.yaml", Blend: cutscene.BlendAdd}}}}}
+	tp, err := cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{Doc: doc, FS: fsys})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp.Seek(500 * time.Millisecond)
+	knight := &doc.Layers[0].Objects[0]
+	if got := knight.EffectiveAlpha(); got != 1 {
+		t.Fatalf("additive alpha=%v, want clamp 1", got)
+	}
+	components := knight.Components["glow"].(map[string]any)
+	if got := components["intensity"].(float64); math.Abs(got-0.75) > 1e-6 {
+		t.Fatalf("component intensity=%v, want 0.75", got)
+	}
+	stats := knight.Components["stats"].(map[string]any)
+	if got := stats["count"].(int); got != 5 {
+		t.Fatalf("component count=%v, want rounded 5", got)
+	}
+}
+
+func TestAnimationTrackAdditiveBlend(t *testing.T) {
+	doc := makeSceneForTracks()
+	anim := &resource.Animation{
+		Header: resource.Header{Version: resource.CurrentVersion, Type: resource.KindAnimation},
+		Length: 1,
+		Tracks: []resource.Track{
+			{Property: "x", Keys: []resource.Key{{Time: 0, Value: 0}, {Time: 1, Value: 4}}},
+			{Property: "y", Keys: []resource.Key{{Time: 0, Value: 0}, {Time: 1, Value: 2}}},
+			{Property: "scaleX", Keys: []resource.Key{{Time: 0, Value: 1}, {Time: 1, Value: 1.5}}},
+		},
+	}
+	data, err := resource.Encode(anim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := &resource.Animation{
+		Header: resource.Header{Version: resource.CurrentVersion, Type: resource.KindAnimation},
+		Length: 1,
+		Tracks: []resource.Track{{Property: "x", Keys: []resource.Key{{Time: 0, Value: 0}, {Time: 1, Value: 10}}}},
+	}
+	baseData, err := resource.Encode(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := fstest.MapFS{"anims/add.yaml": {Data: data}, "anims/base.yaml": {Data: baseData}}
+	c := cutscene.Cutscene{Version: 2, Kind: cutscene.KindTimeline, Length: cutscene.Duration(time.Second), Tracks: []cutscene.Track{
+		{Kind: cutscene.TrackAnimation, Target: "knight", Clips: []cutscene.Clip{{Start: 0, Duration: cutscene.Duration(time.Second), Animation: "anims/base.yaml", Hold: true}}},
+		{Kind: cutscene.TrackAnimation, Target: "knight", Clips: []cutscene.Clip{{Start: 0, Duration: cutscene.Duration(time.Second), Animation: "anims/add.yaml", Blend: cutscene.BlendAdd}}},
+	}}
+	tp, err := cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{Doc: doc, FS: fsys})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp.Seek(500 * time.Millisecond)
+	knight := &doc.Layers[0].Objects[0]
+	if math.Abs(float64(knight.X-7)) > 1e-4 || math.Abs(float64(knight.Y-21)) > 1e-4 {
+		t.Fatalf("additive pose x=%v y=%v, want 7, 21", knight.X, knight.Y)
+	}
+	if got := knight.EffectiveScaleX(); math.Abs(float64(got-1.25)) > 1e-4 {
+		t.Fatalf("additive scaleX=%v, want 1.25", got)
+	}
+}
+
+func TestAnimationTrackAdditiveRejectsDiscreteKeys(t *testing.T) {
+	doc := makeSceneForTracks()
+	anim := &resource.Animation{
+		Header: resource.Header{Version: resource.CurrentVersion, Type: resource.KindAnimation},
+		Length: 1,
+		Tracks: []resource.Track{{Property: "sprite.frame", Frames: []resource.FrameKey{{Time: 0, Frame: "idle"}}}},
+	}
+	data, err := resource.Encode(anim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := fstest.MapFS{"anims/frame.yaml": {Data: data}}
+	c := cutscene.Cutscene{Version: 2, Kind: cutscene.KindTimeline, Length: cutscene.Duration(time.Second), Tracks: []cutscene.Track{{Kind: cutscene.TrackAnimation, Target: "knight", Clips: []cutscene.Clip{{Start: 0, Duration: cutscene.Duration(time.Second), Animation: "anims/frame.yaml", Blend: cutscene.BlendAdd}}}}}
+	_, err = cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{Doc: doc, FS: fsys})
+	if err == nil || !strings.Contains(err.Error(), "discrete") {
+		t.Fatalf("NewTimelinePlayer error = %v, want additive discrete blend error", err)
 	}
 }
 
