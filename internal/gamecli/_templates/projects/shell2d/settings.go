@@ -186,6 +186,9 @@ type rebinder struct {
 	ignoredKeys []string
 	ignoredPads map[padButton]bool
 	armed       bool
+	// heldCodes are the physical keys down at the last change, which tell where a newly pressed key is; bound is the action a key was bound to at the last change, whose position may follow at the next.
+	heldCodes []string
+	bound     string
 	// release gives the controller back to focus navigation; stopFrame cancels the next poll.
 	release   func()
 	stopFrame func()
@@ -194,8 +197,8 @@ type rebinder struct {
 func newRebinder(cx *core.Scope, s *shell) *rebinder {
 	r := &rebinder{cx: cx, s: s, listening: core.NewSignal(cx, listenTarget{})}
 	cx.Effect(func() {
-		keys := core.KeysDown(cx)
-		cx.Untrack(func() { r.keysChanged(keys) })
+		keys, codes := core.KeysDown(cx), core.KeyCodesDown(cx)
+		cx.Untrack(func() { r.keysChanged(keys, codes) })
 	})
 	cx.Cleanup(func() {
 		if r.stopFrame != nil {
@@ -324,7 +327,20 @@ func (r *rebinder) frame(time.Time) {
 }
 
 // keysChanged binds the first key newly down while the tab waits for a keyboard binding. Escape is left to go back, which stops waiting.
-func (r *rebinder) keysChanged(keys []string) {
+//
+// The binding is by name (key:a), and game.yaml binds some actions by position too (keycode:KeyA), so the position of the key just bound is taken from every other action as well. The platform reports a key's name before its position, so the position may only arrive at the next change, which bound remembers the action for.
+func (r *rebinder) keysChanged(keys, codes []string) {
+	var at []string
+	for _, c := range codes {
+		if !slices.Contains(r.heldCodes, c) {
+			at = append(at, "keycode:"+c)
+		}
+	}
+	r.heldCodes = slices.Clone(codes)
+	if r.bound != "" && len(at) > 0 {
+		r.takeFromOthers(r.bound, at)
+	}
+	r.bound = ""
 	var pressed []string
 	for _, k := range keys {
 		if !slices.Contains(r.heldKeys, k) {
@@ -340,6 +356,8 @@ func (r *rebinder) keysChanged(keys []string) {
 	for _, k := range pressed {
 		if k != "escape" && !slices.Contains(r.ignoredKeys, k) {
 			r.bind(t, "key:"+k)
+			r.takeFromOthers(t.action, at)
+			r.bound = t.action
 			return
 		}
 	}
@@ -353,6 +371,20 @@ func (r *rebinder) bind(target listenTarget, token string) {
 			st.Bindings[name] = slices.DeleteFunc(tokens, func(t string) bool { return t == token || (name == target.action && target.device.matches(t)) })
 		}
 		st.Bindings[target.action] = append([]string{token}, st.Bindings[target.action]...)
+	})
+}
+
+// takeFromOthers removes tokens from every action but action.
+func (r *rebinder) takeFromOthers(action string, tokens []string) {
+	if len(tokens) == 0 {
+		return
+	}
+	r.s.change(func(st *save.Settings) {
+		for name, bound := range st.Bindings {
+			if name != action {
+				st.Bindings[name] = slices.DeleteFunc(bound, func(t string) bool { return slices.Contains(tokens, t) })
+			}
+		}
 	})
 }
 

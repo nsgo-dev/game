@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -120,19 +121,26 @@ func keep(app *nsgotest.App) map[string]string {
 	return kept
 }
 
-// TestTouchPlaythroughUpdatesStats plays from Home to a finished run by touch, steering with a tap on the arena, and checks that the run counts in Stats.
+// TestTouchPlaythroughUpdatesStats plays from Home to a finished run by touch, steering with a finger held and slid on the arena, and checks that the run counts in Stats.
 func TestTouchPlaythroughUpdatesStats(t *testing.T) {
 	h := start(t)
 	h.app.Press("id:play")
 	h.expectTop(pagePlay, "tapping Play")
 	p := h.game()
 
-	canvas := h.app.Find("id:game-canvas").Frame
-	h.app.PressAt("id:game-canvas", core.Point{X: canvas.Size.Width * 0.1, Y: canvas.Size.Height / 2})
+	arena := h.app.Find("id:arena").Frame
+	finger := h.app.Touch("id:arena", core.Point{X: arena.Size.Width * 0.1, Y: arena.Size.Height / 2})
 	h.app.Advance(time.Second / 2)
 	if p.run.ShipX >= gameTuning.Arena.Width/2 {
-		t.Fatalf("a tap on the arena's left did not steer the ship left: x %v", p.run.ShipX)
+		t.Fatalf("a finger held on the arena's left did not steer the ship left before it lifted: x %v", p.run.ShipX)
 	}
+	x := p.run.ShipX
+	finger.Move(core.Point{X: arena.Size.Width * 0.9, Y: arena.Size.Height / 2})
+	h.app.Advance(time.Second / 2)
+	if p.run.ShipX <= x {
+		t.Fatalf("the ship did not follow the finger sliding right: x %v from %v", p.run.ShipX, x)
+	}
+	finger.Lift()
 	h.playToTheEnd()
 	h.app.Find("id:result")
 	score, played := p.run.Score, p.run.elapsed(stepRate)
@@ -212,6 +220,64 @@ func TestKeyboardSettingsOverTheGame(t *testing.T) {
 	}
 	if p.run.Steps <= steps {
 		t.Fatal("the run did not step again once on top")
+	}
+}
+
+// TestRebindingTakesThePositionToo rebinds Move right to A, which game.yaml binds to Move left by position (keycode:KeyA), and checks that A then moves the ship right alone.
+func TestRebindingTakesThePositionToo(t *testing.T) {
+	h := start(t, onDesktop)
+	h.app.Focus("id:play")
+	h.app.Key("enter")
+	h.expectTop(pagePlay, "Return on Play")
+	p := h.game()
+
+	h.app.Key("o")
+	h.expectTop(pageSettings, "O during a run")
+	h.app.Press("id:tab-controls")
+	h.app.Advance(step)
+	h.app.Focus("id:bind-right-keyboard")
+	h.app.Key("enter")
+	h.app.Advance(2 * step)
+	h.app.KeyCode("KeyA")
+	h.app.Advance(step)
+	bindings := h.s.settings.GetUntracked().Bindings
+	if got := bindings[actionRight]; len(got) == 0 || got[0] != "key:a" {
+		t.Fatalf("Move right's bindings = %q after pressing A, want key:a first", got)
+	}
+	if got := bindings[actionLeft]; slices.Contains(got, "keycode:KeyA") || slices.Contains(got, "key:a") {
+		t.Fatalf("Move left kept A after it was bound to Move right: %q", got)
+	}
+
+	h.app.Key("escape")
+	h.expectTop(pagePlay, "Escape on Settings")
+	x := p.run.ShipX
+	h.app.KeyCodeDown("KeyA")
+	h.app.Advance(time.Second / 4)
+	h.app.KeyCodeUp("KeyA")
+	if p.run.ShipX <= x {
+		t.Fatalf("A, rebound to Move right, did not steer right: x %v from %v", p.run.ShipX, x)
+	}
+}
+
+// TestDisposedUnderSettingsLeavesTheMixerRunning pops back to Home while Settings covers the game, which disposes the paused play page, and checks the next run's sound is not left paused.
+func TestDisposedUnderSettingsLeavesTheMixerRunning(t *testing.T) {
+	h := start(t)
+	h.app.Press("id:play")
+	h.expectTop(pagePlay, "tapping Play")
+	h.app.Press("id:game-settings")
+	h.expectTop(pageSettings, "tapping Settings in the game's header")
+	if !h.s.mixer.Paused() {
+		t.Fatal("the mixer played on under Settings")
+	}
+	h.s.nav.PopToRoot()
+	h.expectTop(pageHome, "popping to the root")
+	if h.s.mixer.Paused() {
+		t.Fatal("the mixer stayed paused after the covered play page was disposed")
+	}
+	h.app.Press("id:play")
+	h.expectTop(pagePlay, "tapping Play again")
+	if h.s.mixer.Paused() {
+		t.Fatal("the next run's mixer is paused")
 	}
 }
 
@@ -332,4 +398,30 @@ func TestCaptionsAndReducedMotionReachTheGame(t *testing.T) {
 		t.Fatalf("a crash with reduced motion: over %v, shake %d", p.over.GetUntracked(), p.shake)
 	}
 	h.app.Find("text:[crash] Comet hit")
+}
+
+// TestBackLeavesTheResultCard ends a run and leaves its result card with Backspace, as Back leaves during a run, and with a controller's East, which leaves once.
+func TestBackLeavesTheResultCard(t *testing.T) {
+	h := start(t, onDesktop)
+	h.app.ConnectGamepad(1, "Xbox Wireless Controller")
+	for _, leave := range []struct {
+		what string
+		do   func()
+	}{
+		{"Backspace on the result card", func() { h.app.Key("backspace") }},
+		{"East on the result card", func() { h.pressPad(gamepad.ButtonEast) }},
+	} {
+		h.app.Press("id:play")
+		h.expectTop(pagePlay, "tapping Play")
+		p := h.game()
+		p.run.NextSpawn = 1e9
+		p.run.Items = []item{{X: p.run.ShipX, Y: gameTuning.Ship.Line - 1, Speed: 1}}
+		h.app.Advance(2 * step)
+		h.app.Find("id:result")
+		leave.do()
+		h.expectTop(pageHome, leave.what)
+		if got := len(h.s.nav.Routes()); got != 1 {
+			t.Fatalf("%s left %d routes, want Home alone", leave.what, got)
+		}
+	}
 }

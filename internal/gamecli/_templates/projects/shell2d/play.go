@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"github.com/nsgo-dev/game"
@@ -42,9 +43,12 @@ type play struct {
 	music   *sound.Music
 	effects map[event]*sound.Effect
 
-	// target is where a tap or click asked the ship to go, while steering is set.
+	// target is where a finger or the mouse on the arena asked the ship to go, while steering is set. While a finger (finger, while touching) or the left mouse button (mouse) is held, the target follows it; once it lets go, the ship goes on to where it was last.
 	target   float64
 	steering bool
+	touching bool
+	finger   int
+	mouse    bool
 	// shake is the screen shake left after a crash, in steps.
 	shake int
 	// canvasSize is the canvas's size at its last draw, which maps presses into the arena.
@@ -93,7 +97,13 @@ func (s *shell) playPage(cx *core.Scope, resume bool, depth func() int) base.Nav
 	p.loop = &game.Loop{
 		Rate:   stepRate,
 		Update: p.update,
-		Draw:   func(float64) { p.frame.Update(func(n uint64) uint64 { return n + 1 }) },
+		// The arena is drawn at the step rate, as Draw shows the last step rather than placing things between steps, and not at all while the page is covered.
+		MatchDisplayToRate: true,
+		Draw: func(float64) {
+			if !p.loop.Paused {
+				p.frame.Update(func(n uint64) uint64 { return n + 1 })
+			}
+		},
 		// The mixer pauses with the loop, so the music stops under a page pushed over the game; input held across the pause does not act when it resumes.
 		OnPause: func(paused bool) {
 			s.mixer.SetPaused(paused)
@@ -122,8 +132,10 @@ func (s *shell) playPage(cx *core.Scope, resume bool, depth func() int) base.Nav
 			}
 		})
 	})
+	// The mixer is the shell's, so a page disposed while covered, as by PopToRoot under Settings, must not leave it paused for the next run.
 	cx.Cleanup(func() {
 		p.keep()
+		s.mixer.SetPaused(false)
 		p.music.Stop(musicFade)
 	})
 	if s.onPlay != nil {
@@ -135,12 +147,20 @@ func (s *shell) playPage(cx *core.Scope, resume bool, depth func() int) base.Nav
 		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 		Children: []core.Node{
 			p.hud(),
-			core.Canvas{
-				TestID:    "game-canvas",
-				LabelFunc: s.tf("game.arena"),
-				Style:     core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
-				OnPress:   p.press,
-				Draw:      p.draw,
+			core.View{
+				TestID:       "arena",
+				Style:        core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
+				OnTouch:      p.onTouch,
+				OnMouseDown:  p.onMouseDown,
+				OnMouseUp:    p.onMouseUp,
+				OnMouseMove:  p.onMouseMove,
+				OnMouseLeave: func(core.MouseEvent) { p.mouse = false },
+				Children: []core.Node{core.Canvas{
+					TestID:    "game-canvas",
+					LabelFunc: s.tf("game.arena"),
+					Style:     core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
+					Draw:      p.draw,
+				}},
 			},
 			p.result(),
 		},
@@ -194,11 +214,12 @@ func (p *play) update(dt time.Duration) {
 	if p.shake > 0 {
 		p.shake--
 	}
-	if p.run.Over {
+	// Back leaves from the result card too, except for a controller's East there, which focus navigation already takes as Back once the game lets the controller go.
+	if a.JustPressed(actionBack) && !(p.run.Over && eastHeld(a.Gamepads())) {
+		p.s.nav.Pop(1)
 		return
 	}
-	if a.JustPressed(actionBack) {
-		p.s.nav.Pop(1)
+	if p.run.Over {
 		return
 	}
 	if a.JustPressed(actionSettings) {
@@ -217,8 +238,8 @@ func (p *play) update(dt time.Duration) {
 	}
 	if steer != 0 {
 		p.steering = false
-	} else if p.steering {
-		// A tap steers the ship to where it landed at full speed, slowing over the last step so it stops there.
+	} else if p.steering || p.touching || p.mouse {
+		// A finger or the mouse steers the ship to where it landed at full speed, slowing over the last step so it stops there.
 		gap := p.target - p.run.ShipX
 		if math.Abs(gap) < 0.5 {
 			p.steering = false
@@ -261,21 +282,82 @@ func (p *play) finish() {
 // again starts a new run on the same page.
 func (p *play) again() {
 	p.run = newRun(gameTuning, p.s.newSeed())
-	p.steering = false
+	p.steering, p.touching, p.mouse = false, false, false
 	p.score.Set(0)
 	p.s.actions.Reset()
 	p.over.Set(false)
 }
 
-// press steers the ship toward a tap or click on the arena; keys reach the game through the input map.
-func (p *play) press(ev core.PressEvent) {
-	if ev.Keyboard || p.run.Over {
-		return
+// aim steers the ship toward at, a point on the arena, and reports whether at was on it; keys reach the game through the input map.
+func (p *play) aim(at core.Point) bool {
+	if p.run.Over {
+		return false
 	}
-	if pt, ok := p.viewport.ViewToGame(p.canvasSize, ev.Position); ok {
+	pt, ok := p.viewport.ViewToGame(p.canvasSize, at)
+	if ok {
 		p.target = float64(pt.X)
 		p.steering = true
 	}
+	return ok
+}
+
+// onTouch follows the first finger down on the arena until it lifts, so holding and sliding a finger steers the ship as it moves.
+func (p *play) onTouch(ev core.TouchEvent) {
+	switch ev.Phase {
+	case core.TouchStart:
+		for _, t := range ev.Touches {
+			if t.Changed && !p.touching && p.aim(t.Position) {
+				p.touching, p.finger = true, t.ID
+			}
+		}
+	case core.TouchMove:
+		for _, t := range ev.Touches {
+			if p.touching && t.ID == p.finger {
+				p.aim(t.Position)
+			}
+		}
+	case core.TouchEnd, core.TouchCancel:
+		for _, t := range ev.Touches {
+			if t.ID == p.finger && (t.Changed || ev.Phase == core.TouchCancel) {
+				p.touching = false
+			}
+		}
+		if ev.Phase == core.TouchCancel && len(ev.Touches) == 0 {
+			p.touching = false
+		}
+	}
+}
+
+// onMouseDown starts steering with the left mouse button.
+func (p *play) onMouseDown(ev core.MouseButtonEvent) {
+	if ev.Button != core.MouseButtonLeft || p.touching {
+		return
+	}
+	p.mouse = p.aim(ev.Position)
+}
+
+// onMouseUp stops following the mouse as its left button comes up.
+func (p *play) onMouseUp(ev core.MouseButtonEvent) {
+	if ev.Button == core.MouseButtonLeft {
+		p.mouse = false
+	}
+}
+
+// onMouseMove follows the mouse while its left button is held.
+func (p *play) onMouseMove(ev core.MouseEvent) {
+	if !p.mouse {
+		return
+	}
+	if ev.PressedButton != core.MouseButtonLeft {
+		p.mouse = false
+		return
+	}
+	p.aim(ev.Position)
+}
+
+// eastHeld reports whether a controller holds East.
+func eastHeld(pads []gamepad.Pad) bool {
+	return slices.ContainsFunc(pads, func(pad gamepad.Pad) bool { return pad.Pressed(gamepad.ButtonEast) })
 }
 
 // hud is the score and the run's time above the arena, and the caption of the last sound when captions are on.

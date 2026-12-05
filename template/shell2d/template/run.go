@@ -26,7 +26,7 @@ const (
 	eventCrash
 )
 
-// run is one run of the arcade game: the ship, what falls, the score and the seeded stream that decides what falls where. It moves only in fixed steps from its seed and the player's steering, so the same seed and input play the same run on every device, and it is what a save slot keeps of a run left in progress.
+// run is one run of the arcade game: the ship, what falls, the score and the seeded stream that decides what falls where. It moves only in fixed steps from its seed and the player's steering, so the same seed and input play the same run on every device: its products are rounded with explicit float64 conversions before they are added, which keeps arm64 from fusing them into a multiply-add that amd64 does not do, and it is what a save slot keeps of a run left in progress.
 type run struct {
 	Seed  uint64       `json:"seed"`
 	RNG   random.State `json:"rng"`
@@ -71,7 +71,7 @@ func (r *run) step(dt time.Duration, steer float64) []event {
 	r.Steps++
 	played := float64(r.Steps) * s
 
-	r.ShipX += math.Max(-1, math.Min(1, steer)) * t.Ship.Speed * s
+	r.ShipX += float64(math.Max(-1, math.Min(1, steer)) * t.Ship.Speed * s)
 	r.ShipX = math.Max(t.Ship.Radius, math.Min(t.Arena.Width-t.Ship.Radius, r.ShipX))
 
 	r.NextSpawn -= s
@@ -79,18 +79,18 @@ func (r *run) step(dt time.Duration, steer float64) []event {
 		r.Items = append(r.Items, item{
 			X:     r.rng.Range(t.Spawn.Radius, t.Arena.Width-t.Spawn.Radius),
 			Y:     -t.Spawn.Radius,
-			Speed: t.Spawn.FallSpeed + t.Spawn.FallRamp*played,
+			Speed: t.Spawn.FallSpeed + float64(t.Spawn.FallRamp*played),
 			Star:  r.rng.Chance(t.Spawn.StarChance),
 		})
-		r.NextSpawn += math.Max(t.Spawn.MinInterval, t.Spawn.Interval-t.Spawn.IntervalRamp*played)
+		r.NextSpawn += math.Max(t.Spawn.MinInterval, t.Spawn.Interval-float64(t.Spawn.IntervalRamp*played))
 	}
 
 	var events []event
 	reach := t.Ship.Radius + t.Spawn.Radius
 	kept := r.Items[:0]
 	for _, it := range r.Items {
-		it.Y += it.Speed * s
-		if dx, dy := it.X-r.ShipX, it.Y-t.Ship.Line; dx*dx+dy*dy <= reach*reach {
+		it.Y += float64(it.Speed * s)
+		if dx, dy := it.X-r.ShipX, it.Y-t.Ship.Line; float64(dx*dx)+float64(dy*dy) <= float64(reach*reach) {
 			if !it.Star {
 				r.Over = true
 				events = append(events, eventCrash)

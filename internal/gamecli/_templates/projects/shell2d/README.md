@@ -21,7 +21,7 @@ It demonstrates:
 | --- | --- | --- | --- |
 | Move the focus between controls | Tab | D-pad or left stick | |
 | Press the focused control | Return or Space | South | Tap or click it |
-| Steer the ship | Left and Right, or A and D | D-pad or left stick | Tap or click where it should go |
+| Steer the ship | Left and Right, or A and D | D-pad or left stick | Hold or drag a finger or the mouse where it should go |
 | Open Settings during a run | O | Start | Settings in the header |
 | Go back, leaving the game | Escape or Backspace | East | Back in the header |
 
