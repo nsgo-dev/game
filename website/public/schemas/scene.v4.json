@@ -2743,6 +2743,15 @@
           "description": "ModelMesh optionally names one mesh of Model, the first with that name in the file, which the object draws at its origin in place of the whole model. It requires Model and cannot be combined with ModelNode. Version 2.",
           "type": "string"
         },
+        "morphWeights": {
+          "description": "MorphWeights optionally sets the morph target weights of the meshes Model draws, keyed by target name (from the glTF mesh's extras.targetNames) or by target index (\"0\", \"1\", ...); a target it does not name keeps the weight the glTF file gives it. Each weight applies to every drawn mesh that has that target, and package scenemodel reports a key that no drawn mesh has. It requires Model, and every weight must be finite. Version 4.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
         "gridMap": {
           "description": "GridMap optionally names a 3D grid map file (*.gridmap.yaml or *.gridmap.yml) by its slash-separated path from the project root, such as \"levels/dungeon.gridmap.yaml\". Package scenemodel loads it and instances its tiles with world3d.GridMap.BuildInstances. It cannot be combined with Mesh or Model. Version 2.",
           "type": "string"
@@ -3386,6 +3395,15 @@
         "modelMesh": {
           "description": "ModelMesh replaces the mesh of the model the object draws.",
           "type": "string"
+        },
+        "morphWeights": {
+          "description": "MorphWeights replaces the object's whole morph target weight map; an empty map clears it. Version 4.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
         },
         "gridMap": {
           "description": "GridMap replaces the 3D grid map file the object draws, a slash-separated path from the project root; \"\" removes it.",

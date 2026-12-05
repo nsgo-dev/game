@@ -585,6 +585,8 @@ func validateOverrides(version int, path []string, where string, ovs map[string]
 				return fieldErr(at(op, "skipOcclusion"), "sceneformat: %s: skipOcclusion needs version 4, not %d", owhere, version)
 			case ov.ExtraCullMargin != nil:
 				return fieldErr(at(op, "extraCullMargin"), "sceneformat: %s: extraCullMargin needs version 4, not %d", owhere, version)
+			case ov.MorphWeights != nil:
+				return fieldErr(at(op, "morphWeights"), "sceneformat: %s: morphWeights needs version 4, not %d", owhere, version)
 			}
 		}
 		var probe ObjectDoc
@@ -624,6 +626,13 @@ func (ov *ObjectOverride) applyTo(o *ObjectDoc) {
 	setValue(&o.Model, ov.Model)
 	setValue(&o.ModelNode, ov.ModelNode)
 	setValue(&o.ModelMesh, ov.ModelMesh)
+	if ov.MorphWeights != nil {
+		if len(*ov.MorphWeights) == 0 {
+			o.MorphWeights = nil
+		} else {
+			o.MorphWeights = maps.Clone(*ov.MorphWeights)
+		}
+	}
 	setValue(&o.GridMap, ov.GridMap)
 	setValue(&o.Terrain, ov.Terrain)
 	if ov.Occluder != nil {
@@ -900,6 +909,7 @@ func cloneObjectFields(o *ObjectDoc) ObjectDoc {
 	out.ScaleZ = clonePtr(o.ScaleZ)
 	out.Alpha = clonePtr(o.Alpha)
 	out.Visible = clonePtr(o.Visible)
+	out.MorphWeights = maps.Clone(o.MorphWeights)
 	out.VisibilityLayers = slices.Clone(o.VisibilityLayers)
 	out.LightMask = clonePtr(o.LightMask)
 	out.Sprite = clonePtr(o.Sprite)
@@ -956,6 +966,7 @@ func cloneOverrides(ovs map[string]ObjectOverride) map[string]ObjectOverride {
 		c.Model = clonePtr(ov.Model)
 		c.ModelNode = clonePtr(ov.ModelNode)
 		c.ModelMesh = clonePtr(ov.ModelMesh)
+		c.MorphWeights = cloneMorphWeightsPtr(ov.MorphWeights)
 		c.GridMap = clonePtr(ov.GridMap)
 		c.Terrain = clonePtr(ov.Terrain)
 		c.Occluder = cloneOccluder(ov.Occluder)
