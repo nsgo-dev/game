@@ -10,9 +10,9 @@ After the root module gained sharded race-detector runs ([race detector CI job](
 
 `check.yml` adds three Linux Depot jobs — `govulncheck`, `staticcheck`, and `nilness` — all gated by `internal/ciscope` and required by the aggregate `Required CI` job. Each invokes a pinned tool version through `go run <pkg>@<version>` against both the root module and `tools/`, keeping analyzer dependencies out of `go.mod` and `go.sum`:
 
-- `govulncheck` (`golang.org/x/vuln/cmd/govulncheck@v1.10.0`) on `depot-ubuntu-24.04`.
-- `staticcheck` (`honnef.co/go/tools/cmd/staticcheck@v0.8.2`) on `depot-ubuntu-24.04-4`.
-- `nilness` (`golang.org/x/tools/go/analysis/passes/nilness/cmd/nilness@v0.53.0`) on `depot-ubuntu-24.04-4`.
+- `govulncheck` (`golang.org/x/vuln/cmd/govulncheck@v1.10.0`) on `ubuntu-24.04`.
+- `staticcheck` (`honnef.co/go/tools/cmd/staticcheck@v0.8.2`) on `ubuntu-24.04`.
+- `nilness` (`golang.org/x/tools/go/analysis/passes/nilness/cmd/nilness@v0.53.0`) on `ubuntu-24.04`.
 
 A dedicated `.github/workflows/vulncheck.yml` workflow repeats the same pinned `govulncheck` command on a weekly schedule (Monday 00:00 Asia/Tokyo / `0 15 * * 0` UTC) and via `workflow_dispatch`, so newly published advisories against an unchanged `main` branch are noticed without re-running the rest of `check.yml`.
 

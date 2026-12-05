@@ -36,7 +36,7 @@ jobs:
   analyze:
     name: CodeQL / ${{ matrix.language }}
     # Go is compiled for extraction, so it gets the larger machine; the actions language only reads the workflow files.
-    runs-on: ${{ matrix.language == 'go' && 'depot-ubuntu-24.04-4' || 'depot-ubuntu-24.04' }}
+    runs-on: ${{ matrix.language == 'go' && 'ubuntu-24.04' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     permissions:
       contents: read

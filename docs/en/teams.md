@@ -90,7 +90,7 @@ gh pr comment "$PR_NUMBER" --body-file scene-diff.md
 - `test` on Linux, macOS and Windows: `go tool nsgo test ./...`, with Go installed from `go.mod` and the module cache enabled.
 - `release` on `v*` tags (after `check` and `test` pass): runs `go tool game release` on macOS and attaches the built packages in `dist/` to the GitHub release.
 
-Runner labels default to `ubuntu-latest`, `macos-latest` and `windows-latest`, controlled by the repository Actions variables `RUNNER_LINUX`, `RUNNER_MACOS` and `RUNNER_WINDOWS`, so a studio can switch to self-hosted or third-party runners (such as Depot) without editing the workflow jobs.
+Runner labels default to `ubuntu-latest`, `macos-latest` and `windows-latest`, controlled by the repository Actions variables `RUNNER_LINUX`, `RUNNER_MACOS` and `RUNNER_WINDOWS`, so a studio can switch to self-hosted or third-party runners without editing the workflow jobs.
 
 To port the workflow to GitLab CI, Buildkite, Woodpecker or another CI system, install the Go toolchain version declared in `go.mod`, cache Go's module and build caches (`GOMODCACHE` and `GOCACHE`), and run the exact same `go tool` commands (`go tool game project check`, `go tool game check`, `go tool game index -check`, `go tool game assets -check`, `go tool game replay ./...`, `go tool nsgo test ./...`, and `go tool game release` on a macOS runner for release tags). Add `go tool game release -strict` if you want experimental export presets to fail CI, and never cache `.nsgo/` checkpoints or permission files.
 

@@ -51,7 +51,7 @@ Allocating new `*Body`/`*RigidBody`/`*Trigger` pointers on `Restore` would inval
 ### Benefits
 
 - `physics.World`, `physics.RigidWorld`, `physics3d.World`, and `vehicle.Vehicle` support bit-identical save/restore (`step 100 -> step 200 == restore@100 -> step 200`), plain-text JSON snapshots, and rollback netcode via `net.SimState`.
-- Golden trajectory checksum tests in `physics`, `physics3d`, `vehicle`, and `net` enforce cross-architecture determinism on every CI run across both `depot-ubuntu-24.04` (amd64) and `depot-macos-15` (arm64).
+- Golden trajectory checksum tests in `physics`, `physics3d`, `vehicle`, and `net` enforce cross-architecture determinism on every CI run across both `ubuntu-24.04` (amd64) and `macos-15` (arm64).
 - Existing entity pointers and callbacks survive rollback restores without re-registration.
 
 ### Costs

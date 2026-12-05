@@ -324,7 +324,7 @@ func TestPhoneWebBuildPlayModeBridgeHeadlessBrowserIntegration(t *testing.T) {
 	buildCmd := exec.CommandContext(buildCtx, "go", "tool", "nsgo", "build", "-target", "web", "-output", buildOut)
 	buildCmd.Dir = fixtureDir
 	if runtime.GOOS == "windows" {
-		// Depot's external Go cache can fail to rename its own entries on Windows.
+		// An external Go cache (GOCACHEPROG) can fail to rename its own entries on Windows.
 		buildCmd.Env = append(buildCmd.Environ(), "GOCACHEPROG=")
 	}
 	out, err := buildCmd.CombinedOutput()

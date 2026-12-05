@@ -23,5 +23,5 @@ Separate correctness verification from performance regression gating:
 ## Consequences
 
 - **Benefits**: `go tool nsgo test ./rts` is completely deterministic regardless of host CPU load, while the dedicated `Performance baselines` CI job catches regressions in both steady-state stepping (`BenchmarkCrowdStep1000`) and full-crossing detours (`BenchmarkCrowdThousandUnits/*`) using a 3-run median.
-- **Costs**: The `Performance baselines` job in `.github/workflows/quality.yml` runs `./rts` benchmarks 3 times, adding roughly 15–20 seconds on `depot-ubuntu-24.04-4`.
+- **Costs**: The `Performance baselines` job in `.github/workflows/quality.yml` runs `./rts` benchmarks 3 times, adding roughly 15–20 seconds on `ubuntu-24.04`.
 - **Verification**: Ran `TestCrowdThousandUnitsReachTarget`, `go tool nsgo test ./rts/...`, `go tool nsgo test ./tooling/bench/...` (including `TestRepositoryBaselineRoundTrips`), `go tool game bench -baseline ../../benchmarks/baseline.yaml -bench='BenchmarkCrowd' ./rts`, `go tool nsgo check`, `go run ./tools/changelog check`, and `bun run verify-notes`.

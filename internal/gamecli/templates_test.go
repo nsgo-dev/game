@@ -472,9 +472,6 @@ func TestTemplateCIWorkflow(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(want), &wf); err != nil {
 		t.Fatalf("parse %s: %v", ciWorkflowPath, err)
 	}
-	if strings.Contains(want, "depot-") {
-		t.Errorf("%s must not hardcode Depot runner labels for user projects", ciWorkflowPath)
-	}
 	for _, runnerVar := range []string{"vars.RUNNER_LINUX", "vars.RUNNER_MACOS", "vars.RUNNER_WINDOWS"} {
 		if !strings.Contains(want, runnerVar) {
 			t.Errorf("%s does not expose runner variable %s", ciWorkflowPath, runnerVar)

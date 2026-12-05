@@ -79,7 +79,7 @@ jobs:
   eval:
     name: Agent evaluation suite (reference)
     if: github.event_name != 'workflow_dispatch' || inputs.mode == '' || inputs.mode == 'auto' || inputs.mode == 'reference'
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Check out
@@ -128,7 +128,7 @@ jobs:
   eval-agent:
     name: Agent evaluation suite (coding agent)
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'reference')
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
       contents: read
@@ -245,7 +245,7 @@ jobs:
     name: Record eval history and check for score drops
     needs: eval-agent
     if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'reference')) && (needs.eval-agent.result == 'success' || needs.eval-agent.result == 'failure')
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read

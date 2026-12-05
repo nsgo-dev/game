@@ -8,7 +8,7 @@ Package size budgets (`benchmarks/*-budget.json`) and steady-state benchmarks (`
 
 ## Decision
 
-Store the web startup budget in `benchmarks/startup-budget.json` and enforce it on every full CI run through a `starburst-web-startup-budget` job in `.github/workflows/quality.yml` (on `depot-ubuntu-24.04-4`), wired into `required.needs`.
+Store the web startup budget in `benchmarks/startup-budget.json` and enforce it on every full CI run through a `starburst-web-startup-budget` job in `.github/workflows/quality.yml` (on `ubuntu-24.04`), wired into `required.needs`.
 
 The repo-only tool `tools/startupcheck` implements:
 

@@ -15,7 +15,7 @@ Keep line endings consistent in Git while making the reference index resilient e
   - `scenemerge.EnsureGitAttributes` (called by `game merge -setup`) upgrades existing projects idempotently: when `* text=auto eol=lf` is missing it prepends the wildcard rule before existing lines so project-specific overrides (such as `*.png binary` or `*.bat text eol=crlf`) retain Git's later-line precedence, and appends any missing binary media and scene merge lines.
 - **Template `.gitignore`**: add `.game/` alongside `.nsgo/` and `dist/` in every template and enforce both `.gitattributes` and `.gitignore` invariants across all registered templates in `TestTemplateGitFiles` (`internal/gamecli/templates_test.go`).
 - **CRLF-normalized text hashing in `pkg/refs`** (`pkg/refs/text.go`, `pkg/refs/scan.go`, `pkg/refs/plan.go`): `hashContent` normalizes `\r\n` to `\n` before SHA-256 for text files (files without a binary extension, containing no NUL byte, and valid UTF-8), while hashing binary extensions and non-UTF-8/NUL-bearing files verbatim. Both `(*Project).sha` and `(*planner).indexes` (for in-memory edited files) route through `hashContent`, so LF checkouts keep identical hashes while CRLF checkouts agree on `game.index.yaml` and `Project.Moved`.
-- **Windows CRLF CI coverage** (`.github/workflows/test.yml`): `templates-windows` runs on `depot-windows-2025-4`, enables `git config --global core.autocrlf true` before checkout, commits `template/platformer2d/template` to a standalone Git repository, clones it with `git -c core.autocrlf=true clone`, and runs `go tool nsgo test ./...` with `GOWORK=off`.
+- **Windows CRLF CI coverage** (`.github/workflows/test.yml`): `templates-windows` runs on `windows-2025`, enables `git config --global core.autocrlf true` before checkout, commits `template/platformer2d/template` to a standalone Git repository, clones it with `git -c core.autocrlf=true clone`, and runs `go tool nsgo test ./...` with `GOWORK=off`.
 
 ## Alternatives considered
 
@@ -25,4 +25,4 @@ Keep line endings consistent in Git while making the reference index resilient e
 ## Consequences
 
 - **Benefits**: projects created from any template or upgraded via `game merge -setup` check out with LF line endings on Windows even under `core.autocrlf=true`, keeping canonical YAML tests green and `.game/` untracked; `game index` and `Project.Moved` stay stable across LF and CRLF checkouts without changing any existing LF hashes.
-- **Costs**: `templates-windows` adds one `depot-windows-2025-4` CI job per push/PR, and `TestTemplateGitFiles` requires new templates to ship the full `.gitattributes` and `.gitignore` rules (matching `game merge -setup`).
+- **Costs**: `templates-windows` adds one `windows-2025` CI job per push/PR, and `TestTemplateGitFiles` requires new templates to ship the full `.gitattributes` and `.gitignore` rules (matching `game merge -setup`).

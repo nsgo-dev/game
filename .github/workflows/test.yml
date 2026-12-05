@@ -20,7 +20,7 @@ jobs:
   # Classifies the pull request once (internal/ciscope), the same classifier the Check workflow runs; the jobs below keep their names so their checks always report, and skip only their heavy steps when the change cannot affect them.
   scope:
     name: Classify change scope
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       full: ${{ steps.scope.outputs.full }}
@@ -81,7 +81,7 @@ jobs:
           - name: editor rest
             packages: editor
             flags: -skip=^Test([0-9]|[A-S])
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - name: Check out
@@ -118,30 +118,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runs the suite on main and on manual runs only: Depot's macOS runners are few, and pull requests queued behind each other's macOS jobs for over an hour. A pull request still builds and vets iOS in check.yml and tests the examples on macOS in examples.yml.
-        os: [depot-macos-15]
+        # macOS runs the suite on main and on manual runs only: a public repository gets few macOS runners, and pull requests queued behind each other's macOS jobs for over an hour. A pull request still builds and vets iOS in check.yml and tests the examples on macOS in examples.yml.
+        os: [macos-15]
         shard: [""]
         exclude:
-          - os: ${{ github.event_name == 'pull_request' && 'depot-macos-15' || 'none' }}
+          - os: ${{ github.event_name == 'pull_request' && 'macos-15' || 'none' }}
         # Windows runs the suite several times more slowly than Linux (one of two package halves took 24 minutes against 8.5 for all of Linux), mostly in pkg/editor, one package whose tests run one at a time. So Windows splits like the race detector: pkg/editor by test name, and the other packages dealt alternately into two halves.
         include:
-          - os: depot-ubuntu-24.04-4
+          - os: ubuntu-24.04
             shard: ""
-          - os: depot-windows-2025-4
+          - os: windows-2025
             shard: editor A-L
-          - os: depot-windows-2025-4
+          - os: windows-2025
             shard: editor M-Z
-          - os: depot-windows-2025-4
+          - os: windows-2025
             shard: packages 1/4
-          - os: depot-windows-2025-4
+          - os: windows-2025
             shard: packages 2/4
-          - os: depot-windows-2025-4
+          - os: windows-2025
             shard: packages 3/4
-          - os: depot-windows-2025-4
+          - os: windows-2025
             shard: packages 4/4
     runs-on: ${{ matrix.os }}
     # A Windows package shard spends most of its time compiling test binaries on four cores: with three shards one took 22 minutes in its test step (run 46361996922) against a 25-minute limit, so Windows gets four package shards and ten minutes more headroom.
-    timeout-minutes: ${{ matrix.os == 'depot-windows-2025-4' && 35 || 25 }}
+    timeout-minutes: ${{ matrix.os == 'windows-2025' && 35 || 25 }}
     steps:
       # Two commits deep, so the light lane's whitespace check can diff the pull request's merge commit against its first parent, the base branch it merges into.
       - name: Check out
@@ -245,7 +245,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [depot-ubuntu-24.04-4, depot-windows-2025-4]
+        os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -275,7 +275,7 @@ jobs:
   wire-ts:
     name: Test (TypeScript wire codecs & golden vectors)
     needs: scope
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Check out
@@ -308,7 +308,7 @@ jobs:
   postgres:
     name: Test (Postgres store)
     needs: scope
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       postgres:
@@ -370,7 +370,7 @@ jobs:
   template-list:
     name: List the templates
     needs: scope
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.list.outputs.matrix }}
@@ -401,7 +401,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.template-list.outputs.matrix) }}
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Check out
@@ -467,7 +467,7 @@ jobs:
       fail-fast: false
       matrix:
         target: [linux_x64, web]
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Check out
@@ -507,7 +507,7 @@ jobs:
   templates-windows:
     name: Test platformer2d template (Windows CRLF checkout)
     needs: scope
-    runs-on: depot-windows-2025-4
+    runs-on: windows-2025
     timeout-minutes: 20
     steps:
       - name: Enable core.autocrlf before checkout
@@ -553,7 +553,7 @@ jobs:
     name: Test Required CI
     if: ${{ always() && !cancelled() }}
     needs: [scope, race-linux, test, wire-ts, postgres, template-list, templates, coop2d-builds, templates-windows, tools]
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require every lane to pass

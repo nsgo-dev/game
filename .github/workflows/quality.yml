@@ -19,7 +19,7 @@ jobs:
   # Classifies the pull request once (internal/ciscope), the same classifier the Check workflow runs; the jobs below keep their names so their checks always report, and skip only their heavy steps when the change cannot affect them.
   scope:
     name: Classify change scope
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       full: ${{ steps.scope.outputs.full }}
@@ -45,7 +45,7 @@ jobs:
   golden:
     name: Golden rendering tests
     needs: scope
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Check out
@@ -67,7 +67,7 @@ jobs:
   benchmarks:
     name: Performance baselines
     needs: scope
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     # -against runs every benchmark six times, three on each checkout, so the job's length follows the machine: 5 minutes on an AMD EPYC 9R45, 7 to 14 on an EPYC 9R14 or an Intel Xeon 6975P-C, and past 15 on a slow one of those, which cut runs off before they reached ./pkg/physics. The limit only stops a hung run.
     timeout-minutes: 30
     steps:
@@ -131,7 +131,7 @@ jobs:
   replays:
     name: Input recordings
     needs: scope
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Check out
@@ -153,7 +153,7 @@ jobs:
   web-size-budget:
     name: WebAssembly size budget
     needs: scope
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Check out
@@ -207,7 +207,7 @@ jobs:
   caverun-web-size-budget:
     name: Cave Run WebAssembly size budget
     needs: scope
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Check out
@@ -276,7 +276,7 @@ jobs:
   caverun-android-size-budget:
     name: Cave Run Android AAB size budget
     needs: scope
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - name: Check out
@@ -343,7 +343,7 @@ jobs:
   android-size-budget:
     name: Android AAB size budget
     needs: scope
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Check out
@@ -411,7 +411,7 @@ jobs:
   ios-size-budget:
     name: iOS vet and IPA size budget
     needs: scope
-    runs-on: depot-macos-15
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - name: Check out
@@ -483,7 +483,7 @@ jobs:
   starburst-web-startup-budget:
     name: Starburst web startup budget
     needs: scope
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Check out
@@ -532,7 +532,7 @@ jobs:
   fuzz:
     name: Fuzz file loaders (${{ matrix.leg }})
     needs: scope
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -633,7 +633,7 @@ jobs:
     name: Quality Required CI
     if: ${{ always() && !cancelled() }}
     needs: [scope, golden, benchmarks, replays, web-size-budget, caverun-web-size-budget, caverun-android-size-budget, android-size-budget, ios-size-budget, starburst-web-startup-budget, fuzz]
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require every lane to pass

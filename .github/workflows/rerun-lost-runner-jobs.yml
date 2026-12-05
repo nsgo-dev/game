@@ -1,6 +1,6 @@
 name: Rerun jobs whose runner was lost
 
-# Reruns a CI run's failed jobs when the only reason it failed is a runner that never ran a step: GitHub assigns a Depot runner, the runner stops reporting, and after ten minutes GitHub fails the job with "The self-hosted runner lost communication with the server" and no steps. The job's own timeout never applies, and nothing in the workflow or the code under test ran, so the failure says nothing about the change. A scan of the failed runs from 2026-11-24 to 2026-12-01 found four such jobs, all on depot-windows-2025-4: three Examples Windows jobs that started within 20 seconds of each other at 17:45 UTC on 2026-11-30, which were the only failures among the 1,740 Examples Windows jobs since that lane began running that day, and one Test Windows job.
+# Reruns a CI run's failed jobs when the only reason it failed is a runner that never ran a step: GitHub assigns a runner, the runner stops reporting, and after ten minutes GitHub fails the job with an annotation saying the runner "lost communication with the server" and no steps. The job's own timeout never applies, and nothing in the workflow or the code under test ran, so the failure says nothing about the change. A scan of the failed runs from 2026-11-24 to 2026-12-01 found four such jobs, all on windows-2025: three Examples Windows jobs that started within 20 seconds of each other at 17:45 UTC on 2026-11-30, which were the only failures among the 1,740 Examples Windows jobs since that lane began running that day, and one Test Windows job.
 #
 # A job counts as lost only when it failed with no steps and carries that annotation. A run is rerun only when every other failed job is a "Required CI" aggregator, which fails because a lane it needs failed; a run with any real failure is left alone, so a failing test is never retried. A run is rerun at most twice (run_attempt 3 is the last).
 #
@@ -19,7 +19,7 @@ jobs:
   rerun:
     name: Rerun jobs whose runner was lost
     if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Rerun the run if only lost runners failed it
@@ -41,7 +41,7 @@ jobs:
             if [ "$steps" = 0 ]; then
               messages=$(gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message')
             fi
-            if [[ "$messages" == *"runner lost communication with the server"* ]]; then
+            if [[ "$messages" == *"lost communication with the server"* ]]; then
               lost+=("$name")
             elif [[ "$name" != "Required CI" && "$name" != *" Required CI" ]]; then
               other+=("$name")

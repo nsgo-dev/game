@@ -26,7 +26,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/gameplugin/manifest"
 )
 
-// pluginTemplatesFS holds the files game plugin new renders into a new Go plugin module. They sit under an underscore directory so the go command ignores them, and their .github directory is outside this repository's own workflows, which the Depot runner lint in check.yml covers.
+// pluginTemplatesFS holds the files game plugin new renders into a new Go plugin module. They sit under an underscore directory so the go command ignores them.
 //
 //go:embed all:_templates/plugin
 var pluginTemplatesFS embed.FS

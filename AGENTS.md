@@ -19,4 +19,3 @@ Every file a game's author creates or edits is plain text that a person and an A
 - Keep `docs/en` and `docs/zh` equivalent, and update them with the code.
 - Record a user-visible change in a fragment under `changelog.d/`, never in `CHANGELOG.md` directly (`changelog.d/README.md`).
 - Give a non-trivial change (behavior, architecture, a cross-file contract, process and tooling, testing strategy, or an on-disk, wire or configuration format) a note under `.agents/notes`, as the write-notes-like-deepseek skill (`.agents/skills/write-notes-like-deepseek/SKILL.md`) describes, and check it with `bun run verify-notes`.
-- Run every CI job on Depot's runners (`depot-ubuntu-24.04`, `depot-ubuntu-24.04-4`, `depot-macos-15`), declared in `.github/actionlint.yaml`; `check.yml` fails a workflow that uses a GitHub-hosted label.

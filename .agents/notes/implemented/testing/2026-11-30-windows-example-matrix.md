@@ -8,7 +8,7 @@ The Windows examples job tested only Cave Run and the tutorial. The dynamic `exa
 
 ## Decision
 
-Reuse `example-list` for the Windows test job, so every `examples/<name>/go.mod` is tested on `depot-windows-2025-4`. The job keeps the Windows line-ending reset and uses a 25-minute timeout to match the root Windows test budget.
+Reuse `example-list` for the Windows test job, so every `examples/<name>/go.mod` is tested on `windows-2025`. The job keeps the Windows line-ending reset and uses a 25-minute timeout to match the root Windows test budget.
 
 ## Alternatives considered
 

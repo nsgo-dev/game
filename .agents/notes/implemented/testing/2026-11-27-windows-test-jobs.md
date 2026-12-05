@@ -4,14 +4,14 @@ Status: implemented
 
 ## Problem
 
-Windows is one of the six targets the README promises, but no CI job ran any test on it: `test.yml`, `examples.yml` and `release.yml` tested only on `depot-ubuntu-24.04-4` and `depot-macos-15`, while Windows was covered only by cross-compiled `go tool nsgo check`, which vets but runs nothing. Path handling, line endings in the YAML round-trip tests, file locking in saves and the asset cache, and process spawning in the CLI can all regress on Windows unnoticed (#1305). `.github/actionlint.yaml` already declared `depot-windows-2025-4` and no job used it.
+Windows is one of the six targets the README promises, but no CI job ran any test on it: `test.yml`, `examples.yml` and `release.yml` tested only on `ubuntu-24.04` and `macos-15`, while Windows was covered only by cross-compiled `go tool nsgo check`, which vets but runs nothing. Path handling, line endings in the YAML round-trip tests, file locking in saves and the asset cache, and process spawning in the CLI can all regress on Windows unnoticed (#1305). `.github/actionlint.yaml` already declared `windows-2025` and no job used it.
 
 ## Decision
 
-Add `depot-windows-2025-4` to the existing test jobs, changing no test code:
+Add `windows-2025` to the existing test jobs, changing no test code:
 
 - `test.yml`'s `test` job gains a third matrix entry. The `Install fish` step stays Linux-only; the completion tests already skip with a reason (`<shell> is not installed`) via `exec.LookPath` for any shell a runner lacks, so no Windows-specific skip is introduced.
-- `examples.yml` gains a `windows` job mirroring the `apple` job's shape: a fixed matrix of `caverun` and `tutorial` running `go tool nsgo test ./...` on `depot-windows-2025-4`. The per-example `examples` matrix job stays Linux-only, as does `check -target` cross-vetting, which already covers compilation for Windows.
+- `examples.yml` gains a `windows` job mirroring the `apple` job's shape: a fixed matrix of `caverun` and `tutorial` running `go tool nsgo test ./...` on `windows-2025`. The per-example `examples` matrix job stays Linux-only, as does `check -target` cross-vetting, which already covers compilation for Windows.
 - `release.yml`'s tag-time `test` job gains the same third matrix entry.
 - The Postgres store jobs and the template jobs stay on Linux: they exercise code paths that are not platform specific.
 - `timeout-minutes` stays 20 for every job; it is raised only if a measured Windows run needs it.
@@ -24,9 +24,9 @@ Add `depot-windows-2025-4` to the existing test jobs, changing no test code:
 
 ## Consequences
 
-- **Benefits**: a Windows regression in path handling, line endings, file locking or process spawning now fails CI before a release ships; the previously unused `depot-windows-2025-4` label in `actionlint.yaml` is exercised, and `check.yml`'s Depot-runner guard still passes because the label is self-hosted, not GitHub-hosted.
+- **Benefits**: a Windows regression in path handling, line endings, file locking or process spawning now fails CI before a release ships; the previously unused `windows-2025` label in `actionlint.yaml` is exercised, and `check.yml`'s Depot-runner guard still passes because the label is self-hosted, not GitHub-hosted.
 - **Costs**: each push and pull request runs one more root-module test job and two more example test jobs on a Windows runner, and the release tag run grows by one job.
-- **Verification**: `go tool nsgo check` and the workflow YAML parse locally; whether `go tool nsgo test ./...` passes on `depot-windows-2025-4` (and whether any test needs a reasoned `t.Skip` or a raised timeout) can only be proven by the PR's own CI run, which is the triage pass #1305 prescribes. Any failure whose cause turns out to be in NSGo itself is recorded as an nsgo-dev/nsgo issue and linked from the skip.
+- **Verification**: `go tool nsgo check` and the workflow YAML parse locally; whether `go tool nsgo test ./...` passes on `windows-2025` (and whether any test needs a reasoned `t.Skip` or a raised timeout) can only be proven by the PR's own CI run, which is the triage pass #1305 prescribes. Any failure whose cause turns out to be in NSGo itself is recorded as an nsgo-dev/nsgo issue and linked from the skip.
 
 ## Current workflow shape
 

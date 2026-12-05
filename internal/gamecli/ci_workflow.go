@@ -16,7 +16,7 @@ func defaultCIWorkflowContent() string {
 	return `name: CI
 
 # Runner labels default to GitHub-hosted runners. To swap in self-hosted or
-# third-party runners (such as Depot), set the repository Actions variables
+# third-party runners, set the repository Actions variables
 # RUNNER_LINUX, RUNNER_MACOS and RUNNER_WINDOWS, or edit the defaults below.
 on:
   push:

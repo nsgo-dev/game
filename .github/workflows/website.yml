@@ -54,7 +54,7 @@ concurrency:
 jobs:
   build:
     name: Build
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       # The home page names the latest release from the tags (website/plugins/release.ts), and the build fails without one, so the checkout fetches them.
@@ -161,7 +161,7 @@ jobs:
     name: Deploy
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       pages: write

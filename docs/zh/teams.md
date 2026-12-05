@@ -90,7 +90,7 @@ gh pr comment "$PR_NUMBER" --body-file scene-diff.md
 - Linux、macOS 和 Windows 上的 `test` 任务：按 `go.mod` 安装 Go 并开启模块缓存，运行 `go tool nsgo test ./...`。
 - `v*` 标签上的 `release` 任务（在 `check` 和 `test` 通过后）：在 macOS 上运行 `go tool game release`，并把 `dist/` 中的发布包附加到 GitHub Release。
 
-运行器标签默认使用 `ubuntu-latest`、`macos-latest` 和 `windows-latest`，由仓库 Actions 变量 `RUNNER_LINUX`、`RUNNER_MACOS` 和 `RUNNER_WINDOWS` 控制，团队无需改动工作流任务就能切换到自建或第三方运行器（例如 Depot）。
+运行器标签默认使用 `ubuntu-latest`、`macos-latest` 和 `windows-latest`，由仓库 Actions 变量 `RUNNER_LINUX`、`RUNNER_MACOS` 和 `RUNNER_WINDOWS` 控制，团队无需改动工作流任务就能切换到自建或第三方运行器。
 
 要将该工作流迁移到 GitLab CI、Buildkite、Woodpecker 或其他 CI 系统，按 `go.mod` 安装对应版本的 Go 工具链，缓存 Go 模块与构建缓存（`GOMODCACHE` 和 `GOCACHE`），再运行相同的 `go tool` 命令即可（`go tool game project check`、`go tool game check`、`go tool game index -check`、`go tool game assets -check`、`go tool game replay ./...`、`go tool nsgo test ./...`，以及在发布标签的 macOS 运行器上运行 `go tool game release`）。需要阻止实验性导出预设时加上 `go tool game release -strict`；不要缓存 `.nsgo/` 检查点或权限文件。
 

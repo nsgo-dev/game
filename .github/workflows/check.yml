@@ -19,7 +19,7 @@ jobs:
   # The privacy scan runs on its own so a leaked credential or home path fails fast and is named in the check list.
   secrets:
     name: Secrets and private path scan
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Check out
@@ -37,7 +37,7 @@ jobs:
   # Classifies the pull request once (internal/ciscope); the lanes below keep their jobs, so their check names always report, and skip only their heavy steps when the change cannot affect them.
   scope:
     name: Classify change scope
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       full: ${{ steps.scope.outputs.full }}
@@ -61,11 +61,11 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
         run: go run ./internal/ciscope
 
-  # Formatting, the Depot label lint, and every generated file, schema and OpenAPI description; the vet targets run beside it in check.
+  # Formatting and every generated file, schema and OpenAPI description; the vet targets run beside it in check.
   generated:
     name: Formatting and generated files
     needs: scope
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Check out
@@ -85,14 +85,6 @@ jobs:
           unformatted=$(git ls-files -z -- '*.go' | xargs -0 -r gofmt -l)
           if [ -n "$unformatted" ]; then
             printf '%s\n' "$unformatted"
-            exit 1
-          fi
-      - name: Run every job on Depot's runners
-        run: |
-          # Every job runs on Depot (AGENTS.md); a GitHub-hosted label slipping in fails here.
-          bad=$(grep -nE '^\s*(runs-on:|-)\s*(ubuntu|macos|windows)-' .github/workflows/*.yml || true)
-          if [ -n "$bad" ]; then
-            printf '%s\n' "$bad"
             exit 1
           fi
       - name: Check the published JSON Schemas match the Go types
@@ -121,7 +113,7 @@ jobs:
   check:
     name: Build and vet (${{ matrix.target }})
     needs: scope
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -153,7 +145,7 @@ jobs:
   api:
     name: Exported API compatibility
     needs: scope
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -245,7 +237,7 @@ jobs:
   govulncheck:
     name: Vulnerability scan (govulncheck)
     needs: scope
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Check out
@@ -274,7 +266,7 @@ jobs:
   staticcheck:
     name: Static analysis (staticcheck)
     needs: scope
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Check out
@@ -303,7 +295,7 @@ jobs:
   nilness:
     name: Static analysis (nilness)
     needs: scope
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Check out
@@ -333,7 +325,7 @@ jobs:
     name: Required CI
     if: ${{ always() && !cancelled() }}
     needs: [secrets, scope, generated, check, api, govulncheck, staticcheck, nilness]
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require every lane to pass

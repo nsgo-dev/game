@@ -121,6 +121,6 @@ go tool nsgo test ./...
 go tool nsgo check
 ```
 
-包装器提供仓库要求的构建标签、链接器设置和目标检查。CI 在 Depot 的 Ubuntu 与 macOS runner 上运行 Go 测试，并检查示例和模板。录像与黄金 PNG 应保持小型、确定性并提交到仓库，正常测试不要重新生成黄金图像。
+包装器提供仓库要求的构建标签、链接器设置和目标检查。CI 在 GitHub 的 Ubuntu 与 macOS runner 上运行 Go 测试，并检查示例和模板。录像与黄金 PNG 应保持小型、确定性并提交到仓库，正常测试不要重新生成黄金图像。
 
 新逻辑先写单元测试，玩家路径再加循环或回放测试，影响渲染时再加黄金或结构化绘制测试。包指南提供 API 细节：[gametest](gametest.md)、[replay](replay.md)、[playtest](playtest.md)、[statedump](statedump.md) 和[确定性](determinism.md)。

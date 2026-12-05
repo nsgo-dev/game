@@ -38,7 +38,7 @@ permissions:
 jobs:
   meta:
     name: Resolve version and release notes
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       mode: ${{ steps.resolve.outputs.mode }}
@@ -209,24 +209,24 @@ jobs:
       matrix:
         # Windows runs the suite several times more slowly than Linux, mostly in pkg/editor, so it splits as test.yml's test job does: pkg/editor by test name, and the other packages dealt alternately into four shards.
         include:
-          - os: depot-ubuntu-24.04-4
+          - os: ubuntu-24.04
             shard: ""
-          - os: depot-macos-15
+          - os: macos-15
             shard: ""
-          - os: depot-windows-2025-4
+          - os: windows-2025
             shard: editor A-L
-          - os: depot-windows-2025-4
+          - os: windows-2025
             shard: editor M-Z
-          - os: depot-windows-2025-4
+          - os: windows-2025
             shard: packages 1/4
-          - os: depot-windows-2025-4
+          - os: windows-2025
             shard: packages 2/4
-          - os: depot-windows-2025-4
+          - os: windows-2025
             shard: packages 3/4
-          - os: depot-windows-2025-4
+          - os: windows-2025
             shard: packages 4/4
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'depot-windows-2025-4' && 35 || 25 }}
+    timeout-minutes: ${{ matrix.os == 'windows-2025' && 35 || 25 }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -283,7 +283,7 @@ jobs:
     name: Build and vet
     needs: meta
     if: needs.meta.outputs.mode != 'check'
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Check out
@@ -321,7 +321,7 @@ jobs:
     name: Build and vet (iOS)
     needs: meta
     if: needs.meta.outputs.mode != 'check'
-    runs-on: depot-macos-15
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - name: Check out
@@ -356,7 +356,7 @@ jobs:
     # so templates may intentionally pin the next game's pseudo-version. Enforce
     # published semver pins on release tags and existing-tag uploads only.
     if: needs.meta.outputs.mode != 'check'
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Check out
@@ -424,18 +424,18 @@ jobs:
       matrix:
         include:
           - name: macOS
-            os: depot-macos-15
+            os: macos-15
             targets: macos_arm64,macos_x64
             installers: ".dmg"
             downloads: sparkle
           - name: Linux
-            os: depot-ubuntu-24.04-4
+            os: ubuntu-24.04
             targets: linux_x64,linux_arm64
             installers: ".deb .pkg.tar.gz .AppImage"
             downloads: appimage-runtime-x86_64 appimage-runtime-aarch64
             scripts: true
           - name: Windows
-            os: depot-ubuntu-24.04-4
+            os: ubuntu-24.04
             targets: windows_x64,windows_arm64
             installers: "-setup.exe"
             downloads: winsparkle
@@ -627,12 +627,12 @@ jobs:
       matrix:
         include:
           - name: Cross-platform
-            os: depot-ubuntu-24.04-4
+            os: ubuntu-24.04
             targets: web,android_arm64,windows_x64,linux_x64
             downloads: appimage-runtime-x86_64
             credits: true
           - name: macOS
-            os: depot-macos-15
+            os: macos-15
             targets: macos_arm64,macos_x64
             downloads: ""
             credits: false
@@ -901,7 +901,7 @@ jobs:
       needs.check.result == 'success' &&
       needs.apple.result == 'success' &&
       (needs.meta.outputs.mode == 'release' || needs.meta.outputs.mode == 'upload')
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
@@ -1092,7 +1092,7 @@ jobs:
       - meta
       - release
     if: needs.release.result == 'success' && needs.meta.outputs.mode == 'release' && !contains(needs.meta.outputs.version, '-')
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
@@ -1107,7 +1107,7 @@ jobs:
     name: List release smoke templates
     needs: meta
     if: needs.meta.outputs.mode == 'release' || needs.meta.outputs.mode == 'upload'
-    runs-on: depot-ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.list.outputs.matrix }}
@@ -1145,7 +1145,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.template-list.outputs.matrix).include }}
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Set up Go
@@ -1201,7 +1201,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.template-list.outputs.matrix).include }}
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Set up Go
