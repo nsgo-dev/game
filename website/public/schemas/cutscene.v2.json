@@ -197,7 +197,7 @@
           "maximum": 3.4028234663852886e+38
         },
         "pos": {
-          "description": "Pos is the 3D world position [x, y, z] for a 3D camera \"shot\" clip.",
+          "description": "Pos is the 3D world position [x, y, z] for a 3D camera \"shot\" clip, or the target's position [x, y, z] in its parent's space on a \"parent\" clip with keepWorld: false.",
           "type": "array",
           "items": {
             "type": "number",
@@ -215,7 +215,7 @@
           }
         },
         "euler": {
-          "description": "Euler is the 3D camera orientation [pitch, yaw, roll] in degrees for a 3D camera \"shot\" clip.",
+          "description": "Euler is the 3D camera orientation [pitch, yaw, roll] in degrees for a 3D camera \"shot\" clip, or the target's rotation [x, y, z] in degrees relative to its parent, in the scene's rotX/rotY/rotZ convention, on a \"parent\" clip with keepWorld: false.",
           "type": "array",
           "items": {
             "type": "number",
@@ -441,7 +441,15 @@
           "type": "string"
         },
         "hold": {
-          "description": "Hold keeps the clip's final pose after an \"animation\" or custom track clip ends instead of restoring the pre-clip values.",
+          "description": "Hold keeps the clip's final pose after an \"animation\" or custom track clip ends instead of restoring the pre-clip values; on a \"parent\" clip the target stays at the world pose it had when the clip ended until the track's next clip.",
+          "type": "boolean"
+        },
+        "parent": {
+          "description": "Parent is the scene object ID a \"parent\" clip's track target follows during the clip.",
+          "type": "string"
+        },
+        "keepWorld": {
+          "description": "KeepWorld, on a \"parent\" clip, keeps the target's world pose at the clip start and follows the parent with the offset it had then; false places the target at pos and euler in the parent's space (its origin when both are omitted). Omitted means true.",
           "type": "boolean"
         },
         "targetPos": {
@@ -534,7 +542,7 @@
       "additionalProperties": false
     },
     "Track": {
-      "description": "Track is one lane on a timeline cutscene (camera, actor, dialogue, sound, music, signal, activation, animation, control, ik, aim, copy or a registered custom kind) holding timed clips or signal markers.",
+      "description": "Track is one lane on a timeline cutscene (camera, actor, dialogue, sound, music, signal, activation, animation, control, ik, aim, parent, copy or a registered custom kind) holding timed clips or signal markers.",
       "type": "object",
       "properties": {
         "id": {

@@ -271,7 +271,7 @@ func lerpAngleRad(from, to float32, t float64) float32 {
 func cutsceneHasDimensions(c Cutscene) (has2D, has3D bool) {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
-		if tr.Kind == TrackIK || tr.Kind == TrackAim {
+		if tr.Kind == TrackIK || tr.Kind == TrackAim || tr.Kind == TrackParent {
 			has3D = true
 		}
 		for ci := range tr.Clips {
@@ -381,13 +381,14 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 				resolveID(tr.Upper)
 				resolveID(tr.Lower)
 				resolveID(tr.End)
-			case TrackAim:
+			case TrackAim, TrackParent:
 				resolveID(tr.Target)
 			}
 			for ci := range tr.Clips {
 				cl := &tr.Clips[ci]
 				resolveID(cl.Target)
 				resolveID(cl.Path)
+				resolveID(cl.Parent)
 			}
 		}
 	}
@@ -492,6 +493,10 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 			if err := p.initAimTrack(ti, tr, hasScene3D); err != nil {
 				return err
 			}
+		case TrackParent:
+			if err := p.initParentTrack(ti, tr, hasScene3D); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -502,6 +507,9 @@ func firstDimensionMismatchError(c Cutscene, sceneIs3D bool) error {
 		tr := &c.Tracks[ti]
 		if !sceneIs3D && tr.Kind == TrackIK {
 			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (ik): ik tracks are not valid in a 2D scene", ti))
+		}
+		if !sceneIs3D && tr.Kind == TrackParent {
+			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (parent): parent tracks are not valid in a 2D scene", ti))
 		}
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
@@ -519,7 +527,7 @@ func firstDimensionMismatchError(c Cutscene, sceneIs3D bool) error {
 func first3DVersionError(c Cutscene, version int) error {
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
-		if tr.Kind == TrackIK || tr.Kind == TrackAim {
+		if tr.Kind == TrackIK || tr.Kind == TrackAim || tr.Kind == TrackParent {
 			return timelineFieldError(loaderr.Path("tracks", ti, "kind"), fmt.Sprintf("cutscene: track %d (%s): %s tracks require a version 4+ 3D scene, got scene version %d", ti, tr.Kind, tr.Kind, version))
 		}
 		for ci := range tr.Clips {
@@ -711,7 +719,8 @@ func (p *TimelinePlayer) applyPose3D(at time.Duration, notify bool, gen uint64) 
 		return
 	}
 
-	// 2b. Aim tracks and solve ik tracks in file order over what actors, animations and activations left, so cameras see the posed objects.
+	// 2b. Place parent track targets, then aim tracks and solve ik tracks, each in file order over what actors, animations and activations left, so aim and ik tracks can reach a carried object and cameras see the posed objects.
+	p.evalParentTracks(at, len(p.parentTracks), 0)
 	p.evalAim(at)
 	p.evalIK(at)
 
@@ -1081,6 +1090,21 @@ func (p *TimelinePlayer) evalCamera3D(at time.Duration) scene3d.Camera {
 	}
 	cam.Rot = cam.Rot.Norm()
 	return cam
+}
+
+// restorePose3D puts the objects and nodes that animation, activation, ik, aim and parent tracks write back to their snapshots, before actors and animations write over them.
+func (p *TimelinePlayer) restorePose3D() {
+	p.restoreIKJoints()
+	p.restoreAimTracks()
+	p.restoreParentTargets()
+	for _, id := range p.touchedOrder {
+		p.restoreObjectSnapshot(id)
+		if snap := p.initObjects[id]; snap != nil && snap.touchedByAnimation {
+			if n, initTr := p.nodes3D[id], p.initNodes3D[id]; n != nil {
+				n.Local = initTr
+			}
+		}
+	}
 }
 
 func (p *TimelinePlayer) reset3D() {

@@ -701,6 +701,70 @@ tracks:
 	}
 }
 
+func TestCheckCutsceneParentTracks(t *testing.T) {
+	const valid = `version: 2
+kind: timeline
+scene: scenes/rig.scene.yaml
+length: 2s
+tracks:
+  - kind: parent
+    target: pedal
+    clips:
+      - {start: 0s, duration: 1s, parent: ankle, hold: true}
+`
+	const broken = `version: 2
+kind: timeline
+scene: scenes/rig.scene.yaml
+length: 2s
+tracks:
+  - kind: parent
+    target: cup
+    clips:
+      - {start: 0s, duration: 1s, parent: ankle}
+  - kind: parent
+    target: pedal
+    clips:
+      - {start: 0s, duration: 1s, parent: hand}
+  - kind: parent
+    target: hip
+    clips:
+      - {id: own, start: 0s, duration: 1s, parent: ankle}
+`
+	const in2D = `version: 2
+kind: timeline
+scene: scenes/level_01.scene.yaml
+length: 1s
+tracks:
+  - kind: parent
+    target: door
+`
+	fsys := fstest.MapFS{
+		"nsgo.yaml":                      {Data: []byte("name: test\n")},
+		"scenes/rig.scene.yaml":          {Data: []byte(testIKScene)},
+		"scenes/level_01.scene.yaml":     {Data: []byte(testCutsceneScene)},
+		"cutscenes/valid.cutscene.yaml":  {Data: []byte(valid)},
+		"cutscenes/broken.cutscene.yaml": {Data: []byte(broken)},
+		"cutscenes/in_2d.cutscene.yaml":  {Data: []byte(in2D)},
+	}
+	rep, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range rep.Problems {
+		got = append(got, p.String())
+	}
+	want := []string{
+		`cutscenes/broken.cutscene.yaml:7: cutscene parent target "cup": scene "scenes/rig.scene.yaml" has no object "cup"`,
+		`cutscenes/broken.cutscene.yaml:13: cutscene parent "hand": scene "scenes/rig.scene.yaml" has no object "hand"`,
+		`cutscenes/broken.cutscene.yaml:17: cutscene clip "own": parent "ankle" is the object "hip" or below it`,
+		`cutscenes/in_2d.cutscene.yaml:6: cutscene parent track: parent tracks require a version 4+ 3D scene, but "scenes/level_01.scene.yaml" is version 2`,
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("problems:\n%v\nwant:\n%v", got, want)
+	}
+}
+
 func TestCheckCutsceneCopyTrackCannotPlayYet(t *testing.T) {
 	const copyCutscene = `version: 2
 kind: timeline

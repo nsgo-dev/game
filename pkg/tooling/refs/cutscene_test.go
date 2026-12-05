@@ -152,6 +152,10 @@ tracks:
     clips:
       - {start: 0s, duration: 1s, target: pedal, pole: [0, 0.5, 2]}
       - {start: 1s, duration: 1s, targetPos: [0, 0.2, 0.3], pole: [0, 0.5, 2]}
+  - kind: parent
+    target: pedal
+    clips:
+      - {start: 0s, duration: 1s, parent: ankle}
 `
 	fsys := fstest.MapFS{
 		"game.yaml":                     {Data: []byte(gameHead)},
@@ -170,6 +174,8 @@ tracks:
 		`cutscenes/pedal.cutscene.yaml:12:12 cutscene ik lower "knee" in scenes/rig.scene.yaml`,
 		`cutscenes/pedal.cutscene.yaml:13:10 cutscene ik end "ankle" in scenes/rig.scene.yaml`,
 		`cutscenes/pedal.cutscene.yaml:15:43 cutscene target "pedal" in scenes/rig.scene.yaml`,
+		`cutscenes/pedal.cutscene.yaml:18:13 cutscene target "pedal" in scenes/rig.scene.yaml`,
+		`cutscenes/pedal.cutscene.yaml:20:43 cutscene parent "ankle" in scenes/rig.scene.yaml`,
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("cutscene objects:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

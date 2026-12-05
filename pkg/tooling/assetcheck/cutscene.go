@@ -207,6 +207,10 @@ func (c *checker) checkCutscene(p string) {
 			if sInfo != nil {
 				c.checkIKTrack(p, doc.Scene, sInfo, tr, tIdx, lineAt)
 			}
+		case cutscene.TrackParent:
+			if sInfo != nil {
+				c.checkParentTrack(p, doc.Scene, sInfo, tr, tIdx, lineAt)
+			}
 		case cutscene.TrackControl:
 			if tr.Target != "" && sInfo != nil {
 				if _, ok := sInfo.objects[tr.Target]; !ok {
@@ -296,6 +300,41 @@ func (c *checker) checkIKTrack(p, scene string, sInfo *sceneCutsceneInfo, tr *cu
 			seen[id] = true
 			if id == tr.Upper {
 				c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "target"), "cutscene clip %q: ik target %q is part of the chain it poses (at or below upper %q)", cutsceneClipName(cl, ci), cl.Target, tr.Upper)
+				break
+			}
+		}
+	}
+}
+
+// checkParentTrack checks a parent track against its cutscene's scene: the scene is a version 4+ 3D scene, the target exists, and every clip's parent exists and is neither the target nor below it.
+func (c *checker) checkParentTrack(p, scene string, sInfo *sceneCutsceneInfo, tr *cutscene.Track, tIdx string, lineAt func(...string) int) {
+	if sInfo.version < 4 {
+		c.problem(p, lineAt("tracks", tIdx, "kind"), "cutscene parent track: parent tracks require a version 4+ 3D scene, but %q is version %d", scene, sInfo.version)
+		return
+	}
+	if !sInfo.is3D {
+		c.problem(p, lineAt("tracks", tIdx, "kind"), "cutscene parent track: parent tracks cannot run in 2D scene %q", scene)
+		return
+	}
+	_, targetOK := sInfo.objects[tr.Target]
+	if !targetOK {
+		c.problem(p, lineAt("tracks", tIdx, "target"), "cutscene parent target %q: scene %q has no object %q", tr.Target, scene, tr.Target)
+	}
+	for ci := range tr.Clips {
+		cl := &tr.Clips[ci]
+		cIdx := strconv.Itoa(ci)
+		if _, ok := sInfo.objects[cl.Parent]; !ok {
+			c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "parent"), "cutscene parent %q: scene %q has no object %q", cl.Parent, scene, cl.Parent)
+			continue
+		}
+		if !targetOK {
+			continue
+		}
+		seen := make(map[string]bool)
+		for id := cl.Parent; id != "" && !seen[id]; id = sInfo.objects[id].parent {
+			seen[id] = true
+			if id == tr.Target {
+				c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "parent"), "cutscene clip %q: parent %q is the object %q or below it", cutsceneClipName(cl, ci), cl.Parent, tr.Target)
 				break
 			}
 		}

@@ -146,6 +146,7 @@ tracks:
 | `control` | `id`, `name`, `kind`, optional `target`, `clips` | Exactly one of `cutscene` (nested timeline cutscene path, guarded against cycles and capped at `MaxNestingDepth`) or `particles` (2D particle definition path, optional clip `target`, `offsetX`, `offsetY`). |
 | `ik` (3D, scene v4+) | `id`, `name`, `kind`, `upper`, `lower`, `end` (scene object IDs, each the child of the one before), `clips` | Exactly one of `target` (scene object ID) or `targetPos` (`[x, y, z]` world point), `pole` (`[x, y, z]` world point the middle joint bends towards), optional `easeIn`, `easeOut`, `easing`. See Two-bone IK tracks (3D) below. |
 | `aim` (3D, scene v4+) | `id`, `name`, `kind`, `target` (scene object ID), `clips` | Exactly one of `target` and `targetPos`, optional `offset`, `axis: full|yaw`, `easeIn`, `easeOut`, `easing`; turns the object's local -Z axis toward the target. |
+| `parent` (3D, scene v4+) | `id`, `name`, `kind`, `target` (the scene object being carried), `clips` | `parent` (scene object ID the target follows during the clip), optional `keepWorld` (default `true`), `pos` and `euler` (only with `keepWorld: false`), `hold`. See Parent tracks (3D) below. |
 | `copy` (3D, reserved) | `id`, `name`, `kind`, `target` (the scene object it constrains), `clips` | `target` (the source scene object), at least one of `location`, `rotation`, `scale` (axes such as `xz`), optional `mix: replace|add`, `offset`, `influence`, `easeIn`, `easeOut`, `easing`. The format is defined and checked; `TimelinePlayer` does not evaluate it yet. See Copy tracks (3D) below. |
 | `<namespace>.<name>` | `id`, `name`, `kind`, optional `target`, `clips` | Registered via `cutscene.RegisterTrackKind(spec)`; clip parameters live under `custom:` (deterministic key order) with optional `easeIn`, `easeOut`, `easing` and `hold`. |
 
@@ -259,6 +260,36 @@ A `kind: copy` track makes one scene object copy another's world location, rotat
 - The format is reserved: `Parse`, `Encode` and the JSON Schema accept it, but `NewTimelinePlayer` does not evaluate copy tracks yet and refuses a cutscene that has one, with the field path of the track's `kind`, instead of playing it without the constraint; `game check` reports such a cutscene for the same reason.
 - `location`, `rotation` and `scale` each hold distinct letters from `xyz` in any order, or are omitted; `rotation` uses the scene's `rotX`/`rotY`/`rotZ` convention. At least one of the three is required.
 - `copy` tracks are 3D only, like `move3d` and `ik`. `Parse` refuses a track without `target`, and a clip without `target`, with the track's own object as `target`, without a channel, with a repeated or unknown axis letter, an unknown `mix`, an `influence` outside (0, 1] or not finite, `offset` without `location`, `hold`, or a field of another track kind. The copy fields are refused on clips of every other track kind.
+
+### Parent tracks (3D)
+
+A `kind: parent` track makes one scene object follow another for each clip's span, as if attached to it, like Blender's Child Of constraint keyed on and off: a hand picking up a cup and carrying it, a prop handed from one character to another. The track's `target` is the object being carried; each clip's `parent` is the object it follows.
+
+```yaml
+- id: carry_cup
+  kind: parent
+  target: cup               # the object being carried
+  clips:
+    - id: carry
+      start: 1s
+      duration: 1s
+      parent: hand          # the object the cup follows during the clip
+      hold: true            # stay where the hand left it after the clip
+    - id: place
+      start: 2s
+      duration: 1s
+      parent: tray
+      keepWorld: false      # snap to pos and euler in the tray's space
+      pos: [0, 0.6, 0]
+      euler: [0, 90, 0]     # degrees, in the scene's rotX/rotY/rotZ convention
+```
+
+- With `keepWorld` omitted or `true`, the target keeps the world pose it has at the clip's start and from then on moves, turns and scales with `parent`: each frame its world matrix is the parent's current world matrix times the offset between them at the clip's start. With `keepWorld: false` the target is placed at `pos` and `euler` in the parent's space instead (at the parent's origin when both are omitted).
+- The offset is taken from the scene as the timeline poses it at the clip's start, not from the frames played before, so `Seek(t)` gives the same pose as stepping to `t`, forwards or backwards.
+- After a clip with `hold` the target stays at the world pose it had at the clip's end until the track's next clip starts; after a clip without `hold` it goes back to the pose the other tracks give it. `Reset` restores the authored pose.
+- The player does not move the object in the scene graph. It writes the target's local transform, in the space of its authored parent, to its `scene3d.Node` and its scene object, so `Encode` and the scene the renderer builds keep the authored hierarchy. A pose that would need shear (a rotated child under a non-uniformly scaled authored parent) cannot be written and leaves the target to the other tracks for that frame.
+- Parent tracks are evaluated after actor, animation and activation tracks and before `aim`, `ik` and camera tracks, in file order, so a parent moved by `move3d`, an animation clip or an earlier parent track in the same frame is followed, and an `aim` or `ik` track or a camera clip that targets the carried object sees where it is. A parent track does not see objects that a later parent track places.
+- `parent` tracks are 3D only, like `move3d` and `ik`. `Parse` refuses a track without `target`, overlapping clips, and a clip without `parent`, with `pos` or `euler` while `keepWorld` is omitted or `true`, with `easeIn`, `easeOut` or `easing`, or with a field of another track kind; `parent` and `keepWorld` are refused on clips of every other track kind. `NewTimelinePlayer` and `game check` refuse a `target` or `parent` the scene does not have, and a `parent` that is the target or below it; `NewTimelinePlayer` also refuses a parent whose world matrix cannot be written as a position, rotation and scale under the target's authored parent.
 
 ### Signal markers, activation, animation, control and custom tracks
 
@@ -397,10 +428,11 @@ Unlike video cutscenes, `PlayTimeline` leaves `Options.Loop` and `Options.Mixer`
 - Verifies that every actor, camera, activation, animation, control and custom track `target` (and `path` on `dolly` / `move3d`) names an object in the referenced scene (including inherited and instanced scenes), that `useCamera` targets a 3D camera object, and that `dolly` / `move3d` `path` names a `Path3D` object.
 - Refuses 2D-only actions (`hold`, `pan`, `follow`, `walk`, `drop`, `patrol`) in a 3D scene and 3D-only actions (`shot`, `move`, `orbit`, `dolly`, `useCamera`, `move3d`) in a 2D or pre-v4 scene, naming the clip.
 - Verifies that an `ik` track runs against a v4+ 3D scene, that its `upper`, `lower`, `end` and clip `target` objects exist, that each joint is the direct child of the one before, and that no clip `target` is part of the chain or below it.
+- Verifies that a `parent` track runs against a v4+ 3D scene, that its `target` and every clip `parent` exist, and that no `parent` is the target or below it.
 - Detects recursive nested cutscene cycles and nesting beyond `cutscene.MaxNestingDepth`.
 - Verifies that every dialogue clip `line` ID exists in the project's YAML localization string tables (`l10n.ParseYAML`), reporting missing IDs with file and line.
 
-`tooling/refs` (`game mv` and `game index`) tracks `scene`, project-relative video `source`, timeline audio `source`, animation `animation`, nested `cutscene`, and `particles` paths in `*.cutscene.yaml` files so moving an asset rewrites cutscene references in place. It also lists every scene object ID a cutscene names (track and clip `target`, clip `path`, and an `ik` track's `upper`, `lower` and `end`) with its file, line and column in `Project.CutsceneObjects`.
+`tooling/refs` (`game mv` and `game index`) tracks `scene`, project-relative video `source`, timeline audio `source`, animation `animation`, nested `cutscene`, and `particles` paths in `*.cutscene.yaml` files so moving an asset rewrites cutscene references in place. It also lists every scene object ID a cutscene names (track and clip `target`, clip `path`, an `ik` track's `upper`, `lower` and `end`, and a parent clip's `parent`) with its file, line and column in `Project.CutsceneObjects`.
 
 ## Playing a video cutscene
 

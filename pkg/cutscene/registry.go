@@ -80,6 +80,7 @@ var builtinTrackKinds = []TrackKind{
 	TrackControl,
 	TrackIK,
 	TrackAim,
+	TrackParent,
 	TrackCopy,
 }
 
