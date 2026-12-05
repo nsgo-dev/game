@@ -173,6 +173,12 @@ func TestPlaythroughsPostToBothBoards(t *testing.T) {
 			seedScores(t, ts.URL, 5)
 			app, g := startGame(t, ts.URL)
 			score := playRound(t, app, g, tc.controls(app), 3)
+			// A tap that lands on Play again as the results appear leaves them up. It is checked before the boards load, as waiting for them in real time advances the game's clock by a frame for each millisecond of the wait.
+			app.Find("id:results")
+			app.Press("id:play-again")
+			if !app.Exists("id:results") {
+				t.Fatal("Play again skipped the results before resultsGuard")
+			}
 			if state := waitForBoards(t, app, g); state != boardsReady {
 				t.Fatalf("boards = %v, want ready", state)
 			}
@@ -192,11 +198,6 @@ func TestPlaythroughsPostToBothBoards(t *testing.T) {
 			}
 			if len(g.saved.Pending) != 0 {
 				t.Errorf("pending scores = %+v after the server took them", g.saved.Pending)
-			}
-			// A tap that lands on Play again as the results appear leaves them up.
-			app.Press("id:play-again")
-			if !app.Exists("id:results") {
-				t.Fatal("Play again skipped the results before resultsGuard")
 			}
 			app.Advance(resultsGuard)
 			app.Press("id:play-again")
