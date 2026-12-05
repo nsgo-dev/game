@@ -668,6 +668,11 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 						e.Set(reflect.ValueOf(sceneformat.Sprite3DDoc{Texture: "ui/icon.png", Frames: [2]int{1, 1}}))
 					case reflect.TypeFor[sceneformat.Path3DDoc]():
 						e.Set(reflect.ValueOf(sceneformat.Path3DDoc{Points: []sceneformat.Path3DPoint{{}, {P: [3]float32{1, 0, 0}}}}))
+					case reflect.TypeFor[sceneformat.SkinDoc]():
+						if look["model"] != "" || look["mesh"] == "" {
+							continue
+						}
+						e.Set(reflect.ValueOf(sceneformat.SkinDoc{Joints: []string{"joint"}}))
 					case reflect.TypeFor[sceneformat.CSGDoc]():
 						if look["csg"] == "" {
 							continue
@@ -701,7 +706,7 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 			Version:   sceneformat.CurrentVersion,
 			Inherits:  "base.yaml",
 			Overrides: map[string]sceneformat.ObjectOverride{"o": ov},
-		}, newMemScenes(map[string]string{"base.yaml": "version: 4\npartition:\n  cellSize: 100\n  loadRadius: 1\n  unloadRadius: 2\n  grids:\n    - name: far\n      cellSize: 400\n      loadRadius: 1\n      unloadRadius: 2\ndataLayers:\n  - name: v\nlayers:\n  - name: a\n    objects:\n      - id: o\n"}))
+		}, newMemScenes(map[string]string{"base.yaml": "version: 4\npartition:\n  cellSize: 100\n  loadRadius: 1\n  unloadRadius: 2\n  grids:\n    - name: far\n      cellSize: 400\n      loadRadius: 1\n      unloadRadius: 2\ndataLayers:\n  - name: v\nlayers:\n  - name: a\n    objects:\n      - id: o\n      - id: joint\n"}))
 		if err != nil {
 			t.Fatalf("Resolve with look %v: %v", look, err)
 		}

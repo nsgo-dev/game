@@ -1381,6 +1381,7 @@ func (m *sceneMerger) mergeObjectOverrideFields(st *sideTracker, ctx conflictCtx
 		Z:                mergePtr(m, st, ctx, fn("z"), b.Z, o.Z, t.Z),
 		Sprite:           m.mergeSprite(st, ctx, fn("sprite"), b.Sprite, o.Sprite, t.Sprite),
 		Material:         mergePtr(m, st, ctx, fn("material"), b.Material, o.Material, t.Material),
+		Skin:             mergeSkin(m, st, ctx, fn("skin"), b.Skin, o.Skin, t.Skin),
 		LocalMaterial:    mergePtr(m, st, ctx, fn("localMaterial"), b.LocalMaterial, o.LocalMaterial, t.LocalMaterial),
 		Particles:        m.mergeParticles(st, ctx, fn("particles"), b.Particles, o.Particles, t.Particles),
 		Light:            m.mergeLight(st, ctx, fn("light"), b.Light, o.Light, t.Light),
@@ -2591,6 +2592,7 @@ func (m *sceneMerger) mergeObjectFields(st *sideTracker, ctx conflictCtx, b, o, 
 		Z:                mergeScalar(m, st, ctx, "z", b.Z, o.Z, t.Z),
 		Sprite:           m.mergeSprite(st, ctx, "sprite", b.Sprite, o.Sprite, t.Sprite),
 		Material:         mergeScalar(m, st, ctx, "material", b.Material, o.Material, t.Material),
+		Skin:             mergeSkinScalar(m, st, ctx, "skin", b.Skin, o.Skin, t.Skin),
 		LocalMaterial:    mergeScalar(m, st, ctx, "localMaterial", b.LocalMaterial, o.LocalMaterial, t.LocalMaterial),
 		Particles:        m.mergeParticles(st, ctx, "particles", b.Particles, o.Particles, t.Particles),
 		Light:            m.mergeLight(st, ctx, "light", b.Light, o.Light, t.Light),
@@ -3466,6 +3468,7 @@ func cloneObjectOverride(o ObjectOverride) ObjectOverride {
 		Z:                clonePtr(o.Z),
 		Sprite:           cloneSprite(o.Sprite),
 		Material:         clonePtr(o.Material),
+		Skin:             cloneSkin(o.Skin),
 		LocalMaterial:    clonePtr(o.LocalMaterial),
 		Particles:        cloneParticles(o.Particles),
 		Light:            o.Light.Clone(),
@@ -3835,4 +3838,27 @@ func (m *sceneMerger) mergeStringSlice(st *sideTracker, ctx conflictCtx, field s
 		Message: fmt.Sprintf("both sides changed %s differently", field),
 	})
 	return slices.Clone(ours)
+}
+
+func mergeSkin(m *sceneMerger, st *sideTracker, ctx conflictCtx, name string, b, o, t *SkinDoc) *SkinDoc {
+	if reflect.DeepEqual(o, t) {
+		if !reflect.DeepEqual(o, b) {
+			st.mark(true, true)
+		}
+		return cloneSkin(o)
+	}
+	if reflect.DeepEqual(o, b) {
+		st.mark(false, true)
+		return cloneSkin(t)
+	}
+	if reflect.DeepEqual(t, b) {
+		st.mark(true, false)
+		return cloneSkin(o)
+	}
+	m.addConflict(MergeConflict{Kind: ConflictField, Scope: ctx.scope, Target: ctx.target, Field: name,
+		Message: "both sides changed " + name, Base: toYAMLValue(b), Ours: toYAMLValue(o), Theirs: toYAMLValue(t)})
+	return cloneSkin(o)
+}
+func mergeSkinScalar(m *sceneMerger, st *sideTracker, ctx conflictCtx, name string, b, o, t *SkinDoc) *SkinDoc {
+	return mergeSkin(m, st, ctx, name, b, o, t)
 }

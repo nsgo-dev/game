@@ -621,6 +621,9 @@ func (ov *ObjectOverride) applyTo(o *ObjectDoc) {
 	setPointer(&o.ScaleZ, ov.ScaleZ)
 	setValue(&o.Depth, ov.Depth)
 	setValue(&o.Mesh, ov.Mesh)
+	if ov.Skin != nil {
+		o.Skin = cloneSkin(ov.Skin)
+	}
 	setValue(&o.Model, ov.Model)
 	setValue(&o.ModelNode, ov.ModelNode)
 	setValue(&o.ModelMesh, ov.ModelMesh)
@@ -953,6 +956,7 @@ func cloneOverrides(ovs map[string]ObjectOverride) map[string]ObjectOverride {
 		c.ScaleZ = clonePtr(ov.ScaleZ)
 		c.Depth = clonePtr(ov.Depth)
 		c.Mesh = clonePtr(ov.Mesh)
+		c.Skin = cloneSkin(ov.Skin)
 		c.Model = clonePtr(ov.Model)
 		c.ModelNode = clonePtr(ov.ModelNode)
 		c.ModelMesh = clonePtr(ov.ModelMesh)
@@ -1125,4 +1129,13 @@ func cloneAny(v any) any {
 	default:
 		return v
 	}
+}
+
+func cloneSkin(s *SkinDoc) *SkinDoc {
+	if s == nil {
+		return nil
+	}
+	c := *s
+	c.Joints = slices.Clone(s.Joints)
+	return &c
 }
