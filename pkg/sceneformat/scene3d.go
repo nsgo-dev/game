@@ -2,6 +2,7 @@ package sceneformat
 
 import (
 	"fmt"
+	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -673,6 +674,14 @@ func (s *SSRDoc) Clone() *SSRDoc {
 	return &out
 }
 
+// ScreenEffectDoc configures one post-tone-map CPU screen effect in EnvironmentDoc.ScreenEffects.
+type ScreenEffectDoc struct {
+	// Effect names the built-in screen effect, currently "vignette".
+	Effect string `yaml:"effect" schema:"required,enum=vignette"`
+	// Uniforms contains the effect's lower-camel-case uniform values.
+	Uniforms map[string]any `yaml:"uniforms,omitempty"`
+}
+
 // EnvironmentDoc configures a 3D scene's sky, ambient fill, image-based lighting, fog, tone mapping and exposure (SceneDoc.Environment). Version 4.
 type EnvironmentDoc struct {
 	// Sky configures the background sky and IBL environment map; nil leaves the scene without a skybox.
@@ -701,6 +710,8 @@ type EnvironmentDoc struct {
 	SSAO *SSAODoc `yaml:"ssao,omitempty"`
 	// Antialiasing selects "none", "fxaa", "msaa2x" or "msaa4x"; empty leaves the renderer default.
 	Antialiasing string `yaml:"antialiasing,omitempty" schema:"enum=none|fxaa|msaa2x|msaa4x"`
+	// ScreenEffects applies ordered post-tone-map effects to rendered frames.
+	ScreenEffects []ScreenEffectDoc `yaml:"screenEffects,omitempty"`
 }
 
 // EffectiveAmbientColor returns e.AmbientColor, defaulting to "#ffffff" when empty.
@@ -772,7 +783,32 @@ func (e *EnvironmentDoc) Clone() *EnvironmentDoc {
 		ssao := *e.SSAO
 		out.SSAO = &ssao
 	}
+	if e.ScreenEffects != nil {
+		out.ScreenEffects = make([]ScreenEffectDoc, len(e.ScreenEffects))
+		for i, effect := range e.ScreenEffects {
+			out.ScreenEffects[i] = effect
+			if effect.Uniforms != nil {
+				out.ScreenEffects[i].Uniforms = make(map[string]any, len(effect.Uniforms))
+				for k, v := range effect.Uniforms {
+					out.ScreenEffects[i].Uniforms[k] = v
+				}
+			}
+		}
+	}
 	return &out
+}
+
+func finiteAny(v any) bool {
+	switch n := v.(type) {
+	case float32:
+		return isFinite(n)
+	case float64:
+		return !math.IsNaN(n) && !math.IsInf(n, 0)
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return true
+	default:
+		return false
+	}
 }
 
 // validateEnvironment checks doc.Environment at path ["environment"].
@@ -803,6 +839,31 @@ func validateEnvironment(version int, env *EnvironmentDoc) error {
 	if env.Fog != nil {
 		if err := validateFog(at(ep, "fog"), env.Fog); err != nil {
 			return err
+		}
+	}
+	for i, effect := range env.ScreenEffects {
+		ep := at(ep, "screenEffects", strconv.Itoa(i))
+		if effect.Effect != "vignette" {
+			return fieldErr(at(ep, "effect"), "sceneformat: environment screen effect %q is invalid (want vignette)", effect.Effect)
+		}
+		for name, value := range effect.Uniforms {
+			up := at(ep, "uniforms", name)
+			switch name {
+			case "strength", "radius", "softness":
+				if !finiteAny(value) {
+					return fieldErr(up, "sceneformat: screen effect uniform %s must be a finite number", name)
+				}
+			case "color":
+				color, ok := value.(string)
+				if !ok {
+					return fieldErr(up, "sceneformat: screen effect color must be a CSS color string")
+				}
+				if _, err := core.ParseColor(color); err != nil {
+					return fieldErr(up, "sceneformat: screen effect color %q: %w", color, err)
+				}
+			default:
+				return fieldErr(up, "sceneformat: unknown vignette uniform %q", name)
+			}
 		}
 	}
 	switch env.Tonemapping {

@@ -112,6 +112,10 @@ for action in bpy.data.actions:
     action["events"] = events
 ```
 
+### 合成器暗角
+
+Blender 合成器中由 Ellipse Mask、Blur 和 Mix 组成的暗角，可以映射为场景 `environment.screenEffects` 的 `vignette` 效果。它在 `RenderImage` 的色调映射和 sRGB 编码之后运行。
+
 ## 从其他工具转换 FBX 与 OBJ
 
 来自 Maya、3ds Max、ZBrush、Mixamo 或素材商店的模型通常是 `.fbx` 或 `.obj`，经常带有**厘米单位**（放大了 `100×`）或 **Z-up 朝向**。推荐在资产准备阶段统一离线转换为 `.glb`，不要在游戏运行时解析 FBX 或 OBJ。

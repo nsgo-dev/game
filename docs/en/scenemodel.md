@@ -243,3 +243,7 @@ A model's import sidecar can record clip slices and material remaps beside the g
 ### Pipeline warm-up
 
 `NewRenderer` compiles through the pipeline cache attached to the device, and attaches one with `render3d.AttachPipelineCache` when the device has none, so a second launch reads the compiled pipelines from `cx.CacheDir()/pipelines`. A cache the game attached first is kept and shared by every renderer on the device. Construct the renderer during loading so its built-in lit pipeline is compiled before the first frame. If a game switches to `ShadingUnlit`, set `RendererOptions.PrecompileUnlit` so `NewRenderer` creates that set too and `SetShading` compiles nothing during play. `PipelineCacheStats` reports the cache's hits, misses and compilations.
+
+### Scene screen effects
+
+A version 4 scene may list `environment.screenEffects`. The first supported effect is `vignette`, which runs after tone mapping and sRGB encoding when `RenderImage` copies the frame, on both the LDR path and the HDR path a scene with `environment.adjustments` or `RenderImageOptions.HDR` takes. Its `uniforms` use `strength`, `radius`, `softness` and CSS `color`. A game that drives `Renderer` itself calls `Renderer.ApplyScreenEffects` (or `Built.ApplyScreenEffects`) on the frame it reads back. That frame must be display-referred: the sRGB target the renderer drew into, or the target `PostTarget.Resolve` wrote; the linear color of a `LinearOutput` renderer is not.

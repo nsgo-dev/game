@@ -671,6 +671,7 @@ func (m *sceneMerger) mergeEnvironment(st *sideTracker, base, ours, theirs *Envi
 		Glow:             mergePtr(m, st, ctx, "environment.glow", b.Glow, ours.Glow, theirs.Glow),
 		SSAO:             mergePtr(m, st, ctx, "environment.ssao", b.SSAO, ours.SSAO, theirs.SSAO),
 		Antialiasing:     mergeScalar(m, st, ctx, "environment.antialiasing", b.Antialiasing, ours.Antialiasing, theirs.Antialiasing),
+		ScreenEffects:    mergeScreenEffects(m, st, ctx, b.ScreenEffects, ours.ScreenEffects, theirs.ScreenEffects),
 	}
 }
 
@@ -2952,7 +2953,27 @@ func environmentEqual(a, b *EnvironmentDoc) bool {
 		ssrEqual(a.SSR, b.SSR) &&
 		ptrEqual(a.Glow, b.Glow) &&
 		ptrEqual(a.SSAO, b.SSAO) &&
-		a.Antialiasing == b.Antialiasing
+		a.Antialiasing == b.Antialiasing &&
+		reflect.DeepEqual(a.ScreenEffects, b.ScreenEffects)
+}
+
+func mergeScreenEffects(m *sceneMerger, st *sideTracker, ctx conflictCtx, base, ours, theirs []ScreenEffectDoc) []ScreenEffectDoc {
+	if reflect.DeepEqual(ours, theirs) {
+		if !reflect.DeepEqual(ours, base) {
+			st.mark(true, true)
+		}
+		return slices.Clone(ours)
+	}
+	if reflect.DeepEqual(ours, base) {
+		st.mark(false, true)
+		return slices.Clone(theirs)
+	}
+	if reflect.DeepEqual(theirs, base) {
+		st.mark(true, false)
+		return slices.Clone(ours)
+	}
+	m.addConflict(MergeConflict{Kind: ConflictField, Scope: ctx.scope, Field: "environment.screenEffects", Base: toYAMLValue(base), Ours: toYAMLValue(ours), Theirs: toYAMLValue(theirs)})
+	return slices.Clone(ours)
 }
 
 func colorAdjustEqual(a, b *ColorAdjustDoc) bool {

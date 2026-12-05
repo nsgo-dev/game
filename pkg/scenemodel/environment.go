@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/postfx"
 	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
@@ -103,7 +104,9 @@ type Environment struct {
 	// HasSSR reports whether screen-space reflections are enabled for this environment.
 	HasSSR bool
 	// Antialiasing is the anti-aliasing mode Doc.Antialiasing asks for, render3d.AANone when it is empty or "none". Renderer does not apply it by itself, because the caller owns the render target: for an MSAA mode, create the target with Antialiasing.SampleCount() (render3d.NewMSAATarget) and pass the same count as RendererOptions.SampleCount; for render3d.AAFXAA, draw into a single-sampled texture and run render3d.FXAAPass over it.
-	Antialiasing render3d.AAMode
+	Antialiasing         render3d.AAMode
+	ScreenEffects        *postfx.Chain
+	ScreenEffectUniforms []core.Uniforms
 }
 
 // ForQuality returns a copy of e adjusted for preset: when preset disables SSR or auto exposure (such as quality.DefaultPreset(quality.Low)), HasSSR and HasAutoExposure / AutoExposure.Enabled are turned off while color adjustments and tone mapping stay intact.
@@ -758,6 +761,37 @@ func buildEnvironment(doc *sceneformat.EnvironmentDoc, resolver ModelResolver) (
 		}
 	}
 
+	if len(doc.ScreenEffects) > 0 {
+		effects := make([]postfx.Effect, 0, len(doc.ScreenEffects))
+		env.ScreenEffectUniforms = make([]core.Uniforms, 0, len(doc.ScreenEffects))
+		for _, effect := range doc.ScreenEffects {
+			switch effect.Effect {
+			case "vignette":
+				uniforms := core.Uniforms{}
+				for name, value := range effect.Uniforms {
+					key := map[string]string{"strength": "Strength", "radius": "Radius", "softness": "Softness", "color": "Color"}[name]
+					if name == "color" {
+						c, err := core.ParseColor(value.(string))
+						if err != nil {
+							return Environment{}, fmt.Errorf("scenemodel: environment screen effect color: %w", err)
+						}
+						uniforms[key] = c
+					} else {
+						uniforms[key] = value
+					}
+				}
+				effects = append(effects, postfx.VignetteEffect())
+				env.ScreenEffectUniforms = append(env.ScreenEffectUniforms, uniforms)
+			default:
+				return Environment{}, fmt.Errorf("scenemodel: unknown screen effect %q", effect.Effect)
+			}
+		}
+		chain, err := postfx.Compile(effects...)
+		if err != nil {
+			return Environment{}, fmt.Errorf("scenemodel: compile screen effects: %w", err)
+		}
+		env.ScreenEffects = chain
+	}
 	return env, nil
 }
 

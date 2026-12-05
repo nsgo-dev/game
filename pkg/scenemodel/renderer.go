@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image"
 	"math"
 	"slices"
 	"strings"
@@ -3058,4 +3059,12 @@ func (r *Renderer) Close() error {
 	err = errors.Join(err, r.fogVols.close())
 	*r = Renderer{closed: true}
 	return err
+}
+
+// ApplyScreenEffects applies the scene's screen-effect chain to a display-referred frame the caller read back: a frame this renderer drew into an sRGB target, or the target a PostTarget resolved into. It does not apply to the linear HDR color a LinearOutput renderer writes. A nil or closed renderer, or a scene without screen effects, returns frame unchanged.
+func (r *Renderer) ApplyScreenEffects(frame *image.RGBA) (*image.RGBA, error) {
+	if r == nil {
+		return frame, nil
+	}
+	return r.built.ApplyScreenEffects(frame)
 }
