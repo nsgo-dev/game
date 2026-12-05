@@ -47,6 +47,9 @@ func GenerateFurMesh(base render3d.Mesh, fur sceneformat.FurDoc) (render3d.Mesh,
 		} else {
 			if len(base.Indices) >= 3 {
 				ia, ib, ic = int(base.Indices[tri*3]), int(base.Indices[tri*3+1]), int(base.Indices[tri*3+2])
+				if ia < 0 || ib < 0 || ic < 0 || ia >= len(base.Positions) || ib >= len(base.Positions) || ic >= len(base.Positions) {
+					return render3d.Mesh{}, fmt.Errorf("scenemodel: fur base mesh index out of range")
+				}
 			} else {
 				ia, ib, ic = tri*3, tri*3+1, tri*3+2
 			}

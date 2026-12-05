@@ -38,3 +38,11 @@ func TestGenerateFurMeshRejectsInvalid(t *testing.T) {
 		t.Fatal("expected invalid base error")
 	}
 }
+
+func TestGenerateFurMeshRejectsOutOfRangeIndices(t *testing.T) {
+	base := render3d.Mesh{Positions: []math3d.Vec3{{}, {X: 1}, {Y: 1}}, Indices: []uint32{0, 1, 9}}
+	_, err := GenerateFurMesh(base, sceneformat.FurDoc{Version: 2, Count: 1, Length: 1, Segments: 1})
+	if err == nil {
+		t.Fatal("expected out-of-range index error")
+	}
+}
