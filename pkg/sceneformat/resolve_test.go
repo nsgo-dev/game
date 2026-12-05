@@ -673,6 +673,11 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 							continue
 						}
 						e.Set(reflect.ValueOf(sceneformat.CSGDoc{Shape: "box", Size: [3]float32{1, 1, 1}}))
+					case reflect.TypeFor[sceneformat.ArrayDoc]():
+						if look["mesh"] == "" && look["model"] == "" {
+							continue
+						}
+						e.Set(reflect.ValueOf(sceneformat.ArrayDoc{Count: 2}))
 					case reflect.TypeFor[sceneformat.SoundEmitterDoc]():
 						e.Set(reflect.ValueOf(sceneformat.SoundEmitterDoc{Sound: "sfx/hum.ogg", Loop: true}))
 					case reflect.TypeFor[sceneformat.SoundZoneDoc]():

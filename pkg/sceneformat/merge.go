@@ -1362,6 +1362,7 @@ func (m *sceneMerger) mergeObjectOverrideFields(st *sideTracker, ctx conflictCtx
 		ModelNode:        mergePtr(m, st, ctx, fn("modelNode"), b.ModelNode, o.ModelNode, t.ModelNode),
 		ModelMesh:        mergePtr(m, st, ctx, fn("modelMesh"), b.ModelMesh, o.ModelMesh, t.ModelMesh),
 		GridMap:          mergePtr(m, st, ctx, fn("gridMap"), b.GridMap, o.GridMap, t.GridMap),
+		Array:            mergePtr(m, st, ctx, fn("array"), b.Array, o.Array, t.Array),
 		Terrain:          mergePtr(m, st, ctx, fn("terrain"), b.Terrain, o.Terrain, t.Terrain),
 		Occluder:         m.mergeOccluder(st, ctx, fn("occluder"), b.Occluder, o.Occluder, t.Occluder),
 		CastShadow:       mergePtr(m, st, ctx, fn("castShadow"), b.CastShadow, o.CastShadow, t.CastShadow),
@@ -2573,6 +2574,7 @@ func (m *sceneMerger) mergeObjectFields(st *sideTracker, ctx conflictCtx, b, o, 
 		ModelNode:        mergeScalar(m, st, ctx, "modelNode", b.ModelNode, o.ModelNode, t.ModelNode),
 		ModelMesh:        mergeScalar(m, st, ctx, "modelMesh", b.ModelMesh, o.ModelMesh, t.ModelMesh),
 		GridMap:          mergeScalar(m, st, ctx, "gridMap", b.GridMap, o.GridMap, t.GridMap),
+		Array:            mergePtr(m, st, ctx, "array", b.Array, o.Array, t.Array),
 		Terrain:          mergeScalar(m, st, ctx, "terrain", b.Terrain, o.Terrain, t.Terrain),
 		Occluder:         m.mergeOccluder(st, ctx, "occluder", b.Occluder, o.Occluder, t.Occluder),
 		CastShadow:       mergeScalar(m, st, ctx, "castShadow", b.CastShadow, o.CastShadow, t.CastShadow),
@@ -3201,6 +3203,7 @@ func objectOverrideEqual(a, b ObjectOverride) bool {
 		ptrEqual(a.ModelNode, b.ModelNode) &&
 		ptrEqual(a.ModelMesh, b.ModelMesh) &&
 		ptrEqual(a.GridMap, b.GridMap) &&
+		ptrEqual(a.Array, b.Array) &&
 		ptrEqual(a.Terrain, b.Terrain) &&
 		occluderEqual(a.Occluder, b.Occluder) &&
 		ptrEqual(a.CastShadow, b.CastShadow) &&
@@ -3270,6 +3273,7 @@ func objectOwnEqual(a, b *ObjectDoc) bool {
 		a.ModelNode == b.ModelNode &&
 		a.ModelMesh == b.ModelMesh &&
 		a.GridMap == b.GridMap &&
+		ptrEqual(a.Array, b.Array) &&
 		a.Terrain == b.Terrain &&
 		occluderEqual(a.Occluder, b.Occluder) &&
 		a.CastShadow == b.CastShadow &&
@@ -3449,6 +3453,7 @@ func cloneObjectOverride(o ObjectOverride) ObjectOverride {
 		ModelNode:        clonePtr(o.ModelNode),
 		ModelMesh:        clonePtr(o.ModelMesh),
 		GridMap:          clonePtr(o.GridMap),
+		Array:            clonePtr(o.Array),
 		Terrain:          clonePtr(o.Terrain),
 		Occluder:         cloneOccluder(o.Occluder),
 		CastShadow:       clonePtr(o.CastShadow),

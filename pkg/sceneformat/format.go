@@ -975,6 +975,18 @@ type Path3DPoint struct {
 	Tilt float32 `yaml:"tilt,omitempty"`
 }
 
+// ArrayDoc repeats the mesh or model of an object in Count copies, a fixed step apart. Copy i (from 0) gets the local transform T(Pivot) · R(i·Rotate) · T(-Pivot) · T(i·Offset) relative to the object, so the steps do not compound and copy 0 is the object itself.
+type ArrayDoc struct {
+	// Count is the number of copies, the original included, from 1 to MaxArrayCount.
+	Count int `yaml:"count" schema:"required,minimum=1,maximum=4096"`
+	// Offset is the translation of each step, in object-local units.
+	Offset [3]float32 `yaml:"offset,omitempty"`
+	// Rotate is the rotation of each step, in radians about X, Y and Z, composed as the object's rotX, rotY and rotZ are.
+	Rotate [3]float32 `yaml:"rotate,omitempty"`
+	// Pivot is the object-local point each step's rotation turns about.
+	Pivot [3]float32 `yaml:"pivot,omitempty"`
+}
+
 // ObjectDoc is one entity or visual object placed on a layer.
 type ObjectDoc struct {
 	// ID uniquely identifies the object across the entire scene.
@@ -1013,6 +1025,8 @@ type ObjectDoc struct {
 	ModelNode string `yaml:"modelNode,omitempty"`
 	// ModelMesh optionally names one mesh of Model, the first with that name in the file, which the object draws at its origin in place of the whole model. It requires Model and cannot be combined with ModelNode. Version 2.
 	ModelMesh string `yaml:"modelMesh,omitempty"`
+	// Array optionally repeats the object's mesh or model, as ArrayDoc describes; package scenemodel builds each copy on a child node "<id>_array_<i>". It requires Mesh or Model and cannot be combined with GridMap, Terrain or CSG. The object's children are not repeated. Version 4.
+	Array *ArrayDoc `yaml:"array,omitempty"`
 	// GridMap optionally names a 3D grid map file (*.gridmap.yaml or *.gridmap.yml) by its slash-separated path from the project root, such as "levels/dungeon.gridmap.yaml". Package scenemodel loads it and instances its tiles with world3d.GridMap.BuildInstances. It cannot be combined with Mesh or Model. Version 2.
 	GridMap string `yaml:"gridMap,omitempty"`
 	// Terrain optionally names a terrain height and material file (*.terrain.yaml or *.terrain.yml). It cannot be combined with Mesh, Model or GridMap. Version 4.
@@ -1147,6 +1161,8 @@ type ObjectOverride struct {
 	ModelNode *string `yaml:"modelNode,omitempty"`
 	// ModelMesh replaces the mesh of the model the object draws.
 	ModelMesh *string `yaml:"modelMesh,omitempty"`
+	// Array replaces the object's array. An override may set it alone on an object whose mesh or model comes from the scene it changes; the resolved object must have one.
+	Array *ArrayDoc `yaml:"array,omitempty"`
 	// GridMap replaces the 3D grid map file the object draws, a slash-separated path from the project root; "" removes it.
 	GridMap *string `yaml:"gridMap,omitempty"`
 	// Terrain replaces the terrain file the object draws.
@@ -2260,6 +2276,9 @@ func validateObject(version int, path []string, where string, o *ObjectDoc) erro
 	if version < 4 && o.Terrain != "" {
 		return fieldErr(at(path, "terrain"), "sceneformat: %s: terrain needs version 4, not %d", where, version)
 	}
+	if version < 4 && o.Array != nil {
+		return fieldErr(at(path, "array"), "sceneformat: %s: array needs version 4, not %d", where, version)
+	}
 	if !isFinite(o.Depth) || o.Depth < 0 {
 		return fieldErr(at(path, "depth"), "sceneformat: %s depth %v must be finite and non-negative", where, o.Depth)
 	}
@@ -2668,8 +2687,34 @@ func IsTerrainPath(p string) bool {
 	return strings.HasSuffix(p, ".terrain.yaml") || strings.HasSuffix(p, ".terrain.yml")
 }
 
+// MaxArrayCount is the largest ArrayDoc.Count a scene accepts, which bounds the nodes and drawables one object can expand into.
+const MaxArrayCount = 4096
+
+// validateArray checks the count range and the finiteness of a's vectors, found at path p in the document; where names its object in errors. It does not need the object's geometry, so it runs on overrides too.
+func validateArray(p []string, where string, a *ArrayDoc) error {
+	if a.Count < 1 || a.Count > MaxArrayCount {
+		return fieldErr(at(p, "count"), "sceneformat: %s array count %d must be between 1 and %d", where, a.Count, MaxArrayCount)
+	}
+	for _, f := range []struct {
+		name string
+		v    [3]float32
+	}{{"offset", a.Offset}, {"rotate", a.Rotate}, {"pivot", a.Pivot}} {
+		for i, v := range f.v {
+			if !isFinite(v) {
+				return fieldErr(at(p, f.name, strconv.Itoa(i)), "sceneformat: %s array %s must be finite", where, f.name)
+			}
+		}
+	}
+	return nil
+}
+
 // validateModel checks the 3D look fields of o, found at path in the document; where names it in errors.
 func validateModel(p []string, where string, o *ObjectDoc) error {
+	if o.Array != nil {
+		if err := validateArray(at(p, "array"), where, o.Array); err != nil {
+			return err
+		}
+	}
 	if o.Mesh != "" && !slices.Contains(meshPrimitives, o.Mesh) {
 		return fieldErr(at(p, "mesh"), "sceneformat: %s mesh %q is not a built-in primitive (want one of %s); name a glTF file in model instead", where, o.Mesh, strings.Join(meshPrimitives, ", "))
 	}
@@ -2708,6 +2753,9 @@ func validateModel(p []string, where string, o *ObjectDoc) error {
 		if o.Mesh != "" || o.Model != "" || o.GridMap != "" {
 			return fieldErr(at(p, "terrain"), "sceneformat: %s names terrain with another 3D geometry source; keep one", where)
 		}
+	}
+	if o.Array != nil && (o.GridMap != "" || o.Terrain != "" || o.CSG != nil) {
+		return fieldErr(at(p, "array"), "sceneformat: %s array cannot be combined with gridMap, terrain or csg", where)
 	}
 	if o.CSG != nil {
 		// scenemodel builds the CSG node and nothing else, so another geometry source on the same object would be dropped without a word.
@@ -2767,7 +2815,7 @@ func validateOccluder(p []string, where string, occ *OccluderDoc) error {
 	return nil
 }
 
-// CheckObjectModel checks the fields of o that say what it draws in 3D and how it occludes, as Validate checks them in a version 2 scene: Mesh is "" or one of MeshPrimitives, Model is "" or a slash-separated path to a .gltf or .glb file, Mesh and Model are not both set, nor CSG with Mesh, Model, GridMap or Terrain, nor ModelNode and ModelMesh, ModelNode and ModelMesh require Model, and Occluder (when set) is valid with mode "model" requiring Mesh or Model. It does not check o's descendants, and lets a caller such as an editor refuse an object before it reaches a document.
+// CheckObjectModel checks the fields of o that say what it draws in 3D and how it occludes, as Validate checks them in a version 2 scene: Mesh is "" or one of MeshPrimitives, Model is "" or a slash-separated path to a .gltf or .glb file, Mesh and Model are not both set, nor CSG with Mesh, Model, GridMap or Terrain, nor ModelNode and ModelMesh, ModelNode and ModelMesh require Model, Occluder (when set) is valid with mode "model" requiring Mesh or Model, and Array (when set) has a count from 1 to MaxArrayCount and finite vectors, requires Mesh or Model and is not combined with GridMap, Terrain or CSG. It does not check o's descendants, and lets a caller such as an editor refuse an object before it reaches a document.
 func CheckObjectModel(o *ObjectDoc) error {
 	where := fmt.Sprintf("object %q", o.ID)
 	if err := validateModel(nil, where, o); err != nil {
@@ -2788,6 +2836,9 @@ func checkModelRefs(p []string, where string, o *ObjectDoc) error {
 	}
 	if o.Occluder != nil && o.Occluder.Mode == OccluderModel && o.Mesh == "" && o.Model == "" {
 		return fieldErr(at(p, "occluder", "mode"), "sceneformat: %s occluder mode %q requires mesh or model", where, OccluderModel)
+	}
+	if o.Array != nil && o.Mesh == "" && o.Model == "" {
+		return fieldErr(at(p, "array"), "sceneformat: %s array requires mesh or model", where)
 	}
 	return nil
 }
