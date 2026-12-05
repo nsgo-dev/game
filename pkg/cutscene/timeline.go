@@ -241,6 +241,8 @@ func newTimelinePlayer(c Cutscene, target TimelineTarget, nesting *nestingState)
 		actorTracks:  make(map[string]*Track),
 		curActors:    make(map[string]vec2),
 		actorStates:  make(map[string]string),
+		parentTracks: make(map[string]*Track),
+		parentOffsets: make(map[string]math3d.Vec3),
 		skippable:    c.Skippable && c.SkipAfter <= 0,
 		fired:        make([][]bool, len(c.Tracks)),
 	}
