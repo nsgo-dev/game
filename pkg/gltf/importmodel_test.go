@@ -43,3 +43,13 @@ func TestLoadModelFSKeepsGLTFLoader(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLoadModelFSMissingOBJTexture(t *testing.T) {
+	fsys := fstest.MapFS{
+		"models/tri.obj": {Data: []byte("mtllib tri.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl red\nf 1 2 3\n")},
+		"models/tri.mtl": {Data: []byte("newmtl red\nmap_Kd missing.png\n")},
+	}
+	if _, err := LoadModelFS(fsys, "models/tri.obj"); err == nil {
+		t.Fatal("expected missing texture error")
+	}
+}

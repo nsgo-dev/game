@@ -1,0 +1,1 @@
+- Validate OBJ `map_Kd` texture references during scene model import and report missing files.

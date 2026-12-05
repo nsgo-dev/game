@@ -81,6 +81,18 @@ func importOBJ(fsys fs.FS, path string, data []byte) (*Document, error) {
 		if err != nil {
 			return nil, fmt.Errorf("gltf: parse MTL %s: %w", mtlPath, err)
 		}
+		// Resolve texture references while the source filesystem and path are
+		// available. The importer currently embeds material colours; rejecting a
+		// missing map here prevents silently producing an incomplete model.
+		for name, material := range materials.Lib {
+			if material.MapKd == "" {
+				continue
+			}
+			texturePath := pathpkg.Join(pathpkg.Dir(mtlPath), material.MapKd)
+			if _, readErr := fs.ReadFile(fsys, texturePath); readErr != nil {
+				return nil, fmt.Errorf("gltf: MTL %s material %q references missing texture %s: %w", mtlPath, name, texturePath, readErr)
+			}
+		}
 	}
 	meshes := make([]importedMesh, 0, len(obj.Groups))
 	for i, group := range obj.Groups {
