@@ -226,6 +226,8 @@ func TestPluginEngineIsTheMinorSeries(t *testing.T) {
 		{"v0.4.2", ">=0.4.0 <0.5.0"},
 		{"v1.2.0", ">=1.2.0 <1.3.0"},
 		{"v0.5.1-0.20261202000000-0123456789ab", ">=0.5.0 <0.6.0"},
+		{"v0.4.0-rc.3.0.20261205010016-a8176e6e6d10", ">=0.4.0-0 <0.5.0"},
+		{"v0.4.0", ">=0.4.0 <0.5.0"},
 		{devVersion, ">=0.3.0 <0.4.0"},
 	} {
 		if got, err := pluginEngine(c.version, goMod); err != nil || got != c.want {

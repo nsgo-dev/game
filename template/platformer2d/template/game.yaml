@@ -1,4 +1,4 @@
-version: 1
+version: 2
 name: Platformer Game
 id: dev.nsgo.platformergame
 appVersion: 0.1.0
