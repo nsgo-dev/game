@@ -81,7 +81,7 @@ func TestCutsceneExtendedRefsAndMove(t *testing.T) {
 	const cut = `# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
 version: 2
 kind: timeline
-length: 6s
+length: 7s
 tracks:
   - kind: animation
     target: knight
@@ -97,19 +97,24 @@ tracks:
       - start: 4s
         duration: 2s
         particles: particles/sparks.particles.yaml
+      - start: 6s
+        duration: 1s
+        particles3d: particles/sparks.particles3d.yaml
 `
 	fsys := fstest.MapFS{
-		"game.yaml":                       {Data: []byte(gameHead)},
-		"cutscenes/main.cutscene.yaml":    {Data: []byte(cut)},
-		"anims/wave.anim.yaml":            {Data: []byte("type: animation\nversion: 1\nlength: 1\n")},
-		"cutscenes/sub.cutscene.yaml":     {Data: []byte("version: 2\nkind: timeline\nlength: 2s\n")},
-		"particles/sparks.particles.yaml": {Data: []byte("version: 1\nrate: 10\n")},
+		"game.yaml":                         {Data: []byte(gameHead)},
+		"cutscenes/main.cutscene.yaml":      {Data: []byte(cut)},
+		"anims/wave.anim.yaml":              {Data: []byte("type: animation\nversion: 1\nlength: 1\n")},
+		"cutscenes/sub.cutscene.yaml":       {Data: []byte("version: 2\nkind: timeline\nlength: 2s\n")},
+		"particles/sparks.particles.yaml":   {Data: []byte("version: 1\nrate: 10\n")},
+		"particles/sparks.particles3d.yaml": {Data: []byte("version: 1\nrate: 10\n")},
 	}
 	p := scan(t, fsys)
 	want := []string{
 		`cutscenes/main.cutscene.yaml:11 cutscene animation "anims/wave.anim.yaml" -> anims/wave.anim.yaml`,
 		`cutscenes/main.cutscene.yaml:16 cutscene nested "cutscenes/sub.cutscene.yaml" -> cutscenes/sub.cutscene.yaml`,
 		`cutscenes/main.cutscene.yaml:19 cutscene particles "particles/sparks.particles.yaml" -> particles/sparks.particles.yaml`,
+		`cutscenes/main.cutscene.yaml:22 cutscene particles3d "particles/sparks.particles3d.yaml" -> particles/sparks.particles3d.yaml`,
 	}
 	if got := refList(p); !slices.Equal(got, want) {
 		t.Fatalf("refs:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -122,11 +127,13 @@ tracks:
 	move(t, dir, "anims/wave.anim.yaml", "anims/hero/wave.anim.yaml")
 	move(t, dir, "cutscenes/sub.cutscene.yaml", "cutscenes/sub/intro.cutscene.yaml")
 	move(t, dir, "particles/sparks.particles.yaml", "fx/sparks.particles.yaml")
+	move(t, dir, "particles/sparks.particles3d.yaml", "fx/sparks.particles3d.yaml")
 	got := read(t, dir, "cutscenes/main.cutscene.yaml")
 	for _, needle := range []string{
 		"animation: anims/hero/wave.anim.yaml\n",
 		"cutscene: cutscenes/sub/intro.cutscene.yaml\n",
 		"particles: fx/sparks.particles.yaml\n",
+		"particles3d: fx/sparks.particles3d.yaml\n",
 	} {
 		if !strings.Contains(got, needle) {
 			t.Fatalf("cutscene missing rewritten %q:\n%s", needle, got)

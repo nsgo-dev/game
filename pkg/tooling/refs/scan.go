@@ -109,6 +109,8 @@ const (
 	FieldCutsceneAnimation = "cutscene animation"
 	FieldCutsceneNested    = "cutscene nested"
 	FieldCutsceneParticles = "cutscene particles"
+	// FieldCutsceneParticles3D is the 3D particle definition a cutscene control clip names in particles3d.
+	FieldCutsceneParticles3D = "cutscene particles3d"
 	// FieldCutsceneTarget is a scene object ID a cutscene names in a track's or a clip's target (CutsceneObjectRef).
 	FieldCutsceneTarget = "cutscene target"
 	// FieldCutscenePath is a Path3D scene object ID a cutscene clip names in path (CutsceneObjectRef).
@@ -1359,6 +1361,9 @@ func (p *Project) cutsceneRefs(f *File, doc *yaml.Node) {
 				}
 				if part := field(cl, "particles"); part != nil {
 					p.ref(f, part, FieldCutsceneParticles)
+				}
+				if part := field(cl, "particles3d"); part != nil {
+					p.ref(f, part, FieldCutsceneParticles3D)
 				}
 			}
 		}

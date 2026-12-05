@@ -310,7 +310,7 @@ type Clip struct {
 	FromEuler *[3]float32 `yaml:"fromEuler,omitempty,flow"`
 	// ToEuler is the destination 3D orientation [pitch, yaw, roll] in degrees for a 3D camera "move" clip.
 	ToEuler *[3]float32 `yaml:"toEuler,omitempty,flow"`
-	// Offset is an optional 3D world-space offset [x, y, z] added to a 3D camera clip's target object position.
+	// Offset is an optional 3D offset [x, y, z]: in world space, added to a 3D camera clip's target object position; in the target's local space (world space without a target), where a particles3d control clip places its emitter.
 	Offset *[3]float32 `yaml:"offset,omitempty,flow"`
 	// FOV is the optional vertical field of view in degrees, in (0, 180), for 3D camera clips ("shot", "move", "orbit", "dolly", "useCamera").
 	FOV *float32 `yaml:"fov,omitempty" schema:"exclusiveMinimum=0,exclusiveMaximum=180"`
@@ -378,6 +378,8 @@ type Clip struct {
 	Cutscene string `yaml:"cutscene,omitempty"`
 	// Particles is the project-relative path to a 2D particle emitter YAML definition played by a "control" track clip.
 	Particles string `yaml:"particles,omitempty"`
+	// Particles3D is the project-relative path to a version 1 3D particle emitter YAML definition played by a 3D control clip.
+	Particles3D string `yaml:"particles3d,omitempty"`
 	// Custom holds arbitrary structured fields validated and consumed by a game-registered custom track kind, encoded in deterministic sorted key order.
 	Custom map[string]any `yaml:"custom,omitempty"`
 }
@@ -790,6 +792,13 @@ func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, acto
 			}
 			*seen3D = true
 		}
+		if cl.Particles3D != "" {
+			if *seen2D {
+				cPath := loaderr.Path("tracks", ti, "clips", ci, "particles3d")
+				return loaderr.Errorf(cPath, "play 3D particle definitions only in a 3D cutscene, or use particles in a 2D cutscene", "cutscene: track %d clip %d (%s): mixes a particles3d clip with 2D actions in the same cutscene", ti, ci, clipLabelForErr(cl, ci))
+			}
+			*seen3D = true
+		}
 		start := time.Duration(cl.Start)
 		end := start + time.Duration(cl.Duration)
 		if ci > 0 {
@@ -997,7 +1006,7 @@ func hasAny3DFields(cl *Clip) bool {
 }
 
 func hasExtendedClipFields(cl *Clip) bool {
-	return cl.Animation != "" || cl.EaseIn != 0 || cl.EaseOut != 0 || cl.Hold || cl.Cutscene != "" || cl.Particles != "" || len(cl.Custom) > 0 || hasIKClipFields(cl)
+	return cl.Animation != "" || cl.EaseIn != 0 || cl.EaseOut != 0 || cl.Hold || cl.Cutscene != "" || cl.Particles != "" || cl.Particles3D != "" || len(cl.Custom) > 0 || hasIKClipFields(cl)
 }
 
 func hasIKClipFields(cl *Clip) bool {
@@ -1359,7 +1368,7 @@ func checkEaseBlend(cPath, prefix, kindLabel string, cl *Clip) error {
 }
 
 func checkAnimationClip(cPath, prefix string, cl *Clip) error {
-	if cl.Action != "" || cl.Target != "" || has2DCameraFields(cl) || hasAny3DFields(cl) || cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop || cl.Cutscene != "" || cl.Particles != "" || len(cl.Custom) > 0 || hasIKClipFields(cl) {
+	if cl.Action != "" || cl.Target != "" || has2DCameraFields(cl) || hasAny3DFields(cl) || cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop || cl.Cutscene != "" || cl.Particles != "" || cl.Particles3D != "" || len(cl.Custom) > 0 || hasIKClipFields(cl) {
 		return loaderr.Errorf(cPath, "remove fields that do not belong on an animation clip", "%s (animation): uses fields belonging to another track kind", prefix)
 	}
 	if strings.TrimSpace(cl.Animation) == "" {
@@ -1369,30 +1378,48 @@ func checkAnimationClip(cPath, prefix string, cl *Clip) error {
 }
 
 func checkControlClip(cPath, prefix string, cl *Clip) error {
-	if cl.Easing != "" || cl.Action != "" || cl.FromX != nil || cl.FromY != nil || cl.ToX != nil || cl.ToY != nil || cl.Zoom != nil || hasAny3DFields(cl) || cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop || cl.Animation != "" || cl.EaseIn != 0 || cl.EaseOut != 0 || cl.Hold || len(cl.Custom) > 0 || hasIKClipFields(cl) {
+	if cl.Easing != "" || cl.Action != "" || cl.FromX != nil || cl.FromY != nil || cl.ToX != nil || cl.ToY != nil || cl.Zoom != nil || has3DCameraFieldsExceptOffset(cl) || cl.FromYaw != nil || cl.ToYaw != nil || has3DActorTransformFields(cl) || cl.Crossfade != 0 || cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop || cl.Animation != "" || cl.EaseIn != 0 || cl.EaseOut != 0 || cl.Hold || len(cl.Custom) > 0 || hasIKClipFields(cl) {
 		return loaderr.Errorf(cPath, "remove fields that do not belong on a control clip", "%s (control): uses fields belonging to another track kind", prefix)
 	}
 	hasCut := strings.TrimSpace(cl.Cutscene) != ""
 	hasPart := strings.TrimSpace(cl.Particles) != ""
+	hasPart3D := strings.TrimSpace(cl.Particles3D) != ""
 	if cl.Cutscene != "" && !hasCut {
 		return loaderr.Errorf(loaderr.Join(cPath, "cutscene"), "set cutscene to a project-relative cutscene path or omit it", "%s (control): cutscene path cannot be blank", prefix)
 	}
 	if cl.Particles != "" && !hasPart {
 		return loaderr.Errorf(loaderr.Join(cPath, "particles"), "set particles to a project-relative particle definition path or omit it", "%s (control): particles path cannot be blank", prefix)
 	}
-	if !hasCut && !hasPart {
-		return loaderr.Errorf(cPath, "set either cutscene or particles on the control clip", "%s (control): requires cutscene or particles", prefix)
+	if cl.Particles3D != "" && !hasPart3D {
+		return loaderr.Errorf(loaderr.Join(cPath, "particles3d"), "set particles3d to a project-relative particle definition path or omit it", "%s (control): particles3d path cannot be blank", prefix)
 	}
-	if hasCut && hasPart {
-		return loaderr.Errorf(cPath, "set only one of cutscene or particles on a control clip", "%s (control): cannot set both cutscene and particles", prefix)
+	if !hasCut && !hasPart && !hasPart3D {
+		return loaderr.Errorf(cPath, "set either cutscene, particles or particles3d on the control clip", "%s (control): requires cutscene, particles or particles3d", prefix)
 	}
-	if hasCut && (cl.Target != "" || cl.OffsetX != 0 || cl.OffsetY != 0) {
-		return loaderr.Errorf(cPath, "remove target, offsetX and offsetY from a nested cutscene control clip", "%s (control cutscene): target and offset are only valid on particle control clips", prefix)
+	if (hasCut && (hasPart || hasPart3D)) || (hasPart && hasPart3D) {
+		return loaderr.Errorf(cPath, "set only one of cutscene, particles or particles3d on a control clip", "%s (control): cannot set multiple content paths", prefix)
+	}
+	if hasCut && (cl.Target != "" || cl.OffsetX != 0 || cl.OffsetY != 0 || cl.Offset != nil) {
+		return loaderr.Errorf(cPath, "remove target, offset, offsetX and offsetY from a nested cutscene control clip", "%s (control cutscene): target and offset are only valid on particle control clips", prefix)
+	}
+	if hasPart && cl.Offset != nil {
+		return loaderr.Errorf(loaderr.Join(cPath, "offset"), "use offsetX and offsetY on a 2D particles clip, or play a 3D definition with particles3d", "%s (control particles): offset is only valid on particles3d clips", prefix)
+	}
+	if hasPart3D && (cl.OffsetX != 0 || cl.OffsetY != 0) {
+		field := "offsetX"
+		if cl.OffsetX == 0 {
+			field = "offsetY"
+		}
+		return loaderr.Errorf(loaderr.Join(cPath, field), "use offset: [x, y, z] on a particles3d clip", "%s (control particles3d): offsetX and offsetY are only valid on 2D particles clips", prefix)
 	}
 	if cl.Target != "" && strings.TrimSpace(cl.Target) == "" {
 		return loaderr.Errorf(loaderr.Join(cPath, "target"), "set target to a non-blank scene object id or omit it", "%s (control): target cannot be blank", prefix)
 	}
 	return nil
+}
+
+func has3DCameraFieldsExceptOffset(cl *Clip) bool {
+	return cl.Pos != nil || cl.LookAt != nil || cl.Euler != nil || cl.FromPos != nil || cl.ToPos != nil || cl.FromLookAt != nil || cl.ToLookAt != nil || cl.FromEuler != nil || cl.ToEuler != nil || cl.FOV != nil || cl.FromFOV != nil || cl.Path != "" || cl.Radius != nil || cl.Height != nil || cl.StartAngle != nil || cl.EndAngle != nil
 }
 
 // checkIKTrack checks an ik track's chain fields: upper, lower and end are set, non-blank and distinct, the track names no target of its own, and the cutscene is not a 2D one. Whether they exist and form a parent chain depends on the scene, which NewTimelinePlayer and game check check.
@@ -1421,7 +1448,7 @@ func checkIKTrack(ti int, tr *Track, seen2D, seen3D *bool) error {
 
 // checkIKClip checks an ik clip: exactly one of target or targetPos, a pole, optional easeIn and easeOut, and no field of another track kind.
 func checkIKClip(cPath, prefix string, cl *Clip) error {
-	if cl.Action != "" || has2DCameraFields(cl) || hasAny3DFields(cl) || cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop || cl.Animation != "" || cl.Hold || cl.Cutscene != "" || cl.Particles != "" || len(cl.Custom) > 0 {
+	if cl.Action != "" || has2DCameraFields(cl) || hasAny3DFields(cl) || cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop || cl.Animation != "" || cl.Hold || cl.Cutscene != "" || cl.Particles != "" || cl.Particles3D != "" || len(cl.Custom) > 0 {
 		return loaderr.Errorf(cPath, "keep only target or targetPos, pole, easeIn, easeOut and easing on an ik clip", "%s (ik): uses fields belonging to another track kind", prefix)
 	}
 	hasTarget := strings.TrimSpace(cl.Target) != ""
@@ -1435,7 +1462,7 @@ func checkIKClip(cPath, prefix string, cl *Clip) error {
 }
 
 func checkCustomClip(cPath, prefix string, tr *Track, cl *Clip, spec TrackKindSpec) error {
-	if cl.Action != "" || cl.Target != "" || has2DCameraFields(cl) || hasAny3DFields(cl) || cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop || cl.Animation != "" || cl.Cutscene != "" || cl.Particles != "" || hasIKClipFields(cl) {
+	if cl.Action != "" || cl.Target != "" || has2DCameraFields(cl) || hasAny3DFields(cl) || cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop || cl.Animation != "" || cl.Cutscene != "" || cl.Particles != "" || cl.Particles3D != "" || hasIKClipFields(cl) {
 		return loaderr.Errorf(cPath, fmt.Sprintf("put custom track parameters under custom: and remove built-in fields on %s clips", tr.Kind), "%s (%s): uses fields belonging to a built-in track kind", prefix, tr.Kind)
 	}
 	if err := checkEaseBlend(cPath, prefix, string(tr.Kind), cl); err != nil {

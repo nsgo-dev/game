@@ -234,6 +234,16 @@ func (c *checker) checkCutscene(p string) {
 						}
 					}
 				}
+				if cl.Particles3D != "" {
+					line := lineAt("tracks", tIdx, "clips", cIdx, "particles3d")
+					if partPath, ok := c.fileRef(p, line, proj, cl.Particles3D, "cutscene particles3d"); ok {
+						if raw, rerr := fs.ReadFile(c.fsys, partPath); rerr == nil {
+							if _, perr := particles.UnmarshalConfig3DYAML(raw); perr != nil {
+								c.problem(p, line, "cutscene particles3d %q: %v", cl.Particles3D, perr)
+							}
+						}
+					}
+				}
 			}
 		default:
 			if !cutscene.IsBuiltinTrackKind(tr.Kind) && tr.Target != "" && sInfo != nil {

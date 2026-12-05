@@ -275,6 +275,9 @@ func cutsceneHasDimensions(c Cutscene) (has2D, has3D bool) {
 			has3D = true
 		}
 		for ci := range tr.Clips {
+			if tr.Clips[ci].Particles3D != "" {
+				has3D = true
+			}
 			a := tr.Clips[ci].Action
 			if a.Is2DOnly() {
 				has2D = true
@@ -505,6 +508,9 @@ func firstDimensionMismatchError(c Cutscene, sceneIs3D bool) error {
 		}
 		for ci := range tr.Clips {
 			cl := &tr.Clips[ci]
+			if !sceneIs3D && cl.Particles3D != "" {
+				return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "particles3d"), fmt.Sprintf("cutscene: track %d clip %d (%s): particles3d clips are not valid in a 2D scene", ti, ci, clipLabelForErr(cl, ci)))
+			}
 			if sceneIs3D && cl.Action.Is2DOnly() {
 				return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "action"), fmt.Sprintf("cutscene: track %d clip %d (%s): 2D action %q is not valid in a 3D scene", ti, ci, clipLabelForErr(cl, ci), cl.Action))
 			}
@@ -526,6 +532,9 @@ func first3DVersionError(c Cutscene, version int) error {
 			cl := &tr.Clips[ci]
 			if cl.Action.Is3DOnly() {
 				return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "action"), fmt.Sprintf("cutscene: track %d clip %d (%s): 3D action %q requires a version 4+ 3D scene, got scene version %d", ti, ci, clipLabelForErr(cl, ci), cl.Action, version))
+			}
+			if cl.Particles3D != "" {
+				return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "particles3d"), fmt.Sprintf("cutscene: track %d clip %d (%s): particles3d clips require a version 4+ 3D scene, got scene version %d", ti, ci, clipLabelForErr(cl, ci), version))
 			}
 		}
 	}

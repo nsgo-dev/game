@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -64,15 +65,38 @@ type nestedCutsceneRuntime struct {
 	player   *TimelinePlayer
 }
 
+// particleControlRuntime is one control clip playing a particle definition: a 2D particles clip sets emitter, a particles3d clip sets emitter3D and leaves emitter nil.
 type particleControlRuntime struct {
-	trackIdx     int
-	clipIdx      int
-	target       string
-	clip         Clip
-	emitter      *particles.Emitter
+	trackIdx  int
+	clipIdx   int
+	target    string
+	clip      Clip
+	emitter   *particles.Emitter
+	emitter3D *particles.Emitter3D
+	// offset3D is the particles3d clip's offset in the target's local space (world space without a target), and rot3D the definition's own rotation, applied inside the target's.
+	offset3D     math3d.Vec3
+	rot3D        math3d.Quat
 	simTime      time.Duration
 	hasRemainder bool
 	active       bool
+}
+
+func (pc *particleControlRuntime) reset() {
+	if pc.emitter3D != nil {
+		pc.emitter3D.Reset()
+	} else {
+		pc.emitter.Reset()
+	}
+	pc.simTime = 0
+	pc.hasRemainder = false
+}
+
+func (pc *particleControlRuntime) update(dt time.Duration) {
+	if pc.emitter3D != nil {
+		pc.emitter3D.Update(dt)
+	} else {
+		pc.emitter.Update(dt)
+	}
 }
 
 type customClipRuntime struct {
@@ -294,6 +318,32 @@ func (p *TimelinePlayer) loadParticleConfig(relPath string) (particles.Config, e
 	return particles.Config{}, fmt.Errorf("load particles %q: configure TimelineTarget.LoadParticles or FS", relPath)
 }
 
+func (p *TimelinePlayer) loadParticleConfig3D(relPath string) (particles.Emitter3DConfig, error) {
+	cleanPath, err := validateRelativeAssetPath(relPath)
+	if err != nil {
+		return particles.Emitter3DConfig{}, fmt.Errorf("load particles3d %q: %w", relPath, err)
+	}
+	if p.target.LoadParticles3D != nil {
+		cfg, err := p.target.LoadParticles3D(cleanPath)
+		if err != nil {
+			return particles.Emitter3DConfig{}, fmt.Errorf("load particles3d %q: %w", relPath, err)
+		}
+		return cfg, nil
+	}
+	if p.target.FS != nil {
+		data, err := fs.ReadFile(p.target.FS, cleanPath)
+		if err != nil {
+			return particles.Emitter3DConfig{}, fmt.Errorf("read particles3d %q: %w", relPath, err)
+		}
+		cfg, err := particles.UnmarshalConfig3DYAML(data)
+		if err != nil {
+			return particles.Emitter3DConfig{}, fmt.Errorf("parse particles3d %q: %w", relPath, err)
+		}
+		return cfg, nil
+	}
+	return particles.Emitter3DConfig{}, fmt.Errorf("load particles3d %q: configure TimelineTarget.LoadParticles3D or FS", relPath)
+}
+
 func cleanNestedPath(p string) string {
 	p = strings.TrimSpace(p)
 	if p == "" {
@@ -458,6 +508,40 @@ func (p *TimelinePlayer) initExtendedTracks(hasScene bool, nesting *nestingState
 						emitter:  em,
 					})
 				}
+				if cl.Particles3D != "" {
+					effTarget := cl.Target
+					if effTarget == "" {
+						effTarget = tr.Target
+					}
+					if effTarget != "" && hasScene && p.nodes3D[effTarget] == nil && p.docObjects[effTarget] == nil {
+						return timelineFieldError(loaderr.Path("tracks", ti, "clips", ci, "target"), fmt.Sprintf("cutscene: track %d clip %d: scene has no particle target %q", ti, ci, effTarget))
+					}
+					cfg, err := p.loadParticleConfig3D(cl.Particles3D)
+					if err != nil {
+						return timelineFieldErrorWrap(loaderr.Path("tracks", ti, "clips", ci, "particles3d"), fmt.Sprintf("cutscene: track %d clip %d: %v", ti, ci, err), err)
+					}
+					if cfg.Seed == 0 {
+						cfg.Seed = 1
+					}
+					// The timeline replays the emitter on the CPU whatever the definition's simulation asks for, since Seek needs bit-for-bit replay.
+					rot := cfg.Rotation
+					if rot == (math3d.Quat{}) {
+						rot = math3d.QuatIdentity()
+					}
+					var offset math3d.Vec3
+					if cl.Offset != nil {
+						offset = math3d.Vec3{X: cl.Offset[0], Y: cl.Offset[1], Z: cl.Offset[2]}
+					}
+					p.controlParticles = append(p.controlParticles, &particleControlRuntime{
+						trackIdx:  ti,
+						clipIdx:   ci,
+						target:    effTarget,
+						clip:      cl,
+						emitter3D: particles.NewEmitter3D(cfg),
+						offset3D:  offset,
+						rot3D:     rot,
+					})
+				}
 			}
 
 		default:
@@ -550,6 +634,59 @@ func (p *TimelinePlayer) appendActiveParticleEmitters(out *[]*particles.Emitter)
 			nc.player.appendActiveParticleEmitters(out)
 		}
 	}
+}
+
+// ActiveParticleEmitters3D returns the live 3D particle emitters currently active on particles3d control clips (including active nested cutscenes), positioned in world space.
+func (p *TimelinePlayer) ActiveParticleEmitters3D() []*particles.Emitter3D {
+	var out []*particles.Emitter3D
+	p.appendActiveParticleEmitters3D(&out)
+	return out
+}
+
+func (p *TimelinePlayer) appendActiveParticleEmitters3D(out *[]*particles.Emitter3D) {
+	for _, pc := range p.controlParticles {
+		if pc.active && pc.emitter3D != nil {
+			*out = append(*out, pc.emitter3D)
+		}
+	}
+	for i := range p.nestedCutscenes {
+		nc := &p.nestedCutscenes[i]
+		start := time.Duration(nc.clip.Start)
+		end := start + time.Duration(nc.clip.Duration)
+		if p.elapsed >= start && (p.elapsed < end || (p.elapsed == p.length && end == p.length)) {
+			nc.player.appendActiveParticleEmitters3D(out)
+		}
+	}
+}
+
+// notifyControlParticles reports a control particle clip becoming active or inactive to OnControlParticles or OnControlParticles3D.
+func (p *TimelinePlayer) notifyControlParticles(pc *particleControlRuntime, active bool) {
+	if pc.emitter3D != nil {
+		if p.target.OnControlParticles3D != nil {
+			p.target.OnControlParticles3D(pc.clip, pc.emitter3D, active)
+		}
+		return
+	}
+	if p.target.OnControlParticles != nil {
+		p.target.OnControlParticles(pc.clip, pc.emitter, active)
+	}
+}
+
+// placeControlParticles3D puts a particles3d emitter at its target's world transform composed with the clip offset, or at the offset in world space without a target.
+func (p *TimelinePlayer) placeControlParticles3D(pc *particleControlRuntime) {
+	if pc.target == "" {
+		pc.emitter3D.Position = pc.offset3D
+		pc.emitter3D.Rotation = pc.rot3D
+		return
+	}
+	var world math3d.Transform
+	if n := p.nodes3D[pc.target]; n != nil {
+		world = n.WorldTransform()
+	} else {
+		world = p.docWorldTransform3D(pc.target)
+	}
+	pc.emitter3D.Position = world.TransformPoint(pc.offset3D)
+	pc.emitter3D.Rotation = world.Rot.Mul(pc.rot3D)
 }
 
 // DrawParticles draws every active control-track particle emitter (including emitters inside active nested cutscenes) into d.
@@ -827,12 +964,10 @@ func (p *TimelinePlayer) evalControlParticles(at time.Duration, notify bool) {
 		active := at >= start && (at < end || (at == p.length && end == p.length))
 		if !active {
 			if pc.active {
-				pc.emitter.Reset()
-				pc.simTime = 0
-				pc.hasRemainder = false
+				pc.reset()
 				pc.active = false
-				if notify && p.target.OnControlParticles != nil {
-					p.target.OnControlParticles(pc.clip, pc.emitter, false)
+				if notify {
+					p.notifyControlParticles(pc, false)
 					if p.gen != gen {
 						return
 					}
@@ -840,35 +975,37 @@ func (p *TimelinePlayer) evalControlParticles(at time.Duration, notify bool) {
 			}
 			continue
 		}
-		px, py := pc.clip.OffsetX, pc.clip.OffsetY
-		if pc.target != "" {
-			if o := p.docObjects[pc.target]; o != nil {
-				px += o.X
-				py += o.Y
+		if pc.emitter3D != nil {
+			p.placeControlParticles3D(pc)
+		} else {
+			px, py := pc.clip.OffsetX, pc.clip.OffsetY
+			if pc.target != "" {
+				if o := p.docObjects[pc.target]; o != nil {
+					px += o.X
+					py += o.Y
+				}
 			}
+			pc.emitter.X = px
+			pc.emitter.Y = py
 		}
-		pc.emitter.X = px
-		pc.emitter.Y = py
 
 		simTarget := min(at-start, maxControlParticleSimDuration)
 		if !pc.active || simTarget < pc.simTime || (pc.hasRemainder && simTarget > pc.simTime) {
-			pc.emitter.Reset()
-			pc.simTime = 0
-			pc.hasRemainder = false
+			pc.reset()
 		}
 		for pc.simTime+controlParticleStep <= simTarget {
-			pc.emitter.Update(controlParticleStep)
+			pc.update(controlParticleStep)
 			pc.simTime += controlParticleStep
 		}
 		if rem := simTarget - pc.simTime; rem > 0 {
-			pc.emitter.Update(rem)
+			pc.update(rem)
 			pc.simTime = simTarget
 			pc.hasRemainder = true
 		}
 		if !pc.active {
 			pc.active = true
-			if notify && p.target.OnControlParticles != nil {
-				p.target.OnControlParticles(pc.clip, pc.emitter, true)
+			if notify {
+				p.notifyControlParticles(pc, true)
 				if p.gen != gen {
 					return
 				}
@@ -1032,12 +1169,10 @@ func (p *TimelinePlayer) resetExtendedTracks() {
 	}
 	for _, pc := range p.controlParticles {
 		wasActive := pc.active
-		pc.emitter.Reset()
-		pc.simTime = 0
-		pc.hasRemainder = false
+		pc.reset()
 		pc.active = false
-		if wasActive && p.target.OnControlParticles != nil {
-			p.target.OnControlParticles(pc.clip, pc.emitter, false)
+		if wasActive {
+			p.notifyControlParticles(pc, false)
 		}
 	}
 	for i := range p.nestedCutscenes {

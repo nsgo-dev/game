@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/cutscene"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 )
 
 const intro = `version: 1
@@ -57,6 +58,68 @@ func TestParseReadsTimelineFixture(t *testing.T) {
 	}
 	if !bytes.Equal(out, data) {
 		t.Fatalf("round-trip mismatch:\n%s\nwant:\n%s", out, data)
+	}
+}
+
+func TestControlParticles3DRoundTripsUnchanged(t *testing.T) {
+	const text = "version: 2\nkind: timeline\nlength: 1s\ntracks:\n  - kind: control\n    clips:\n      - start: 0s\n        duration: 1s\n        target: sparks\n        offset: [0, 1, 0]\n        particles3d: fx/sparks.particles3d.yaml\n"
+	c, err := cutscene.Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Tracks[0].Clips[0].Particles3D; got != "fx/sparks.particles3d.yaml" {
+		t.Fatalf("particles3d = %q", got)
+	}
+	out, err := cutscene.Encode(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json\n" + text
+	if string(out) != want {
+		t.Fatalf("Encode =\n%s\nwant\n%s", out, want)
+	}
+}
+
+func TestControlParticles3DFieldRules(t *testing.T) {
+	const head = "version: 2\nkind: timeline\nlength: 1s\ntracks:\n"
+	control := func(clip string) string {
+		return head + "  - kind: control\n    clips:\n      - {start: 0s, duration: 1s, " + clip + "}\n"
+	}
+	for _, tc := range []struct {
+		name, text, field string
+	}{
+		{name: "particles3d with target and offset", text: control("target: anvil, offset: [0, 0.3, 0], particles3d: fx/a.particles3d.yaml")},
+		{name: "particles3d without offset", text: control("particles3d: fx/a.particles3d.yaml")},
+		{name: "particles with offsetX", text: control("offsetX: 2, particles: fx/a.particles.yaml")},
+		{name: "blank particles3d", text: control("particles3d: ' '"), field: "tracks[0].clips[0].particles3d"},
+		{name: "particles and particles3d", text: control("particles: fx/a.particles.yaml, particles3d: fx/a.particles3d.yaml"), field: "tracks[0].clips[0]"},
+		{name: "cutscene and particles3d", text: control("cutscene: sub.cutscene.yaml, particles3d: fx/a.particles3d.yaml"), field: "tracks[0].clips[0]"},
+		{name: "offset on a nested cutscene", text: control("cutscene: sub.cutscene.yaml, offset: [0, 1, 0]"), field: "tracks[0].clips[0]"},
+		{name: "offset on 2D particles", text: control("offset: [0, 1, 0], particles: fx/a.particles.yaml"), field: "tracks[0].clips[0].offset"},
+		{name: "offsetX on particles3d", text: control("offsetX: 1, particles3d: fx/a.particles3d.yaml"), field: "tracks[0].clips[0].offsetX"},
+		{name: "offsetY on particles3d", text: control("offsetY: 1, particles3d: fx/a.particles3d.yaml"), field: "tracks[0].clips[0].offsetY"},
+		{name: "particles3d after a 2D action", text: head + "  - kind: actor\n    target: hero\n    clips:\n      - {start: 0s, duration: 1s, action: walk, toX: 1}\n  - kind: control\n    clips:\n      - {start: 0s, duration: 1s, particles3d: fx/a.particles3d.yaml}\n", field: "tracks[1].clips[0].particles3d"},
+		{name: "2D action after particles3d", text: head + "  - kind: control\n    clips:\n      - {start: 0s, duration: 1s, particles3d: fx/a.particles3d.yaml}\n  - kind: actor\n    target: hero\n    clips:\n      - {start: 0s, duration: 1s, action: walk, toX: 1}\n", field: "tracks[1].clips[0].action"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := cutscene.Parse([]byte(tc.text))
+			if tc.field == "" {
+				if err != nil {
+					t.Fatalf("Parse: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("Parse succeeded, want a refusal")
+			}
+			le, ok := loaderr.As(err)
+			if !ok {
+				t.Fatalf("Parse error %v is not a loaderr.Error", err)
+			}
+			if le.Field != tc.field {
+				t.Fatalf("Parse error %v has field %q, want %q", err, le.Field, tc.field)
+			}
+		})
 	}
 }
 

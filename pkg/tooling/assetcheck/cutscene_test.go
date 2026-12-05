@@ -2,6 +2,7 @@ package assetcheck_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -698,5 +699,57 @@ tracks:
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("problems:\n%v\nwant:\n%v", got, want)
+	}
+}
+
+func TestCheckCutsceneParticles3DRefs(t *testing.T) {
+	const cut = `version: 2
+kind: timeline
+length: 3s
+tracks:
+  - kind: control
+    clips:
+      - start: 0s
+        duration: 1s
+        particles3d: fx/ok.particles3d.yaml
+      - start: 1s
+        duration: 1s
+        particles3d: fx/missing.particles3d.yaml
+      - start: 2s
+        duration: 1s
+        particles3d: fx/bad.particles3d.yaml
+`
+	fsys := fstest.MapFS{
+		"nsgo.yaml":                  {Data: []byte("name: test\n")},
+		"cutscenes/fx.cutscene.yaml": {Data: []byte(cut)},
+		"fx/ok.particles3d.yaml":     {Data: []byte("version: 1\nrate: 10\ngravity:\n  y: -9.8\n")},
+		"fx/bad.particles3d.yaml":    {Data: []byte("version: 1\nrate: 10\nbogus: 1\n")},
+	}
+	rep, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var probs []string
+	for _, p := range rep.Problems {
+		probs = append(probs, p.String())
+	}
+	want := map[string]bool{
+		`cutscene particles3d "fx/missing.particles3d.yaml": not found`: false,
+		`cutscene particles3d "fx/bad.particles3d.yaml"`:                false,
+	}
+	for _, pr := range probs {
+		if strings.Contains(pr, "ok.particles3d") {
+			t.Errorf("unexpected problem for a valid 3D definition: %s", pr)
+		}
+		for sub := range want {
+			if strings.Contains(pr, sub) {
+				want[sub] = true
+			}
+		}
+	}
+	for sub, found := range want {
+		if !found {
+			t.Errorf("missing expected problem containing %q in:\n%v", sub, probs)
+		}
 	}
 }
