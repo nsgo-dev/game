@@ -1,0 +1,48 @@
+version: 1
+tickRate: 60
+roundsToWin: 2
+roundSeconds: 45
+introTicks: 60
+outroTicks: 90
+inputDelay: 2
+maxRollback: 8
+checksumInterval: 30
+disconnectTimeout: 5s
+stage:
+  left: 24
+  right: 456
+  floor: 236
+startGap: 160
+pushWidth: 28
+gravity: 0.5
+friction: 0.25
+hitstop: 6
+chipDivisor: 8
+fighters:
+  - id: ember
+    name: Ember
+    color: '#f97316'
+    health: 1000
+    walk: 2.5
+    back: 1.75
+    jump: 9
+    drift: 2.5
+    frames: ember.frames.yaml
+    special:
+      start: 4
+      end: 16
+      dx: 5
+  - id: tide
+    name: Tide
+    color: '#38bdf8'
+    health: 1150
+    walk: 1.75
+    back: 1.25
+    jump: 8
+    drift: 2
+    frames: tide.frames.yaml
+    special:
+      start: 3
+      end: 12
+      dx: 1.5
+      dy: -8

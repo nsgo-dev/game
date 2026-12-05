@@ -112,6 +112,7 @@ var projectTemplates = []projectTemplate{
 	newProjectTemplate("shmup2d", templateModuleRoot+"/shmup2d"),
 	newProjectTemplate("survivors2d", templateModuleRoot+"/survivors2d"),
 	newProjectTemplate("towerdefense2d", templateModuleRoot+"/towerdefense2d"),
+	newProjectTemplate("versus2d", templateModuleRoot+"/versus2d"),
 	newProjectTemplate("visualnovel", templateModuleRoot+"/visualnovel"),
 }
 

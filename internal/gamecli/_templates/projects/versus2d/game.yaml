@@ -1,0 +1,126 @@
+version: 2
+name: Versus Duel
+id: dev.nsgo.versusduel
+appVersion: 0.1.0
+window:
+  width: 960
+  height: 540
+display:
+  width: 480
+  height: 270
+  barColor: '#0f172a'
+input:
+  actions:
+    - name: p1_up
+      bindings:
+        - kind: key
+          key: w
+        - kind: gamepadButton
+          button: dpadUp
+    - name: p1_down
+      bindings:
+        - kind: key
+          key: s
+        - kind: gamepadButton
+          button: dpadDown
+    - name: p1_left
+      bindings:
+        - kind: key
+          key: a
+        - kind: gamepadButton
+          button: dpadLeft
+    - name: p1_right
+      bindings:
+        - kind: key
+          key: d
+        - kind: gamepadButton
+          button: dpadRight
+    - name: p1_light
+      bindings:
+        - kind: key
+          key: j
+        - kind: gamepadButton
+          button: west
+        - kind: gamepadButton
+          button: south
+    - name: p1_heavy
+      bindings:
+        - kind: key
+          key: k
+        - kind: gamepadButton
+          button: north
+        - kind: gamepadButton
+          button: east
+    - name: p2_up
+      bindings:
+        - kind: key
+          key: up
+        - kind: gamepadButton
+          button: dpadUp
+    - name: p2_down
+      bindings:
+        - kind: key
+          key: down
+        - kind: gamepadButton
+          button: dpadDown
+    - name: p2_left
+      bindings:
+        - kind: key
+          key: left
+        - kind: gamepadButton
+          button: dpadLeft
+    - name: p2_right
+      bindings:
+        - kind: key
+          key: right
+        - kind: gamepadButton
+          button: dpadRight
+    - name: p2_light
+      bindings:
+        - kind: keyCode
+          code: Period
+        - kind: gamepadButton
+          button: west
+        - kind: gamepadButton
+          button: south
+    - name: p2_heavy
+      bindings:
+        - kind: keyCode
+          code: Slash
+        - kind: gamepadButton
+          button: north
+        - kind: gamepadButton
+          button: east
+    - name: netcode
+      bindings:
+        - kind: key
+          key: f3
+  gamepadAxes:
+    - name: p1_move_x
+      axis: leftX
+      deadZone: 0.3
+    - name: p1_move_y
+      axis: leftY
+      deadZone: 0.3
+      invert: true
+    - name: p2_move_x
+      axis: leftX
+      deadZone: 0.3
+    - name: p2_move_y
+      axis: leftY
+      deadZone: 0.3
+      invert: true
+export:
+  output: dist
+  presets:
+    - platform: macos
+      targets: [macos_arm64]
+    - platform: windows
+      targets: [windows_x64]
+    - platform: linux
+      targets: [linux_x64, linux_arm64]
+    - platform: ios
+      targets: [ios]
+    - platform: android
+      targets: [android_arm64]
+    - platform: web

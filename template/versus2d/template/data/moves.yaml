@@ -1,0 +1,33 @@
+version: 1
+input:
+  up: up
+  down: down
+  left: left
+  right: right
+  axisX: move_x
+  axisY: move_y
+  yUp: true
+moves:
+  - name: light
+    press:
+      - light
+  - name: heavy
+    press:
+      - heavy
+  - name: throw
+    press:
+      - light
+      - heavy
+    pressAll: true
+    priority: 10
+  - name: special
+    motion:
+      - "2"
+      - "3"
+      - "6"
+    window: 14
+    press:
+      - light
+      - heavy
+    buffer: 8
+    priority: 20

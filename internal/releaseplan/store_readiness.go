@@ -56,6 +56,7 @@ var defaultTemplateTitles = map[string]bool{
 	"thistle acre":      true,
 	"comet catch":       true,
 	"score league":      true,
+	"versus duel":       true,
 	"my game":           true,
 	"untitled game":     true,
 }

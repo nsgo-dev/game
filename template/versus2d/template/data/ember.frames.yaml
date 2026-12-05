@@ -1,0 +1,128 @@
+version: 1
+moves:
+  - name: idle
+    length: 30
+    loop: true
+    boxes:
+      - kind: hurt
+        start: 1
+        end: 30
+        x: -12
+        "y": -72
+        width: 24
+        height: 72
+  - name: walk
+    length: 20
+    loop: true
+    boxes:
+      - kind: hurt
+        start: 1
+        end: 20
+        x: -12
+        "y": -72
+        width: 24
+        height: 72
+  - name: jump
+    length: 30
+    loop: true
+    boxes:
+      - kind: hurt
+        start: 1
+        end: 30
+        x: -12
+        "y": -64
+        width: 24
+        height: 56
+  - name: light
+    length: 16
+    boxes:
+      - kind: hurt
+        start: 1
+        end: 16
+        x: -12
+        "y": -72
+        width: 24
+        height: 72
+      - kind: hit
+        start: 5
+        end: 7
+        x: 10
+        "y": -58
+        width: 34
+        height: 14
+        damage: 40
+        hitstun: 15
+        blockstun: 10
+        knockbackX: 3
+    cancels:
+      - start: 5
+        end: 12
+        when: contact
+        into: [special]
+  - name: heavy
+    length: 30
+    boxes:
+      - kind: hurt
+        start: 1
+        end: 30
+        x: -12
+        "y": -72
+        width: 24
+        height: 72
+      - kind: hit
+        start: 9
+        end: 12
+        x: 12
+        "y": -62
+        width: 44
+        height: 20
+        damage: 90
+        hitstun: 22
+        blockstun: 14
+        knockbackX: 5
+    cancels:
+      - start: 9
+        end: 18
+        when: hit
+        into: [special]
+  - name: special
+    length: 32
+    boxes:
+      - kind: hurt
+        start: 1
+        end: 32
+        x: -12
+        "y": -64
+        width: 24
+        height: 64
+      - kind: hit
+        start: 6
+        end: 14
+        x: 6
+        "y": -56
+        width: 36
+        height: 30
+        damage: 110
+        hitstun: 26
+        blockstun: 12
+        knockbackX: 6
+  - name: throw
+    length: 28
+    boxes:
+      - kind: hurt
+        start: 1
+        end: 28
+        x: -12
+        "y": -72
+        width: 24
+        height: 72
+      - kind: hit
+        start: 4
+        end: 5
+        x: 8
+        "y": -60
+        width: 22
+        height: 56
+        damage: 130
+        hitstun: 40
+        knockbackX: 7
