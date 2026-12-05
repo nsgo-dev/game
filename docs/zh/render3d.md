@@ -1604,7 +1604,7 @@ if _, err := fvPass.Prepare(dev, cam, float32(w), float32(h), lights, dirShadow,
 
 ## 程序化与物理天空
 
-天空文档除 `color`、`gradient` 与 `hdr` 外还支持 `procedural` 与 `physical` 类型，可设置 `top`（CSS 颜色，其他类型会拒绝）、`horizonCurve`、`rotation`、`update`（`automatic`、`incremental`、`everyFrame`）、`radianceSize`（取值 `[16, 2048]`）与 `sunDiskScale`。解析时会拒绝未知的更新模式、超出范围的尺寸以及负数或非有限值。场景格式为天空烘焙器记录这些天空；`scenemodel` 目前尚不为它们绘制天空或生成基于图像的光照。
+天空文档除 `color`、`gradient` 与 `hdr` 外还支持 `procedural` 与 `physical` 类型，可设置 `top`（CSS 颜色，其他类型会拒绝）、`horizonCurve`、`rotation`、`update`（`automatic`、`incremental`、`everyFrame`）、`radianceSize`（取值 `[16, 2048]`）与 `sunDiskScale`。`procedural` 天空还可设置与 `gradient` 相同的 `horizon` 与 `ground` CSS 颜色，默认值同样为 `#a8b8c7` 与 `#2b2b2e`；`zenith` 仍只属于 `gradient`，`procedural` 天空的上方颜色用 `top` 设置。解析时会拒绝未知的更新模式、超出范围的尺寸以及负数或非有限值。场景格式为天空烘焙器记录这些天空；`scenemodel` 目前尚不为它们绘制天空或生成基于图像的光照。
 
 ## GPU 调试分组、帧捕获与实时资源列表
 

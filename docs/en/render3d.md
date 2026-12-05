@@ -1604,7 +1604,7 @@ Environment documents (`version: 4`) declare `adjustments` (`brightness`, `contr
 
 ## Procedural and physical skies
 
-Sky documents accept `procedural` and `physical` kinds besides `color`, `gradient` and `hdr`, with `top` (a CSS color, refused on other kinds), `horizonCurve`, `rotation`, `update` (`automatic`, `incremental`, `everyFrame`), `radianceSize` (in `[16, 2048]`) and `sunDiskScale`. Parsing refuses unknown update modes, out-of-range sizes and negative or non-finite values. The scene format records these skies for sky bakers; `scenemodel` draws no sky and no image-based lighting for them yet.
+Sky documents accept `procedural` and `physical` kinds besides `color`, `gradient` and `hdr`, with `top` (a CSS color, refused on other kinds), `horizonCurve`, `rotation`, `update` (`automatic`, `incremental`, `everyFrame`), `radianceSize` (in `[16, 2048]`) and `sunDiskScale`. Procedural skies also accept the gradient kind's `horizon` and `ground` CSS colors, with the same defaults (`#a8b8c7` and `#2b2b2e`); `zenith` stays gradient-only, so a procedural sky names its upper color with `top`. Parsing refuses unknown update modes, out-of-range sizes and negative or non-finite values. The scene format records these skies for sky bakers; `scenemodel` draws no sky and no image-based lighting for them yet.
 
 ## GPU debug groups, frame capture and live resources
 

@@ -4657,11 +4657,11 @@
           "type": "string"
         },
         "horizon": {
-          "description": "Horizon is the horizon-band CSS color of a SkyGradient sky; empty defaults to \"#a8b8c7\". Refused on other sky kinds.",
+          "description": "Horizon is the horizon-band CSS color of a SkyGradient or SkyProcedural sky; empty defaults to \"#a8b8c7\". A procedural sky records it for sky bakers; the renderer does not read it there yet. Refused on other sky kinds.",
           "type": "string"
         },
         "ground": {
-          "description": "Ground is the lower-hemisphere CSS color of a SkyGradient sky; empty defaults to \"#2b2b2e\". Refused on other sky kinds.",
+          "description": "Ground is the lower-hemisphere CSS color of a SkyGradient or SkyProcedural sky; empty defaults to \"#2b2b2e\". A procedural sky records it for sky bakers; the renderer does not read it there yet. Refused on other sky kinds.",
           "type": "string"
         },
         "hdr": {
