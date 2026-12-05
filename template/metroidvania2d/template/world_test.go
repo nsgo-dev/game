@@ -270,7 +270,7 @@ func TestRoomMigrationKeepsASave(t *testing.T) {
 			p.Map.Visited = slices.DeleteFunc(p.Map.Visited, func(id string) bool { return id == "a_entry" })
 			p.Map.Visited = append(p.Map.Visited, "a_cellar")
 		},
-		"visited": func(p *progress) { p.Map.Visited = append(p.Map.Visited, "a_cellar") },
+		"visited":  func(p *progress) { p.Map.Visited = append(p.Map.Visited, "a_cellar") },
 		"revealed": func(p *progress) { p.Map.Revealed = append(p.Map.Revealed, "a_cellar") },
 	}
 	migrate := renameRoom("a_cellar", "a_entry")
