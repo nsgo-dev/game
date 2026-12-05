@@ -1,0 +1,463 @@
+version: 1
+packs:
+  - id: timber
+    name: Timber Yard
+  - id: quarry
+    name: Stone Quarry
+levels:
+  - id: first-shot
+    name: First Shot
+    pack: timber
+    launches: 3
+    stars:
+      three: 1
+      two: 2
+    bodies:
+      - shape: box
+        at: [1050, 770]
+        size: [30, 100]
+        material: wood
+      - shape: box
+        at: [1130, 770]
+        size: [30, 100]
+        material: wood
+      - shape: box
+        at: [1090, 710]
+        size: [140, 20]
+        material: wood
+      - shape: ball
+        at: [1090, 678]
+        size: [44, 44]
+        material: target
+        target: true
+  - id: glass-house
+    name: Glass House
+    pack: timber
+    launches: 3
+    stars:
+      three: 1
+      two: 2
+    bodies:
+      - shape: box
+        at: [1150, 775]
+        size: [20, 90]
+        material: glass
+      - shape: box
+        at: [1230, 775]
+        size: [20, 90]
+        material: glass
+      - shape: box
+        at: [1190, 720]
+        size: [120, 20]
+        material: glass
+      - shape: ball
+        at: [1190, 800]
+        size: [40, 40]
+        material: target
+        target: true
+      - shape: ball
+        at: [1190, 688]
+        size: [44, 44]
+        material: target
+        target: true
+  - id: crate-stack
+    name: Crate Stack
+    pack: timber
+    launches: 3
+    stars:
+      three: 1
+      two: 2
+    bodies:
+      - shape: box
+        at: [1200, 790]
+        size: [60, 60]
+        material: wood
+      - shape: box
+        at: [1200, 730]
+        size: [60, 60]
+        material: wood
+      - shape: box
+        at: [1200, 670]
+        size: [60, 60]
+        material: wood
+      - shape: ball
+        at: [1200, 618]
+        size: [44, 44]
+        material: target
+        target: true
+      - shape: ball
+        at: [1320, 798]
+        size: [44, 44]
+        material: target
+        target: true
+  - id: two-towers
+    name: Two Towers
+    pack: timber
+    launches: 3
+    stars:
+      three: 2
+      two: 3
+    bodies:
+      - shape: box
+        at: [1000, 760]
+        size: [30, 120]
+        material: wood
+      - shape: box
+        at: [1080, 760]
+        size: [30, 120]
+        material: wood
+      - shape: box
+        at: [1040, 690]
+        size: [140, 20]
+        material: wood
+      - shape: ball
+        at: [1040, 658]
+        size: [44, 44]
+        material: target
+        target: true
+      - shape: box
+        at: [1300, 740]
+        size: [30, 160]
+        material: wood
+      - shape: box
+        at: [1380, 740]
+        size: [30, 160]
+        material: wood
+      - shape: box
+        at: [1340, 650]
+        size: [140, 20]
+        material: wood
+      - shape: ball
+        at: [1340, 618]
+        size: [44, 44]
+        material: target
+        target: true
+  - id: rope-bridge
+    name: Rope Bridge
+    pack: timber
+    launches: 3
+    stars:
+      three: 1
+      two: 2
+    bodies:
+      - id: hook-left
+        shape: box
+        at: [1100, 300]
+        size: [20, 20]
+        material: wood
+        fixed: true
+      - id: hook-right
+        shape: box
+        at: [1300, 300]
+        size: [20, 20]
+        material: wood
+        fixed: true
+      - id: deck
+        shape: box
+        at: [1200, 520]
+        size: [240, 20]
+        material: wood
+      - shape: ball
+        at: [1200, 488]
+        size: [44, 44]
+        material: target
+        target: true
+    joints:
+      - kind: distance
+        a: hook-left
+        b: deck
+        at: [1100, 310]
+        to: [1090, 510]
+        breakForce: 4000
+      - kind: distance
+        a: hook-right
+        b: deck
+        at: [1300, 310]
+        to: [1310, 510]
+        breakForce: 4000
+  - id: lean-to
+    name: Lean-to
+    pack: timber
+    launches: 3
+    stars:
+      three: 2
+      two: 3
+    bodies:
+      - shape: box
+        at: [1150, 770]
+        size: [30, 100]
+        material: wood
+      - shape: box
+        at: [1250, 770]
+        size: [30, 100]
+        material: wood
+      - shape: box
+        at: [1200, 710]
+        size: [160, 20]
+        material: wood
+      - shape: wedge
+        at: [1200, 670]
+        size: [160, 60]
+        material: wood
+      - shape: ball
+        at: [1200, 798]
+        size: [44, 44]
+        material: target
+        target: true
+      - shape: box
+        at: [1350, 800]
+        size: [40, 40]
+        material: wood
+      - shape: ball
+        at: [1350, 758]
+        size: [44, 44]
+        material: target
+        target: true
+  - id: quarry-gate
+    name: Quarry Gate
+    pack: quarry
+    launches: 3
+    stars:
+      three: 1
+      two: 2
+    bodies:
+      - shape: box
+        at: [1100, 750]
+        size: [40, 140]
+        material: stone
+      - shape: box
+        at: [1200, 750]
+        size: [40, 140]
+        material: stone
+      - shape: box
+        at: [1150, 670]
+        size: [180, 20]
+        material: wood
+      - shape: ball
+        at: [1150, 638]
+        size: [44, 44]
+        material: target
+        target: true
+      - shape: ball
+        at: [1150, 798]
+        size: [44, 44]
+        material: target
+        target: true
+  - id: drawbridge
+    name: Drawbridge
+    pack: quarry
+    launches: 3
+    stars:
+      three: 1
+      two: 2
+    bodies:
+      - id: post
+        shape: box
+        at: [1040, 740]
+        size: [30, 160]
+        material: stone
+        fixed: true
+      - id: bridge
+        shape: box
+        at: [1155, 670]
+        size: [200, 20]
+        material: wood
+      - shape: box
+        at: [1240, 750]
+        size: [20, 140]
+        material: glass
+      - shape: ball
+        at: [1180, 638]
+        size: [44, 44]
+        material: target
+        target: true
+    joints:
+      - kind: revolute
+        a: post
+        b: bridge
+        at: [1060, 670]
+        breakForce: 5000
+  - id: fortress
+    name: Fortress
+    pack: quarry
+    launches: 3
+    stars:
+      three: 2
+      two: 3
+    bodies:
+      - shape: box
+        at: [1150, 760]
+        size: [30, 120]
+        material: stone
+      - shape: box
+        at: [1250, 760]
+        size: [30, 120]
+        material: glass
+      - shape: box
+        at: [1350, 760]
+        size: [30, 120]
+        material: stone
+      - shape: box
+        at: [1200, 690]
+        size: [100, 20]
+        material: wood
+      - shape: box
+        at: [1300, 690]
+        size: [100, 20]
+        material: wood
+      - shape: ball
+        at: [1200, 800]
+        size: [40, 40]
+        material: target
+        target: true
+      - shape: ball
+        at: [1300, 800]
+        size: [40, 40]
+        material: target
+        target: true
+      - shape: ball
+        at: [1250, 658]
+        size: [44, 44]
+        material: target
+        target: true
+  - id: hanging-gardens
+    name: Hanging Gardens
+    pack: quarry
+    launches: 3
+    stars:
+      three: 2
+      two: 3
+    bodies:
+      - id: hook-a
+        shape: box
+        at: [1000, 260]
+        size: [20, 20]
+        material: stone
+        fixed: true
+      - id: hook-b
+        shape: box
+        at: [1220, 260]
+        size: [20, 20]
+        material: stone
+        fixed: true
+      - id: left-tray
+        shape: box
+        at: [1000, 480]
+        size: [120, 20]
+        material: wood
+      - id: right-tray
+        shape: box
+        at: [1220, 520]
+        size: [120, 20]
+        material: wood
+      - shape: ball
+        at: [1000, 448]
+        size: [44, 44]
+        material: target
+        target: true
+      - shape: ball
+        at: [1220, 488]
+        size: [44, 44]
+        material: target
+        target: true
+    joints:
+      - kind: distance
+        a: hook-a
+        b: left-tray
+        at: [1000, 270]
+        to: [1000, 470]
+        breakForce: 4500
+      - kind: distance
+        a: hook-b
+        b: right-tray
+        at: [1220, 270]
+        to: [1220, 510]
+        breakForce: 4500
+  - id: pyramid
+    name: Pyramid
+    pack: quarry
+    launches: 3
+    stars:
+      three: 2
+      two: 3
+    bodies:
+      - shape: box
+        at: [1150, 790]
+        size: [60, 60]
+        material: stone
+      - shape: box
+        at: [1210, 790]
+        size: [60, 60]
+        material: wood
+      - shape: box
+        at: [1270, 790]
+        size: [60, 60]
+        material: stone
+      - shape: box
+        at: [1180, 730]
+        size: [60, 60]
+        material: glass
+      - shape: box
+        at: [1240, 730]
+        size: [60, 60]
+        material: glass
+      - shape: wedge
+        at: [1210, 670]
+        size: [120, 60]
+        material: wood
+      - shape: ball
+        at: [1120, 738]
+        size: [44, 44]
+        material: target
+        target: true
+      - shape: ball
+        at: [1300, 738]
+        size: [44, 44]
+        material: target
+        target: true
+  - id: citadel
+    name: Citadel
+    pack: quarry
+    launches: 4
+    stars:
+      three: 2
+      two: 3
+    bodies:
+      - shape: box
+        at: [1100, 750]
+        size: [30, 140]
+        material: stone
+      - shape: box
+        at: [1180, 750]
+        size: [30, 140]
+        material: glass
+      - shape: box
+        at: [1140, 670]
+        size: [120, 20]
+        material: wood
+      - shape: ball
+        at: [1140, 798]
+        size: [44, 44]
+        material: target
+        target: true
+      - shape: box
+        at: [1300, 720]
+        size: [30, 200]
+        material: wood
+      - shape: box
+        at: [1400, 720]
+        size: [30, 200]
+        material: wood
+      - shape: box
+        at: [1350, 610]
+        size: [140, 20]
+        material: stone
+      - shape: ball
+        at: [1350, 578]
+        size: [44, 44]
+        material: target
+        target: true
+      - shape: wedge
+        at: [1350, 555]
+        size: [140, 50]
+        material: glass

@@ -1,0 +1,45 @@
+version: 1
+world:
+  width: 1600
+  height: 900
+  groundY: 820
+  gravity: 900
+  stepRate: 60
+  substeps: 4
+  settleSteps: 600
+slingshot:
+  x: 240
+  "y": 660
+  maxPull: 120
+  launchSpeed: 1000
+  grabRadius: 110
+projectile:
+  radius: 20
+  density: 4
+  friction: 0.6
+  restitution: 0.2
+materials:
+  - name: wood
+    density: 0.6
+    friction: 0.7
+    restitution: 0.05
+    breakSpeed: 520
+    points: 100
+  - name: stone
+    density: 2
+    friction: 0.8
+    restitution: 0
+    breakSpeed: 900
+    points: 250
+  - name: glass
+    density: 0.8
+    friction: 0.3
+    restitution: 0.1
+    breakSpeed: 260
+    points: 50
+  - name: target
+    density: 0.5
+    friction: 0.8
+    restitution: 0.1
+    breakSpeed: 240
+    points: 500

@@ -30,6 +30,7 @@ use (
 	./template/match3
 	./template/merge2d
 	./template/tap2d
+	./template/physics2d
 	./template/platformer2d
 	./template/puzzle2d
 	./template/racing3d

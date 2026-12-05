@@ -54,6 +54,7 @@ func TestTemplatePlaytestConfigsCanonicalAndRegistered(t *testing.T) {
 		{"rpg2d", playtest.ProfileTopDownExplorer},
 		{"shmup2d", playtest.ProfileShooter},
 		{"puzzle2d", playtest.ProfilePuzzleSolver},
+		{"physics2d", playtest.ProfilePuzzleSolver},
 		{"cards2d", playtest.ProfileCardAI},
 	}
 	for _, tc := range templates {

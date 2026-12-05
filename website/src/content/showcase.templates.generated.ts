@@ -5,13 +5,14 @@ import { repoTreeUrl } from '../links.ts'
 import type { ShowcaseEntry } from './showcase.ts'
 import cover0 from "../../../template/template/store/media/gallery-1280x720.png"
 import cover5 from "../../../template/fighting2d/template/store/media/gallery-1280x720.png"
-import cover10 from "../../../template/platformer2d/template/store/media/gallery-1280x720.png"
-import cover14 from "../../../template/roguelike2d/template/store/media/gallery-1280x720.png"
-import cover15 from "../../../template/rpg2d/template/store/media/gallery-1280x720.png"
-import cover16 from "../../../template/rts2d/template/store/media/gallery-1280x720.png"
-import cover17 from "../../../template/shmup2d/template/store/media/gallery-720x1280.png"
-import cover19 from "../../../template/tap2d/template/store/media/gallery-720x1280.png"
-import cover20 from "../../../template/towerdefense2d/template/store/media/gallery-1280x720.png"
+import cover10 from "../../../template/physics2d/template/store/media/gallery-1280x720.png"
+import cover11 from "../../../template/platformer2d/template/store/media/gallery-1280x720.png"
+import cover15 from "../../../template/roguelike2d/template/store/media/gallery-1280x720.png"
+import cover16 from "../../../template/rpg2d/template/store/media/gallery-1280x720.png"
+import cover17 from "../../../template/rts2d/template/store/media/gallery-1280x720.png"
+import cover18 from "../../../template/shmup2d/template/store/media/gallery-720x1280.png"
+import cover20 from "../../../template/tap2d/template/store/media/gallery-720x1280.png"
+import cover21 from "../../../template/towerdefense2d/template/store/media/gallery-1280x720.png"
 
 export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
   {
@@ -347,6 +348,40 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     license: "Apache-2.0",
   },
   {
+    id: "template-physics2d",
+    title: {
+      en: "Physics",
+      zh: "物理解谜",
+      "zh-tw": "物理解謎",
+      ja: "Physics",
+      ko: "Physics",
+      es: "Physics",
+      fr: "Physics",
+      de: "Physics",
+      pt: "Physics",
+      ru: "Physics",
+    },
+    description: {
+      en: "A 2D physics puzzle: drag back a slingshot to topple stacks of wood, stone and glass, snap ropes and hinges, and clear every target, with a trajectory preview, twelve levels in two packs, stars by launches and saved progress",
+      zh: "2D 物理解谜：拉动弹弓击倒木头、石头与玻璃搭成的结构，扯断绳索与铰链并清除所有目标，含弹道预览、两组共十二关、按发射次数评星与进度存档",
+      "zh-tw": "2D 物理解謎：拉動彈弓擊倒木頭、石頭與玻璃搭成的結構，扯斷繩索與鉸鏈並清除所有目標，含彈道預覽、兩組共十二關、按發射次數評星與進度存檔",
+      ja: "A 2D physics puzzle: drag back a slingshot to topple stacks of wood, stone and glass, snap ropes and hinges, and clear every target, with a trajectory preview, twelve levels in two packs, stars by launches and saved progress",
+      ko: "A 2D physics puzzle: drag back a slingshot to topple stacks of wood, stone and glass, snap ropes and hinges, and clear every target, with a trajectory preview, twelve levels in two packs, stars by launches and saved progress",
+      es: "A 2D physics puzzle: drag back a slingshot to topple stacks of wood, stone and glass, snap ropes and hinges, and clear every target, with a trajectory preview, twelve levels in two packs, stars by launches and saved progress",
+      fr: "A 2D physics puzzle: drag back a slingshot to topple stacks of wood, stone and glass, snap ropes and hinges, and clear every target, with a trajectory preview, twelve levels in two packs, stars by launches and saved progress",
+      de: "A 2D physics puzzle: drag back a slingshot to topple stacks of wood, stone and glass, snap ropes and hinges, and clear every target, with a trajectory preview, twelve levels in two packs, stars by launches and saved progress",
+      pt: "A 2D physics puzzle: drag back a slingshot to topple stacks of wood, stone and glass, snap ropes and hinges, and clear every target, with a trajectory preview, twelve levels in two packs, stars by launches and saved progress",
+      ru: "A 2D physics puzzle: drag back a slingshot to topple stacks of wood, stone and glass, snap ropes and hinges, and clear every target, with a trajectory preview, twelve levels in two packs, stars by launches and saved progress",
+    },
+    author: "NSGo",
+    kind: "template",
+    tags: ["Puzzle", "Physics", "Casual"],
+    targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
+    sourceUrl: repoTreeUrl("template/physics2d/template"),
+    cover: cover10,
+    license: "Apache-2.0",
+  },
+  {
     id: "template-platformer2d",
     title: {
       en: "Platformer",
@@ -377,7 +412,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Platformer"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/platformer2d/template"),
-    cover: cover10,
+    cover: cover11,
     license: "Apache-2.0",
   },
   {
@@ -510,7 +545,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Roguelike"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/roguelike2d/template"),
-    cover: cover14,
+    cover: cover15,
     license: "Apache-2.0",
   },
   {
@@ -544,7 +579,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["RPG"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/rpg2d/template"),
-    cover: cover15,
+    cover: cover16,
     license: "Apache-2.0",
   },
   {
@@ -578,7 +613,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["RTS"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/rts2d/template"),
-    cover: cover16,
+    cover: cover17,
     license: "Apache-2.0",
   },
   {
@@ -612,7 +647,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Shooter", "Portrait"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/shmup2d/template"),
-    cover: cover17,
+    cover: cover18,
     license: "Apache-2.0",
   },
   {
@@ -679,7 +714,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Arcade", "Endless", "One-Touch", "Portrait"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/tap2d/template"),
-    cover: cover19,
+    cover: cover20,
     license: "Apache-2.0",
   },
   {
@@ -713,7 +748,7 @@ export const GENERATED_TEMPLATE_SHOWCASE_ENTRIES: ShowcaseEntry[] = [
     tags: ["Tower Defense"],
     targets: ["macOS", "iOS", "Windows", "Linux", "Android", "Web"],
     sourceUrl: repoTreeUrl("template/towerdefense2d/template"),
-    cover: cover20,
+    cover: cover21,
     license: "Apache-2.0",
   },
   {

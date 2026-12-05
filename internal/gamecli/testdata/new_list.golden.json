@@ -429,6 +429,47 @@
   },
   {
     "version": 1,
+    "id": "physics2d",
+    "title": {
+      "en": "Physics",
+      "zh": "物理解谜"
+    },
+    "summary": {
+      "en": "A 2D physics puzzle: drag back a slingshot to topple stacks of wood, stone and glass, snap ropes and hinges, and clear every target, with a trajectory preview, twelve levels in two packs, stars by launches and saved progress",
+      "zh": "2D 物理解谜：拉动弹弓击倒木头、石头与玻璃搭成的结构，扯断绳索与铰链并清除所有目标，含弹道预览、两组共十二关、按发射次数评星与进度存档"
+    },
+    "genre": "puzzle",
+    "dimension": "2d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch",
+      "mouse"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Touch, mouse, keyboard, or gamepad controls.",
+      "zh": "支持触屏、鼠标、键盘或手柄操作。"
+    },
+    "tags": [
+      "puzzle",
+      "physics",
+      "casual"
+    ],
+    "cover": "store/media/gallery-1280x720.png"
+  },
+  {
+    "version": 1,
     "id": "platformer2d",
     "title": {
       "en": "Platformer",

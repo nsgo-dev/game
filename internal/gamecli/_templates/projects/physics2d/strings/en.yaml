@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
+version: 1
+locale: en
+strings:
+  button.levels: Levels
+  button.next: Next
+  button.replay: Replay
+  button.restart: Restart
+  button.retry: Retry
+  hud.aim: '{angle}° · {power}%'
+  hud.launches: Launches {left}/{total}
+  hud.score: Score {score}
+  hud.targets: Targets {left}
+  level.label: Level {n}, {name}, {stars} of 3 stars
+  level.locked: Locked
+  level.lockedLabel: Level {n}, {name}, locked
+  result.launchesLeft: '{left} launches to spare'
+  result.lost: Out of launches
+  result.stars: '{stars} of 3 stars'
+  result.standing: '{left} targets still standing'
+  result.won: Stage clear
+  save.copy: Copy details
+  save.damaged: Your progress save is damaged
+  save.details: Save details
+  save.failed: Progress could not be saved
+  save.freeSpace: Free up space for this game, then try saving again.
+  save.full: Storage is full
+  save.kept: Your existing save was kept. Progress in this session will not be saved.
+  save.newer: This save needs a newer version
+  save.retry: Retry save
+  save.tryAgain: Try saving your current progress again.
+  save.unreadable: Your progress save could not be opened
+  save.update: Update the game to keep saving. Progress in this session will not be saved.
+  save.version: Version {version} · Build {build}
+  stage.label: 'Stage: {targets} targets standing, {launches} launches left'

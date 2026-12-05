@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/playtest.v1.json
+version: 1
+scope:
+  project: topple-yard
+  scene: levels
+  template: physics2d
+runs:
+  count: 2
+  seedStart: 1
+  rate: 60
+  speed: 1
+  maxDuration: 2m0s
+bot:
+  profile: puzzle-solver
+  strategy: Breadth-first search over launches at five angles and three powers for the fewest that clear every target, then plays them
+  params:
+    mode: solver
+    stateLimit: 4000
+metrics:
+  - name: winnable
+    label: Winnable
+    unit: '%'
+    measure:
+      kind: ratio
+      key: levels_won
+      denomKey: levels_total
+      aggregate: min
+    goal:
+      summary: every level can be won within its launches
+      source: playtest.yaml
+      min: 100
+  - name: par_reachable
+    label: Par reachable
+    unit: '%'
+    measure:
+      kind: ratio
+      key: levels_at_par
+      denomKey: levels_total
+      aggregate: min
+    goal:
+      summary: every level has a three-star shot
+      source: brief.yaml
+      min: 100
+  - name: settle_steps
+    label: Steps to rest
+    unit: steps
+    measure:
+      kind: counter
+      key: settle_steps
+      aggregate: max
+    goal:
+      summary: the stage comes to rest soon after every shot
+      source: brief.yaml
+      max: 600

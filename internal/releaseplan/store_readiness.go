@@ -49,6 +49,7 @@ var defaultTemplateTitles = map[string]bool{
 	"shardfront":       true,
 	"pulse lanes":      true,
 	"spark slide":      true,
+	"topple yard":      true,
 	"relay yard":       true,
 	"hollowbrook":      true,
 	"thistle acre":     true,

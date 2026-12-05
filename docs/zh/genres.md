@@ -32,7 +32,7 @@
 
 ## 益智与消除
 
-从 [puzzle2d](template-puzzle2d.md)、[match3](template-match3.md) 或 [Slide Gem](https://github.com/nsgo-dev/game/tree/main/examples/slidegem) 开始。组合 [`undo`](undo.md)、[`tween`](tween.md)、[`input`](input.md)、[`gameui`](gameui.md)、[`save`](save.md) 和 [`datatable`](datatable.md)。三消游戏用 [`match3`](match3.md) 处理棋盘规则、特殊宝石、障碍、目标和求解机器人，关卡采用它的[关卡格式](match3-levels.md)，[`progression`](progression.md) 负责关卡包、星级和解锁。合并游戏从 [merge2d](template-merge2d.md) 开始：[`mergegame`](mergegame.md) 提供合成链、生成器、订单和棋盘，[`idle`](idle.md) 提供关闭期间照样恢复的体力和充能。
+从 [puzzle2d](template-puzzle2d.md)、[match3](template-match3.md) 或 [Slide Gem](https://github.com/nsgo-dev/game/tree/main/examples/slidegem) 开始。组合 [`undo`](undo.md)、[`tween`](tween.md)、[`input`](input.md)、[`gameui`](gameui.md)、[`save`](save.md) 和 [`datatable`](datatable.md)。三消游戏用 [`match3`](match3.md) 处理棋盘规则、特殊宝石、障碍、目标和求解机器人，关卡采用它的[关卡格式](match3-levels.md)，[`progression`](progression.md) 负责关卡包、星级和解锁。合并游戏从 [merge2d](template-merge2d.md) 开始：[`mergegame`](mergegame.md) 提供合成链、生成器、订单和棋盘，[`idle`](idle.md) 提供关闭期间照样恢复的体力和充能。物理解谜游戏从 [physics2d](template-physics2d.md) 开始：[`physics`](physics2d-rigid.md) 提供刚体、可断开的关节和接触事件，[`playtest`](playtest.md) 的解谜机器人检查每关都能过关。
 
 ## 卡牌与构筑
 

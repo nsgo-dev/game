@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
+version: 1
+locale: zh
+strings:
+  button.levels: 选关
+  button.next: 下一关
+  button.replay: 重玩
+  button.restart: 重新开始
+  button.retry: 重试
+  hud.aim: '{angle}° · {power}%'
+  hud.launches: 弹药 {left}/{total}
+  hud.score: 得分 {score}
+  hud.targets: 目标 {left}
+  level.label: 第 {n} 关，{name}，{stars} 星（满分 3 星）
+  level.locked: 未解锁
+  level.lockedLabel: 第 {n} 关，{name}，未解锁
+  result.launchesLeft: 剩余 {left} 发
+  result.lost: 弹药用尽
+  result.stars: '{stars} 星（满分 3 星）'
+  result.standing: 还有 {left} 个目标未清除
+  result.won: 关卡通过
+  save.copy: 复制详情
+  save.damaged: 进度存档已损坏
+  save.details: 存档详情
+  save.failed: 无法保存进度
+  save.freeSpace: 请为游戏腾出存储空间，然后重试保存。
+  save.full: 存储空间已满
+  save.kept: 已保留原有存档。本次游玩的进度不会保存。
+  save.newer: 该存档需要更新的游戏版本
+  save.retry: 重试保存
+  save.tryAgain: 请重试保存当前进度。
+  save.unreadable: 无法打开进度存档
+  save.update: 请更新游戏以继续保存。本次游玩的进度不会保存。
+  save.version: 版本 {version} · 构建 {build}
+  stage.label: 舞台：{targets} 个目标未清除，剩余 {launches} 发

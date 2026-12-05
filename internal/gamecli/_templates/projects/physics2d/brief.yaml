@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
+version: 1
+basis: assumption
+pitch: 'A 2D physics puzzle: drag back a slingshot to topple block stacks of wood, stone and glass, snap joints and clear every target, with stars by launches left and saved level progress'
+genre: [2D physics puzzle]
+platforms: [desktop, web, mobile]
+artDirection: Placeholder art that is easy to replace with the game's own.
+toneAndAudio: Clear, readable feedback for every shot, with room for the game's own sound direction.
+feel:
+  basis: target
+  summary: The playtest bot checks these targets, which playtest.yaml cites as its goals; tune them as the game takes shape.
+  targets:
+    - metric: par_reachable
+      scene: levels
+      basis: target
+      summary: every level has a three-star shot
+      min: 100
+    - metric: settle_steps
+      scene: levels
+      basis: target
+      summary: the stage comes to rest soon after every shot
+      max: 600
