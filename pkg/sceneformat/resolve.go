@@ -624,6 +624,8 @@ func (ov *ObjectOverride) applyTo(o *ObjectDoc) {
 	setValue(&o.Model, ov.Model)
 	setValue(&o.ModelNode, ov.ModelNode)
 	setValue(&o.ModelMesh, ov.ModelMesh)
+	setValue(&o.ModelLights, ov.ModelLights)
+	setPointer(&o.ModelLightIntensity, ov.ModelLightIntensity)
 	setValue(&o.GridMap, ov.GridMap)
 	setValue(&o.Terrain, ov.Terrain)
 	if ov.Occluder != nil {
@@ -956,6 +958,8 @@ func cloneOverrides(ovs map[string]ObjectOverride) map[string]ObjectOverride {
 		c.Model = clonePtr(ov.Model)
 		c.ModelNode = clonePtr(ov.ModelNode)
 		c.ModelMesh = clonePtr(ov.ModelMesh)
+		c.ModelLights = clonePtr(ov.ModelLights)
+		c.ModelLightIntensity = clonePtr(ov.ModelLightIntensity)
 		c.GridMap = clonePtr(ov.GridMap)
 		c.Terrain = clonePtr(ov.Terrain)
 		c.Occluder = cloneOccluder(ov.Occluder)

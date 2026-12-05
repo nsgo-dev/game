@@ -672,7 +672,11 @@ func (b *builder) model(o *sceneformat.ObjectDoc, n *scene3d.Node) (buildErr err
 			b.built.LODHysteresis = sidecar.Model.LODHysteresis
 		}
 	}
-	g := gltfObject{builder: b, doc: doc, modelPath: o.Model, object: o.ID, override: o.Material, sidecarLODs: sidecarLODs}
+	modelLightIntensity := float32(1)
+	if o.ModelLightIntensity != nil {
+		modelLightIntensity = *o.ModelLightIntensity
+	}
+	g := gltfObject{builder: b, doc: doc, modelPath: o.Model, object: o.ID, override: o.Material, sidecarLODs: sidecarLODs, modelLights: o.ModelLights, modelLightIntensity: modelLightIntensity}
 	if len(sidecarLODs) > 0 && hasExplicitLODTargets(sidecarLODs) {
 		return g.buildExplicitSidecarLODs(o, n, sidecarLODs)
 	}
@@ -959,7 +963,9 @@ type gltfObject struct {
 	// override is the material file that replaces the model's materials, or "".
 	override string
 	// sidecarLODs holds threshold-only LOD entries from the model's *.import.yaml sidecar, if any.
-	sidecarLODs []importsettings.ModelLOD
+	sidecarLODs         []importsettings.ModelLOD
+	modelLights         bool
+	modelLightIntensity float32
 }
 
 // nodeWithConsumed builds glTF node ni: under n as a new child node with the glTF node's transform when child is true, and on n itself otherwise. Any coarser _LOD sibling nodes listed in primary[ni] are attached as Part.LODs instead of being emitted as separate nodes, and nodes in consumed are skipped.
@@ -975,6 +981,18 @@ func (g *gltfObject) nodeWithConsumed(ni int, n *scene3d.Node, child bool, consu
 		if err := n.AddChild(at); err != nil {
 			return fmt.Errorf("model node %d (%q): %w", ni, gn.Name, err)
 		}
+	}
+	if g.modelLights && gn.Light >= 0 && gn.Light < len(g.doc.Lights) {
+		gl := g.doc.Lights[gn.Light]
+		ld := sceneformat.LightDoc{Kind: sceneformat.LightKind(gl.Type), Color: linearRGBHex(gl.Color), Range: gl.Range}
+		intensity := gl.Intensity * g.modelLightIntensity
+		ld.Intensity = &intensity
+		if gl.Type == gltf.LightSpot {
+			ld.InnerCone = math3d.RadToDeg(gl.InnerCone)
+			outer := math3d.RadToDeg(gl.OuterCone)
+			ld.OuterCone = &outer
+		}
+		g.built.Lights = append(g.built.Lights, &Light{Node: at, Object: g.object, Doc: ld})
 	}
 	if gn.Mesh >= 0 && gn.Mesh < len(g.doc.Meshes) {
 		parts, err := g.meshParts(gn.Mesh, gn.Weights)
@@ -1066,6 +1084,24 @@ func anyNonZero(weights []float32) bool {
 		}
 	}
 	return false
+}
+
+func linearRGBHex(c [3]float32) string {
+	toSRGB := func(v float32) int {
+		if v < 0 {
+			v = 0
+		}
+		if v > 1 {
+			v = 1
+		}
+		if v <= 0.0031308 {
+			v *= 12.92
+		} else {
+			v = 1.055*float32(math.Pow(float64(v), 1/2.4)) - 0.055
+		}
+		return int(v*255 + 0.5)
+	}
+	return fmt.Sprintf("#%02x%02x%02x", toSRGB(c[0]), toSRGB(c[1]), toSRGB(c[2]))
 }
 
 // primitiveMesh converts a glTF triangle primitive into a triangle list, with UVs from uvRef's UV set and transform when it is not nil, UV2s from lmRef (or TEXCOORD_1 when present), and morph weights applied.

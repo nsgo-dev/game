@@ -1013,6 +1013,10 @@ type ObjectDoc struct {
 	ModelNode string `yaml:"modelNode,omitempty"`
 	// ModelMesh optionally names one mesh of Model, the first with that name in the file, which the object draws at its origin in place of the whole model. It requires Model and cannot be combined with ModelNode. Version 2.
 	ModelMesh string `yaml:"modelMesh,omitempty"`
+	// ModelLights opts into lights embedded in the model's KHR_lights_punctual extension. Version 4.
+	ModelLights bool `yaml:"modelLights,omitempty"`
+	// ModelLightIntensity multiplies intensities of embedded model lights. Version 4.
+	ModelLightIntensity *float32 `yaml:"modelLightIntensity,omitempty" schema:"minimum=0"`
 	// GridMap optionally names a 3D grid map file (*.gridmap.yaml or *.gridmap.yml) by its slash-separated path from the project root, such as "levels/dungeon.gridmap.yaml". Package scenemodel loads it and instances its tiles with world3d.GridMap.BuildInstances. It cannot be combined with Mesh or Model. Version 2.
 	GridMap string `yaml:"gridMap,omitempty"`
 	// Terrain optionally names a terrain height and material file (*.terrain.yaml or *.terrain.yml). It cannot be combined with Mesh, Model or GridMap. Version 4.
@@ -1147,6 +1151,10 @@ type ObjectOverride struct {
 	ModelNode *string `yaml:"modelNode,omitempty"`
 	// ModelMesh replaces the mesh of the model the object draws.
 	ModelMesh *string `yaml:"modelMesh,omitempty"`
+	// ModelLights replaces whether lights embedded in the model are used.
+	ModelLights *bool `yaml:"modelLights,omitempty"`
+	// ModelLightIntensity replaces the multiplier for embedded model lights.
+	ModelLightIntensity *float32 `yaml:"modelLightIntensity,omitempty" schema:"minimum=0"`
 	// GridMap replaces the 3D grid map file the object draws, a slash-separated path from the project root; "" removes it.
 	GridMap *string `yaml:"gridMap,omitempty"`
 	// Terrain replaces the terrain file the object draws.
@@ -1914,6 +1922,13 @@ func validateObjects(version int, path []string, layer, parent string, parentWor
 				return fieldErr(at(op, "occluder"), "sceneformat: %s: occluder needs version 2, not %d", where, version)
 			}
 		}
+		if version < 4 && (o.ModelLights || o.ModelLightIntensity != nil) {
+			field := "modelLights"
+			if o.ModelLightIntensity != nil {
+				field = "modelLightIntensity"
+			}
+			return fieldErr(at(op, field), "sceneformat: %s: model lights need version 4, not %d", where, version)
+		}
 		if err := validateObject(version, op, where, o); err != nil {
 			return err
 		}
@@ -2670,6 +2685,12 @@ func IsTerrainPath(p string) bool {
 
 // validateModel checks the 3D look fields of o, found at path in the document; where names it in errors.
 func validateModel(p []string, where string, o *ObjectDoc) error {
+	if o.ModelLights && o.Model == "" {
+		return fieldErr(at(p, "modelLights"), "sceneformat: %s modelLights requires model", where)
+	}
+	if o.ModelLightIntensity != nil && !isFinite(*o.ModelLightIntensity) {
+		return fieldErr(at(p, "modelLightIntensity"), "sceneformat: %s modelLightIntensity must be finite", where)
+	}
 	if o.Mesh != "" && !slices.Contains(meshPrimitives, o.Mesh) {
 		return fieldErr(at(p, "mesh"), "sceneformat: %s mesh %q is not a built-in primitive (want one of %s); name a glTF file in model instead", where, o.Mesh, strings.Join(meshPrimitives, ", "))
 	}
