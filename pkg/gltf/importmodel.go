@@ -57,6 +57,13 @@ func importOBJ(fsys fs.FS, path string, data []byte) (*Document, error) {
 	uvs := make([][2]float32, count)
 	normals := make([][3]float32, count)
 	hasNormals := obj.NormCoordFound
+	// Validate parser output before deriving normals. A malformed face must
+	// return a useful error rather than panicking while indexing positions.
+	for i, v := range obj.Indices {
+		if v < 0 || v >= count {
+			return nil, fmt.Errorf("gltf: OBJ %s face index %d references vertex %d (vertices: %d)", path, i, v, count)
+		}
+	}
 	for i := range count {
 		base := i * stride
 		copy(positions[i][:], obj.Coord[base:base+3])
