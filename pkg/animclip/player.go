@@ -57,6 +57,8 @@ type compiledClip struct {
 	tl     *tween.Timeline
 	length time.Duration
 	loop   bool
+	// extrapolated writes the numeric tracks whose extrapolate mode is not constant at a clip time, after the timeline has written its held end values.
+	extrapolated []func(time.Duration)
 }
 
 type subPlayerEntry struct {
@@ -119,6 +121,8 @@ type Player struct {
 	queue       []*compiledClip
 	// sharedSounds marks a nested sub-player whose soundCache belongs to its root player, which releases it.
 	sharedSounds bool
+	// extrapolated is the installed clip's compiledClip.extrapolated.
+	extrapolated []func(time.Duration)
 }
 
 // maxSeconds is the longest clip time a time.Duration holds.
@@ -181,6 +185,7 @@ func (p *Player) compileClip(clip *resource.Animation) (*compiledClip, error) {
 		return nil, fmt.Errorf("animclip: clip length %v seconds is shorter than a nanosecond", clip.Length)
 	}
 	tl := tween.NewTimeline()
+	var extrapolated []func(time.Duration)
 	for i := range clip.Tracks {
 		tr := &clip.Tracks[i]
 		prop, err := p.lookup(tr.Property)
@@ -201,6 +206,12 @@ func (p *Player) compileClip(clip *resource.Animation) (*compiledClip, error) {
 			return nil, fmt.Errorf("animclip: bind track %d (target %q property %q): binder returned no setter", i, tr.Target, tr.Property)
 		}
 		apply := func(v float64) { set(prop.Convert(v)) }
+		if tr.Extrapolate != "" && tr.Extrapolate != resource.ExtrapolateConstant {
+			track := tr
+			extrapolated = append(extrapolated, func(at time.Duration) {
+				set(prop.Convert(KeyValue(track.Eval(float32(at.Seconds())))))
+			})
+		}
 		switch prop.Kind {
 		case KindFrame:
 			frames := tr.Frames
@@ -283,10 +294,11 @@ func (p *Player) compileClip(clip *resource.Animation) (*compiledClip, error) {
 	tl.Call(length, func() {})
 	tl.SetLoop(clip.Loop)
 	return &compiledClip{
-		clip:   clip,
-		tl:     tl,
-		length: length,
-		loop:   clip.Loop,
+		clip:         clip,
+		tl:           tl,
+		length:       length,
+		loop:         clip.Loop,
+		extrapolated: extrapolated,
 	}, nil
 }
 
@@ -295,6 +307,7 @@ func (p *Player) installCompiled(cc *compiledClip) {
 	p.tl = cc.tl
 	p.length = cc.length
 	p.loop = cc.loop
+	p.extrapolated = cc.extrapolated
 	p.tl.SetLoop(p.loop)
 	p.tl.Reverse(p.speed < 0)
 	p.dropSubs()
@@ -527,6 +540,7 @@ func (p *Player) Restart() {
 	p.seekGen++
 	p.dropSubs()
 	p.tl.Restart()
+	p.applyExtrapolated(p.tl.Time())
 }
 
 // Seek moves to at and writes every track's value there without calling OnEvent, OnEventArgs, OnSound, or starting nested clips. A looping clip wraps a time before 0 or past Length into [0, Length), and poses its end at exactly Length, so a playhead dragged to the end shows the last keys; one that does not loop clamps at to [0, Length].
@@ -540,6 +554,14 @@ func (p *Player) Seek(at time.Duration) {
 		}
 	}
 	p.tl.Seek(at)
+	p.applyExtrapolated(p.tl.Time())
+}
+
+// applyExtrapolated writes the extrapolated tracks at clip time at, which the timeline has already clamped or wrapped to [0, Length].
+func (p *Player) applyExtrapolated(at time.Duration) {
+	for _, apply := range p.extrapolated {
+		apply(at)
+	}
 }
 
 // Update advances a playing clip by dt (scaled by Speed), writes every track's value at the new position, fires events, sounds and nested clip keys crossed during the step, and advances to queued clips as non-looping clips finish.
@@ -598,6 +620,7 @@ func (p *Player) Update(dt time.Duration) {
 
 		prevPos := p.tl.Time()
 		p.tl.Update(step)
+		p.applyExtrapolated(p.tl.Time())
 
 		if p.seekGen != gen || p.paused {
 			p.pendingSubs = nil
@@ -709,6 +732,7 @@ func (p *Player) advanceQueue() {
 	} else {
 		p.tl.Seek(0)
 	}
+	p.applyExtrapolated(p.tl.Time())
 	p.tl.Play()
 }
 
