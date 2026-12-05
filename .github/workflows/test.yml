@@ -516,6 +516,53 @@ jobs:
           go tool nsgo test ./...
           go tool nsgo build -target "$TARGET" -output "$RUNNER_TEMP/${TEMPLATE}-build-${TARGET}" .
 
+  # Online peers stay in sync only while every architecture computes versus2d's simulation bit for bit, so its determinism tests and golden checksum trace run on arm64 and under WebAssembly too, beside the amd64 run of the templates job.
+  versus2d-determinism:
+    name: Check versus2d's simulation on ${{ matrix.arch }}
+    needs: scope
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-15
+          - arch: wasm
+            os: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: template/versus2d/template/go.sum
+      - name: Run the simulation's determinism tests
+        if: needs.scope.outputs.full == 'true'
+        env:
+          GOWORK: "off"
+          ARCH: ${{ matrix.arch }}
+          TESTS: TestGoldenChecksumTrace|TestSimulationIsDeterministic|TestSaveLoadRewindsExactly|TestKnockedOutFighterMovesThroughTheOutro
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/versus2d"
+          cp -R template/versus2d/template "$dir"
+          sed "s|{{.Module}}|example.com/versus2dgame|" "$dir/go.mod.tmpl" > "$dir/go.mod"
+          rm "$dir/go.mod.tmpl"
+          cd "$dir"
+          if [ "$ARCH" = wasm ]; then
+            # nsgo test builds its own tool with the environment's GOOS, so the wasm run goes through go test and Node, which the runner provides.
+            GOOS=js GOARCH=wasm go test -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -run "$TESTS" .
+          else
+            go tool nsgo test -run "$TESTS" .
+          fi
+
   # Verifies that a template's .gitattributes keeps canonical YAML files on LF when checked out on Windows with Git for Windows' default core.autocrlf=true.
   templates-windows:
     name: Test platformer2d template (Windows CRLF checkout)
@@ -565,7 +612,7 @@ jobs:
   required:
     name: Test Required CI
     if: ${{ always() && !cancelled() }}
-    needs: [scope, race-linux, test, wire-ts, postgres, template-list, templates, template-servers, templates-windows, tools]
+    needs: [scope, race-linux, test, wire-ts, postgres, template-list, templates, template-servers, versus2d-determinism, templates-windows, tools]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
