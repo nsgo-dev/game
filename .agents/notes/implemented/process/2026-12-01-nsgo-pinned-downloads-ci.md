@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-- `.github/actions/nsgo-downloads` is a composite action that every job running a build which fetches a pin calls after setting up Go: `coop2d-builds` (linux_x64) in `test.yml`, `release-build-tag` in `examples.yml`, and each `editor` matrix entry in `release.yml`, which names its pins in a `downloads` matrix field.
+- `.github/actions/nsgo-downloads` is a composite action that every job running a build which fetches a pin calls after setting up Go: `template-servers` (linux_x64) in `test.yml`, `release-build-tag` in `examples.yml`, and each `editor` matrix entry in `release.yml`, which names its pins in a `downloads` matrix field.
 - The action restores nsgo's download directory from the Actions cache under a key of the runner's OS and architecture, the NSGo version in the given go.mod and the requested pins, runs `prefetch.sh`, and saves the directory at once on a miss, so a build that fails later still leaves the files for the next run.
 - `prefetch.sh` keeps a file whose SHA-256 matches and fetches a missing one with `curl --retry-all-errors`, which also retries the HTTP errors plain `--retry` treats as permanent, checks the SHA-256 and moves it to the name nsgo looks for. nsgo checks the SHA-256 again when it reads the file.
 - `prefetch.sh` holds a copy of the pins and checks each against the NSGo source of the version in use. An NSGo update that moves a pin fails the step with the pin to change, instead of quietly going back to nsgo's single request.

@@ -565,7 +565,7 @@ jobs:
   required:
     name: Test Required CI
     if: ${{ always() && !cancelled() }}
-    needs: [scope, race-linux, test, wire-ts, postgres, template-list, templates, coop2d-builds, templates-windows, tools]
+    needs: [scope, race-linux, test, wire-ts, postgres, template-list, templates, template-servers, templates-windows, tools]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

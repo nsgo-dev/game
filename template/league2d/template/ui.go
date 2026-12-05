@@ -52,7 +52,8 @@ func (g *leagueGame) results(*core.Scope) core.Node {
 		core.Show{When: g.saveFailed.Get, Then: func(*core.Scope) core.Node {
 			return core.Text{TestID: "save-failed", Content: g.text("save.failed"), Style: core.Style{Color: core.RGB(colorMiss), FontSize: 13, TextAlign: core.TextAlignCenter}}
 		}},
-		button("play-again", g.text("results.playAgain"), 0x2563eb, g.playAgain),
+		// Play again goes through press, so a tap meant for the round's last moment that lands on it as the results appear does not skip them.
+		button("play-again", g.text("results.playAgain"), 0x2563eb, g.press),
 	}}
 }
 

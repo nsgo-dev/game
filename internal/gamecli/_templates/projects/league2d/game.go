@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/nsgo-dev/game"
@@ -47,10 +48,10 @@ var uiStrings = func() *l10n.Catalog {
 	return c
 }()
 
-// savedScores is what the game keeps on the device: the best score, and the best score the server has not taken yet, which the next sync posts.
+// savedScores is what the game keeps on the device: the best score, and the scores the server has not taken yet, which the next sync posts, oldest first as addPending keeps them.
 type savedScores struct {
-	Best    int     `json:"best"`
-	Pending pending `json:"pending,omitzero"`
+	Best    int       `json:"best"`
+	Pending []pending `json:"pending,omitempty"`
 }
 
 // boardsState is what the results screen's boards show.
@@ -137,8 +138,8 @@ func root(cx *core.Scope, l Launch, started func(*leagueGame)) core.Node {
 	g.actions.WatchGamepads(cx)
 	loop := &game.Loop{Rate: 60, Update: g.update, Draw: func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) }}
 	loop.Run(cx)
-	// A best made while the server could not be reached goes up on the next start that reaches it.
-	if g.saved.Pending.Score > 0 {
+	// Scores made while the server could not be reached go up on the next start that reaches it.
+	if len(g.saved.Pending) > 0 {
 		g.sync()
 	}
 	if started != nil {
@@ -180,8 +181,8 @@ func (g *leagueGame) play(s *core.Sound, volume float32) {
 func (g *leagueGame) loadScores() {
 	var s savedScores
 	err := g.store.LoadChecked(scoresKey, &s, func() error {
-		if s.Best < 0 || s.Pending.Score < 0 {
-			return fmt.Errorf("a score is below zero: %w", save.ErrCorrupt)
+		if s.Best < 0 || slices.ContainsFunc(s.Pending, func(p pending) bool { return p.Score <= 0 }) {
+			return fmt.Errorf("a best below zero or a pending score not above zero: %w", save.ErrCorrupt)
 		}
 		return nil
 	})
@@ -251,7 +252,7 @@ func (g *leagueGame) update(dt time.Duration) {
 	}
 }
 
-// finish keeps the round's score as the best when it beats it and as the pending score for the server when it beats the one waiting, shows the results and syncs with the server.
+// finish keeps the round's score as the best when it beats it and, when it scored, among the scores waiting for the server, shows the results and syncs with the server.
 func (g *leagueGame) finish() {
 	score := g.round.Score
 	beat := score > g.saved.Best
@@ -259,8 +260,8 @@ func (g *leagueGame) finish() {
 		g.saved.Best = score
 		g.best.Set(score)
 	}
-	if score > g.saved.Pending.Score {
-		g.saved.Pending = pending{Score: score, At: time.Now()}
+	if score > 0 {
+		g.saved.Pending = addPending(g.saved.Pending, pending{Score: score, At: time.Now()})
 	}
 	g.persist()
 	g.newBest.Set(beat)
@@ -268,7 +269,7 @@ func (g *leagueGame) finish() {
 	g.sync()
 }
 
-// sync posts the pending score and reads the boards off the engine goroutine, then shows what it brought back, or the retry state when the server could not be reached.
+// sync posts the pending scores and reads the boards off the engine goroutine, then shows what it brought back, or the retry state when the server could not be reached.
 func (g *leagueGame) sync() {
 	if g.syncing {
 		g.resync = true
@@ -285,13 +286,14 @@ func (g *leagueGame) sync() {
 	}()
 }
 
-func (g *leagueGame) synced(p pending, res syncResult, err error) {
+func (g *leagueGame) synced(p []pending, res syncResult, err error) {
 	g.syncing, g.syncErr = false, err
 	if err != nil {
 		g.boards.Set(boardsRetry)
 	} else {
-		if res.Posted && g.saved.Pending.Score == p.Score && g.saved.Pending.At.Equal(p.At) {
-			g.saved.Pending = pending{}
+		if res.Posted {
+			// A round that ended during the sync stays pending for the next one.
+			g.saved.Pending = removePending(g.saved.Pending, p)
 			g.persist()
 		}
 		g.standings.Set(res)

@@ -190,8 +190,13 @@ func TestPlaythroughsPostToBothBoards(t *testing.T) {
 				}
 				app.Find("id:" + b + "-rank-2")
 			}
-			if g.saved.Pending.Score != 0 {
-				t.Errorf("pending score = %d after the server took it", g.saved.Pending.Score)
+			if len(g.saved.Pending) != 0 {
+				t.Errorf("pending scores = %+v after the server took them", g.saved.Pending)
+			}
+			// A tap that lands on Play again as the results appear leaves them up.
+			app.Press("id:play-again")
+			if !app.Exists("id:results") {
+				t.Fatal("Play again skipped the results before resultsGuard")
 			}
 			app.Advance(resultsGuard)
 			app.Press("id:play-again")
@@ -253,7 +258,7 @@ func TestOfflineRoundKeepsItsBestForTheServer(t *testing.T) {
 	}
 	app.Find("id:global-status")
 	app.Find("id:retry")
-	if g.saved.Best != score || g.saved.Pending.Score != score {
+	if g.saved.Best != score || len(g.saved.Pending) != 1 || g.saved.Pending[0].Score != score {
 		t.Fatalf("saved = %+v, want best and pending %d", g.saved, score)
 	}
 	if got, want := textOf(app, "id:best"), g.text("hud.best", l10n.Param("best", score)); got != want {
@@ -277,8 +282,8 @@ func TestOfflineRoundKeepsItsBestForTheServer(t *testing.T) {
 	if state := waitForBoards(t, app, g); state != boardsReady {
 		t.Fatalf("boards = %v after the server came up, want ready: %v", state, g.syncErr)
 	}
-	if g.saved.Pending.Score != 0 {
-		t.Errorf("pending score = %d after the server took it", g.saved.Pending.Score)
+	if len(g.saved.Pending) != 0 {
+		t.Errorf("pending scores = %+v after the server took them", g.saved.Pending)
 	}
 	for _, b := range boards {
 		if row, want := textOf(app, "id:"+b+"-rank-1"), fmt.Sprintf("1. %s %d", g.text("board.you"), score); row != want {
@@ -312,12 +317,12 @@ func TestPendingBestPostsOnTheNextStart(t *testing.T) {
 
 	ts := startServer(t, t.TempDir())
 	app, g = startGame(t, ts.URL, nsgotest.Storage(entries))
-	if g.saved.Pending.Score != score {
-		t.Fatalf("the next start loaded pending %d, want %d", g.saved.Pending.Score, score)
+	if len(g.saved.Pending) != 1 || g.saved.Pending[0].Score != score {
+		t.Fatalf("the next start loaded pending %+v, want %d", g.saved.Pending, score)
 	}
 	app.WaitUntil(syncWait, func() bool { return g.boards.Get() != boardsLoading })
-	if g.boards.Get() != boardsReady || g.saved.Pending.Score != 0 {
-		t.Fatalf("boards %v, pending %d: the pending best did not post", g.boards.Get(), g.saved.Pending.Score)
+	if g.boards.Get() != boardsReady || len(g.saved.Pending) != 0 {
+		t.Fatalf("boards %v, pending %+v: the pending best did not post", g.boards.Get(), g.saved.Pending)
 	}
 	_, c := guest(t, ts.URL, &memorySecrets{})
 	page, err := c.Top(context.Background(), globalBoard, client.TopOptions{Limit: 1})
@@ -332,7 +337,7 @@ func TestPendingBestPostsOnTheNextStart(t *testing.T) {
 func TestWeeklyBoardSkipsABestFromAnEarlierWeek(t *testing.T) {
 	ts := startServer(t, t.TempDir())
 	app, g := startGame(t, ts.URL)
-	g.saved.Pending = pending{Score: 30, At: time.Now().AddDate(0, 0, -8)}
+	g.saved.Pending = []pending{{Score: 30, At: time.Now().AddDate(0, 0, -8)}}
 	g.sync()
 	app.WaitUntil(syncWait, func() bool { return g.boards.Get() != boardsLoading })
 	res := g.standings.Get()
@@ -344,6 +349,74 @@ func TestWeeklyBoardSkipsABestFromAnEarlierWeek(t *testing.T) {
 	}
 	if res.Standings[1].Ranked {
 		t.Errorf("weekly standing = %+v, want no score from an earlier week", res.Standings[1])
+	}
+}
+
+func TestEachBoardTakesTheBestOfItsOwnPeriod(t *testing.T) {
+	ts := startServer(t, t.TempDir())
+	app, g := startGame(t, ts.URL)
+	// A best made offline last week, then a lower score this week: the all-time board takes the first, this week's board the second.
+	g.saved.Pending = addPending(nil, pending{Score: 500, At: time.Now().AddDate(0, 0, -8)})
+	g.saved.Pending = addPending(g.saved.Pending, pending{Score: 300, At: time.Now()})
+	if len(g.saved.Pending) != 2 {
+		t.Fatalf("pending = %+v, want both scores", g.saved.Pending)
+	}
+	g.sync()
+	app.WaitUntil(syncWait, func() bool { return g.boards.Get() != boardsLoading })
+	res := g.standings.Get()
+	if g.boards.Get() != boardsReady || len(res.Standings) != len(boards) {
+		t.Fatalf("boards %v, standings %+v: %v", g.boards.Get(), res, g.syncErr)
+	}
+	for i, want := range []int64{500, 300} {
+		if s := res.Standings[i]; !s.Ranked || s.Own.Score != want {
+			t.Errorf("%s standing = %+v, want the player's %d", boards[i], s, want)
+		}
+	}
+	if len(g.saved.Pending) != 0 {
+		t.Errorf("pending scores = %+v after the server took them", g.saved.Pending)
+	}
+}
+
+func TestAddPendingDropsScoresALaterOneBeats(t *testing.T) {
+	at := func(d int) time.Time { return time.Date(2026, 12, d, 12, 0, 0, 0, time.UTC) }
+	var list []pending
+	for i, s := range []int{100, 300, 200, 50, 250} {
+		list = addPending(list, pending{Score: s, At: at(i + 1)})
+	}
+	want := []pending{{Score: 300, At: at(2)}, {Score: 250, At: at(5)}}
+	if len(list) != len(want) {
+		t.Fatalf("pending = %+v, want %+v", list, want)
+	}
+	for i := range want {
+		if list[i].Score != want[i].Score || !list[i].At.Equal(want[i].At) {
+			t.Fatalf("pending = %+v, want %+v", list, want)
+		}
+	}
+	if got := removePending(list, want[:1]); len(got) != 1 || got[0].Score != 250 {
+		t.Errorf("removePending = %+v, want only 250", got)
+	}
+}
+
+func TestAnotherServerLeavesTheSessionAlone(t *testing.T) {
+	home, other := startServer(t, t.TempDir()), startServer(t, t.TempDir())
+	secrets := &memorySecrets{}
+	acct, _ := guest(t, home.URL, secrets)
+	if _, err := acct.Token(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	session, _ := secrets.Get("session")
+	// A link names another server, which does not know the home server's session.
+	app, g := startGame(t, other.URL, nsgotest.Secrets(map[string]string{sessionKey(home.URL): session}))
+	g.sync()
+	app.WaitUntil(syncWait, func() bool { return g.boards.Get() != boardsLoading })
+	if g.boards.Get() != boardsReady {
+		t.Fatalf("boards = %v against the other server: %v", g.boards.Get(), g.syncErr)
+	}
+	if g.league.account.ProfileID() == acct.ProfileID() {
+		t.Error("the other server signed in as the home server's guest")
+	}
+	if kept, ok, err := g.cx.Secrets().Get(sessionKey(home.URL)); err != nil || !ok || kept != session {
+		t.Errorf("home server's session = %q, %v, %v after playing against another server; want it kept", kept, ok, err)
 	}
 }
 

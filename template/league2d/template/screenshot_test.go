@@ -45,7 +45,7 @@ func TestScreenshots(t *testing.T) {
 		e.Rank = i + 1
 		weekly[i] = e
 	}
-	g.synced(pending{}, syncResult{Account: me, Standings: []standing{
+	g.synced(nil, syncResult{Account: me, Standings: []standing{
 		{Top: top, Own: top[3], Ranked: true},
 		{Top: weekly, Own: weekly[1], Ranked: true},
 	}}, nil)
